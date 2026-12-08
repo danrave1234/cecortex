@@ -4,4 +4,12 @@
 node_modules/
 dist/
 build/
+.next/
+out/
+.wrangler/
+.turbo/
+coverage/
+.supabase/
+*.tsbuildinfo
+next-env.d.ts
 .DS_Store

@@ -19,6 +19,16 @@ The initial market is international real estate professionals. The architecture 
 ## Read first
 
 See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the product logic, architecture, implementation phases, and operating principles.
+See [docs/ARCHITECTURE_PHASE1.md](docs/ARCHITECTURE_PHASE1.md) for the Phase 1 foundation architecture, database/RLS design, and API endpoints.
+
+## Local development
+
+```bash
+pnpm install
+pnpm typecheck
+pnpm test
+pnpm build
+```
 
 ## Initial product scope
 

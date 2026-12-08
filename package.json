@@ -1,0 +1,21 @@
+{
+  "name": "cecortex",
+  "private": true,
+  "version": "0.1.0",
+  "description": "CeCortex — cloud-first, multi-tenant personal AI assistant platform",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "dev:api": "pnpm --filter @cecortex/api dev",
+    "dev:web": "pnpm --filter @cecortex/web dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

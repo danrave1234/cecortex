@@ -4,7 +4,7 @@
 
 Build Cece, a cloud-based personal AI assistant for real estate agents and brokerages.
 
-Cece monitors the business services that a tenant authorizes, understands relevant changes, connects those changes to the tenant's properties, customers, conversations, and activities, then proactively delivers concise, useful updates.
+Cece monitors the business services that a tenant authorizes, understands relevant changes, connects those changes to the tenant's properties, customers, conversations, and activities, then proactively delivers concise, useful updates—including initiating an interactive voice call when an important event demands immediate attention.
 
 The agent's mobile and desktop applications are clients of the cloud assistant. They are not responsible for keeping the assistant alive.
 
@@ -23,7 +23,7 @@ Each tenant has separate:
 - Properties, leads, conversations, and business records.
 - Event history, notifications, tasks, and preferences.
 - Tenant-specific AI memory, instructions, and knowledge sources.
-- Branding, assistant name, voice, language, and notification settings.
+- Branding, assistant name, voice, language, notification, and proactive call settings.
 - Usage limits, billing, and audit history.
 
 Every tenant-owned record must be scoped to its tenant. Enforce this in backend authorization and database row-level security. Never rely only on frontend filtering.
@@ -98,10 +98,10 @@ Use an event-driven model rather than a tight infinite polling loop.
 10. Apply deterministic rules first; call an AI model only when interpretation or reasoning is needed.
 11. Save the analysis, confidence, evidence, and proposed actions.
 12. Create a persistent notification or task when appropriate.
-13. Deliver push notifications to registered devices.
-14. Sync the notification inbox when a device reconnects.
+13. Evaluate proactive call rules and either initiate an incoming mobile voice call or deliver push notifications to registered devices.
+14. Sync the notification inbox and call history when a device reconnects.
 
-The database is the source of truth. Push notifications are only delivery hints; they are not the permanent record.
+The database is the source of truth. Push notifications and call triggers are delivery mechanisms; they are not the permanent record, and missed or declined calls always leave a full record in the inbox.
 
 ### Reliability requirements
 
@@ -154,6 +154,7 @@ Use deterministic processing for:
 - Tenant routing and permissions.
 - Basic metric thresholds.
 - Scheduled reminders.
+- Proactive call eligibility checks (quiet hours, permissions, cooldowns, and configured thresholds).
 
 Use AI for:
 - Understanding natural-language inquiries.
@@ -164,32 +165,54 @@ Use AI for:
 - Drafting responses.
 - Producing daily or weekly briefings.
 - Answering questions using tenant context.
+- Conducting live, context-grounded voice calls and interpreting spoken user instructions.
 
 Use a model router so providers and models can be changed without rewriting business logic. Select models according to task complexity, quality needs, latency, and price.
 
-Cache reusable summaries and avoid repeating analysis when the underlying information has not changed. Set per-tenant budgets, quotas, alerts, and usage reports.
+Cache reusable summaries and avoid repeating analysis when the underlying information has not changed. Reserve live voice call sessions for events that meet call thresholds and user-initiated callbacks. Set per-tenant budgets, quotas, alerts, and usage reports across both model tokens and voice call minutes.
 
 ## 7. Notifications and voice
 
 Cece should prioritize rather than forward every event.
 
 Notification types:
-- Urgent: a high-intent customer inquiry, a time-sensitive issue, or an important appointment change.
+- Urgent: a high-intent customer inquiry, a time-sensitive issue, or an important appointment change (which may also escalate to a proactive voice call when call rules permit; see Section 8).
 - Important: meaningful engagement changes, new leads, and follow-up reminders.
 - Digest: routine comments, grouped activity, and performance summaries.
 
 Users should configure quiet hours, channels, urgency rules, and notification frequency.
 
-Voice should be provider-independent:
-- Use device-native TTS for routine announcements where suitable.
-- Offer ElevenLabs for premium natural voice.
+Voice and speech interfaces (TTS, STT, and low-latency conversational voice) should be provider-independent behind a common abstraction:
+- Use device-native TTS for routine local alerts where suitable.
+- Offer ElevenLabs for natural voice briefings and proactive calls.
 - Evaluate an open-source/self-hosted TTS option such as Kokoro for cost-sensitive deployments.
 - Store voice preferences per tenant or user.
-- Generate audio only for selected high-priority alerts and briefings, not every event.
+- Reserve synthesized and live voice for proactive calls, callbacks, and selected high-priority briefings rather than every routine event.
 
 Push delivery through FCM/APNs is best-effort. Persist notifications in the database and sync missed items when apps reconnect.
 
-## 8. Actions and user control
+## 8. Proactive voice calling
+
+Proactive voice calling is a core feature of CeCortex, not an optional notification enhancement. When an important event warrants immediate attention, Cece can call the user directly through the mobile application for a live, two-way spoken briefing and action session.
+
+### How proactive calls work
+
+- Cloud-initiated decision: the cloud evaluates event urgency, confidence, lead or property importance, and user policy to decide when an event deserves a call.
+- Mobile incoming call: Cece initiates an incoming VoIP voice call through the mobile application using platform-native call signaling (such as PushKit/CallKit on iOS and high-priority push/ConnectionService on Android) so the user's phone rings reliably even when the app is closed or locked.
+- User call controls: the user can answer, decline, or call back later from the missed-call prompt or persistent inbox item.
+- Context-grounded briefing: when the call connects, Cece concisely explains the event using verified tenant-specific context—such as the matched property, sender, customer intent, listing availability, and any uncertainty.
+- Interactive voice instructions: the user can interrupt naturally, ask follow-up questions grounded in tenant memory, and give spoken instructions during the call.
+- Authorized action execution: Cece can execute authorized actions instructed during the call, subject to tenant permissions and confirmation rules.
+- User-configured boundaries: users configure urgency thresholds, quiet hours, allowed trigger categories, call cooldowns, and call/action permissions.
+
+### Call reliability, safety, and auditability
+
+- If a call is declined, unanswered, or reaches an offline device, Cece records the attempt and ensures the complete event summary and suggested actions remain immediately available in the inbox for one-tap callback or review.
+- Apply cooldown and grouping rules so bursts of messages in the same conversation do not trigger repeated calls.
+- Consequential actions requested by voice (such as sending a reply to a customer or modifying business records) require explicit verbal confirmation during the call unless pre-authorized by narrowly scoped call permissions.
+- Every call produces an auditable record containing call outcome (answered, declined, missed, callback), facts referenced, user instructions, and any actions executed.
+
+## 9. Actions and user control
 
 Initially, Cece should recommend and prepare actions rather than autonomously performing consequential operations.
 
@@ -200,11 +223,11 @@ Examples:
 - Summarize a conversation.
 - Update a lead status after user approval.
 
-Require explicit approval for sending customer messages, changing listing details, making commitments, deleting records, or other consequential actions.
+Require explicit approval for sending customer messages, changing listing details, making commitments, deleting records, or other consequential actions. Explicit approval may be given in the app UI or via verbal confirmation during an authenticated Cece voice call, subject to the user's configured call permissions and recorded in the audit log.
 
 Later, tenants may enable narrowly scoped automations with clear permissions, logs, limits, and a way to revoke access.
 
-## 9. Integrations and platform constraints
+## 10. Integrations and platform constraints
 
 Start with official APIs and approved OAuth permissions.
 
@@ -224,7 +247,7 @@ For every integration, document:
 
 Never promise a data point or real-time update that the source API does not expose.
 
-## 10. Applications
+## 11. Applications
 
 ### Web dashboard
 
@@ -234,13 +257,14 @@ The primary management interface for:
 - Properties and leads.
 - Conversation inbox.
 - Notifications and tasks.
-- Cece configuration and memory review.
+- Cece configuration, proactive call policies, and memory review.
 - Usage and billing.
 - White-label settings.
 
 ### Mobile app
 
 The personal assistant experience:
+- Incoming proactive voice calls from Cece (answer, decline, call back, and live voice instructions).
 - Push notifications.
 - Cece conversation.
 - Voice alerts.
@@ -260,7 +284,7 @@ A command center for:
 
 All applications use the same cloud identity, tenant permissions, and data.
 
-## 11. Suggested implementation phases
+## 12. Suggested implementation phases
 
 ### Phase 1 — Product foundation
 Tenant model, authentication, memberships, permissions, branding, database, audit logs, and usage accounting.
@@ -280,16 +304,19 @@ Tenant-specific knowledge, shared general knowledge, memory provenance, contextu
 ### Phase 6 — Proactive delivery
 Persistent notification inbox, urgency classification, FCM/APNs delivery, offline synchronization, daily briefings, and hybrid voice.
 
-### Phase 7 — Applications
-Next.js dashboard, mobile app, desktop app, and cross-device sync.
+### Phase 7 — Proactive voice calling
+Cloud call-decision engine, urgency thresholds, quiet hours and call permissions, mobile incoming-call signaling, live context-grounded voice sessions, answer/decline/callback flows, spoken instructions with authorized action execution, and call audit logs.
 
-### Phase 8 — Commercialization
+### Phase 8 — Applications
+Next.js dashboard, mobile app (including native incoming-call UI and callback handling), desktop app, and cross-device sync.
+
+### Phase 9 — Commercialization
 Subscriptions, usage limits, white-label branding, custom domains, onboarding, billing, support, and international rollout.
 
-### Phase 9 — Expansion
+### Phase 10 — Expansion
 Instagram, calendar and email integrations, advanced analytics, configurable workflows, and additional industries.
 
-## 12. Initial success criteria
+## 13. Initial success criteria
 
 The first MVP is successful when:
 
@@ -298,17 +325,20 @@ The first MVP is successful when:
 - The system identifies the correct tenant and integration.
 - Cece can match the inquiry to a known property or clearly state that it cannot.
 - The agent receives a persistent notification on a registered device.
+- When an event meets the user's call urgency threshold outside quiet hours, the cloud initiates an incoming voice call through the mobile app (and suppresses calls during quiet hours or below threshold).
+- The agent can answer, decline, or call back, hear Cece explain the inquiry using verified tenant context, give a voice instruction, and have Cece execute an authorized action with an audit record.
 - The agent can reconnect later and see the complete event and analysis.
 - Cece can explain which tenant facts it used and where they came from.
 - One tenant cannot access another tenant's records or memory.
 - Failed webhook processing can recover without duplicate leads or notifications.
 - AI and infrastructure usage can be measured per tenant.
 
-## 13. Non-goals for the first MVP
+## 14. Non-goals for the first MVP
 
 Do not start with:
 - Every social platform at once.
 - Fully autonomous customer messaging.
+- Outbound PSTN cold-calling to external customers or leads (initial proactive calling is strictly cloud-to-user through the CeCortex mobile app).
 - A custom-trained foundation model.
 - Complex multi-agent orchestration.
 - Dedicated infrastructure for every tenant.
@@ -317,7 +347,7 @@ Do not start with:
 
 Prove the real-estate inquiry workflow first, then expand.
 
-## 14. Product identity
+## 15. Product identity
 
 - Company / platform: CeCortex
 - Assistant: Cece
