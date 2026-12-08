@@ -182,3 +182,75 @@ Not done, in the order worth doing (the machine has an RTX 4050 6 GB):
   A false alarm (noise, or silence after the interruption) makes her answer the original request.
 - Not verified with a real microphone. Known risk: on loudspeakers her own voice can trip the
   detector despite echo cancellation; the bar is higher while she speaks (0.06 RMS against 0.025).
+
+## AI security and tenant isolation (decided 2026-12-09)
+
+Rule: the model is never the security boundary. It only receives one workspace's data, so there
+is nothing from another workspace for it to reveal, whatever it is told.
+
+Web assistant routes (`apps/web/src/app/api/cece/*`):
+
+- Every route starts with `authorizeCeceRequest` in `apps/web/src/lib/ceceAccess.ts`: refuses
+  requests made by another site, refuses a deployed server unless `CECE_PUBLIC_DEMO=true` is set
+  (the web app has no sign-in yet), caps body size, and rate-limits per caller (in one process;
+  several servers need a shared store).
+- The workspace comes from `resolveWorkspace`, which accepts only a slug this server holds. The
+  assistant's name and the business name in the prompt come from that record, not from the caller.
+  Memory is read and written only under that workspace's key.
+- Input: message, history and context are rebuilt into fixed shapes with length caps. History
+  keeps only `user` and `assistant` turns, so a caller cannot add a `system` turn.
+- Output: `guardActions` checks every action from the model or the rules before it is applied:
+  inquiries must be on screen, `open_url` must be an http(s) page or an in-app path, and "forget"
+  needs a name or phrase of three characters or more.
+- Changing the provider key or voice service address is limited to a local development server;
+  the voice service address must be on the same machine.
+- What the microphone heard is no longer written to the server log.
+- The checks themselves are in `packages/domain/src/ai-guard.ts` with tests.
+
+Not done:
+
+- Sign-in for the web app. Until it exists, a caller allowed into the demo can name either demo
+  workspace. With sign-in, the workspace must come from the session and a membership check, in
+  `authorizeCeceRequest` / `resolveWorkspace`.
+- A confirmation step in the interface for actions that reach a customer. Today the rules tell
+  the model when to ask first; once real customer messages feed the prompt, approval should not
+  depend on the model alone.
+- `zod` stays on v3: v4 changes types used by `packages/ai/src/router.ts`. The open advisory is
+  about oversized input, which the API's 64 KiB body limit bounds.
+
+## API and database hardening (decided 2026-12-09)
+
+- Custom webhooks: `POST /webhooks/custom/:integrationId`, one signing secret per integration
+  (derived from `CUSTOM_WEBHOOK_SECRET` and the integration id, shown once when the integration is
+  created), signature over `<timestamp>.<body>` with a 5-minute window. The tenant comes from the
+  integration row; an account id in the body is ignored. The shared `/webhooks/custom_webhook`
+  endpoint is gone. Webhook responses no longer return tenant or event ids.
+- Facebook and Instagram accounts cannot be connected through `POST .../integrations` any more.
+  A page id is public, so accepting one unproven let any workspace claim another's page. They
+  return 403 `VERIFIED_CONNECTION_REQUIRED` until a Meta sign-in flow exists that proves the
+  caller administers the page. Existing integration rows keep working.
+- Usage and quotas: only the platform (internal key) writes the usage ledger. A workspace with no
+  quota row gets no model calls. Usage is keyed per processing run, so a retry or replay is
+  billed. The allowance is read again before the second model call. Each stored webhook event is
+  counted. New quota rows default to `hard_stop_on_limit = true`.
+- Models: workspaces choose from `ALLOWED_AI_MODELS` in `packages/domain/src/ai-routing.ts`; the
+  router falls back to the default for anything else, including values written straight to the
+  database.
+- Direct database writes (`supabase/migrations/20261209000200_security_hardening.sql`): triggers
+  stop a signed-in user from changing their own role, assigning or inviting to a role at or above
+  their own, granting or restoring a permission they do not hold, changing a workspace's type or
+  creator, marking a custom domain verified, changing their profile email, or changing what the
+  assistant may do on another member's calls.
+- Errors: database and provider error text stays in server logs. Callers get fixed messages;
+  malformed ids get 404.
+
+Not done:
+
+- Meta sign-in flow (see above), so new Facebook and Instagram connections are blocked.
+- Quota reservation: two events processed at the same moment can both pass the check before
+  either is recorded. No rate limiting on the Workers API.
+- An owner can still delete their workspace through the database, which removes its usage and
+  audit rows with it. Whether to keep those after deletion is a product decision.
+- The auth verifier still falls back to the service-role key when `SUPABASE_PUBLISHABLE_KEY` is
+  unset (`apps/api/src/index.ts`). Set the publishable key in every environment.
+- Existing quota rows keep their current `hard_stop_on_limit` value.

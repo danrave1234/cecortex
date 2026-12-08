@@ -1,0 +1,122 @@
+# Builds the signed Android app and publishes it as a GitHub release, which the app's
+# in-app updater reads (apps/mobile/android/.../update/UpdateController.java).
+#
+# Start a release by pushing a tag:  git tag android-v0.2.0 && git push origin android-v0.2.0
+#
+# Needs these repository settings (Settings > Secrets and variables > Actions):
+#   secrets: CECORTEX_ANDROID_KEYSTORE_BASE64, CECORTEX_ANDROID_KEYSTORE_PASSWORD,
+#            CECORTEX_ANDROID_KEY_ALIAS, CECORTEX_ANDROID_KEY_PASSWORD
+#   variable: CECORTEX_APP_URL (the public https address of the web app, e.g. https://app.example.com/mobile)
+name: Mobile release (Android)
+
+on:
+  push:
+    tags:
+      - "android-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version from the tag
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^android-v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Tag '$tag' must look like android-v1.2.3" >&2
+            exit 1
+          fi
+          major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[3]}"
+          if (( minor > 99 || patch > 99 )); then
+            echo "Minor and patch must be 0-99 so the version code keeps increasing." >&2
+            exit 1
+          fi
+          # 1.2.3 -> 10203. Android only installs an update with a higher version code.
+          echo "name=${major}.${minor}.${patch}" >> "$GITHUB_OUTPUT"
+          echo "code=$(( major * 10000 + minor * 100 + patch ))" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Point the app at the hosted web app
+        env:
+          CECORTEX_RELEASE: "1"
+          CECORTEX_APP_URL: ${{ vars.CECORTEX_APP_URL }}
+        run: pnpm --filter @cecortex/mobile exec cap sync android
+
+      - name: Unit tests
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon testReleaseUnitTest
+
+      - name: Build the signed APK
+        working-directory: apps/mobile/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.CECORTEX_ANDROID_KEYSTORE_BASE64 }}
+          CECORTEX_KEYSTORE_PASSWORD: ${{ secrets.CECORTEX_ANDROID_KEYSTORE_PASSWORD }}
+          CECORTEX_KEY_ALIAS: ${{ secrets.CECORTEX_ANDROID_KEY_ALIAS }}
+          CECORTEX_KEY_PASSWORD: ${{ secrets.CECORTEX_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "The signing keystore secret is not set; an unsigned APK cannot be installed or updated." >&2
+            exit 1
+          fi
+          export CECORTEX_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$CECORTEX_KEYSTORE_PATH"
+          ./gradlew --no-daemon assembleRelease \
+            -PcecortexVersionName="${{ steps.version.outputs.name }}" \
+            -PcecortexVersionCode="${{ steps.version.outputs.code }}"
+          rm -f "$CECORTEX_KEYSTORE_PATH"
+
+      - name: Verify the signature and write update.json
+        id: package
+        run: |
+          apk_in="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          "$apksigner" verify --print-certs "$apk_in"
+          name="cecortex-${{ steps.version.outputs.name }}.apk"
+          mkdir -p dist
+          cp "$apk_in" "dist/$name"
+          sha="$(sha256sum "dist/$name" | cut -d' ' -f1)"
+          size="$(stat -c %s "dist/$name")"
+          # A shallow tag checkout can drop the tag's message, so fetch the tag itself.
+          git fetch --force --depth=1 origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          notes="$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")"
+          jq -n \
+            --argjson versionCode "${{ steps.version.outputs.code }}" \
+            --arg versionName "${{ steps.version.outputs.name }}" \
+            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${name}" \
+            --arg sha256 "$sha" \
+            --argjson size "$size" \
+            --arg notes "$notes" \
+            '{versionCode: $versionCode, versionName: $versionName, url: $url, sha256: $sha256, size: $size, notes: $notes}' \
+            > dist/update.json
+          cat dist/update.json
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.apk dist/update.json \
+            --title "CeCortex for Android ${{ steps.version.outputs.name }}" \
+            --generate-notes \
+            --latest

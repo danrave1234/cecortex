@@ -27,9 +27,54 @@ export async function computeHmacSha256Hex(
     .join("");
 }
 
+/** How far a signed timestamp may be from the server's clock before the request is treated as a replay. */
+export const WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 300;
+
 /**
- * Constant-time verification of Meta (`x-hub-signature-256: sha256=<hex>`) and
- * CeCortex custom webhook (`x-cecortex-signature-256: sha256=<hex>`) headers.
+ * The signing secret of one custom-webhook integration, derived from the server's master
+ * secret and the integration id. Each integration gets its own secret without any secret
+ * being stored, and knowing one tells a tenant nothing about another's.
+ */
+export async function deriveIntegrationWebhookSecret(
+  masterSecret: string,
+  integrationId: string,
+): Promise<string> {
+  return computeHmacSha256Hex(
+    new TextEncoder().encode(`cecortex-webhook-v1:${integrationId}`),
+    masterSecret,
+  );
+}
+
+/**
+ * Verifies a custom webhook signed as HMAC-SHA256 over `<unix seconds>.<raw body>`. The
+ * timestamp is inside the signed bytes, so a captured request stops working after the
+ * tolerance window instead of being replayable for ever.
+ */
+export async function verifyTimestampedWebhookSignature(input: {
+  rawBody: Uint8Array;
+  timestampHeader: string | undefined;
+  signatureHeader: string | undefined;
+  secret: string | undefined;
+  nowMs: number;
+}): Promise<boolean> {
+  const timestamp = input.timestampHeader?.trim() ?? "";
+  if (!/^\d{10}$/.test(timestamp)) {
+    return false;
+  }
+  const ageSeconds = Math.abs(input.nowMs / 1000 - Number(timestamp));
+  if (ageSeconds > WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS) {
+    return false;
+  }
+  const prefix = new TextEncoder().encode(`${timestamp}.`);
+  const signed = new Uint8Array(prefix.byteLength + input.rawBody.byteLength);
+  signed.set(prefix, 0);
+  signed.set(input.rawBody, prefix.byteLength);
+  return verifyWebhookHmacSignature(signed, input.signatureHeader, input.secret);
+}
+
+/**
+ * Constant-time verification of a `sha256=<hex>` HMAC header, as sent by Meta in
+ * `x-hub-signature-256`.
  */
 export async function verifyWebhookHmacSignature(
   rawBody: Uint8Array,

@@ -82,7 +82,8 @@ export function updateCeceServerConfig(
 
 export function maskApiKey(key: string): string | null {
   if (!key || key.length < 10) return null;
-  return `${key.slice(0, 7)}…${key.slice(-4)}`;
+  // Only the tail: enough to tell two keys apart, nothing that narrows a guess at the rest.
+  return `…${key.slice(-4)}`;
 }
 
 export async function persistEnvLocalKey(
@@ -103,16 +104,6 @@ export async function persistEnvLocalKey(
     lines.push(`${name}=${value.trim()}`);
   }
   await writeFile(envPath, `${lines.join("\n")}\n`, "utf8");
-}
-
-export function isLocalhostRequest(request: Request): boolean {
-  const host = (request.headers.get("host") ?? "").toLowerCase();
-  return (
-    host.startsWith("localhost:") ||
-    host === "localhost" ||
-    host.startsWith("127.0.0.1:") ||
-    host === "127.0.0.1"
-  );
 }
 
 export async function probeVoicebox(voiceboxUrl: string): Promise<{

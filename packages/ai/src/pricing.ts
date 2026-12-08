@@ -24,6 +24,11 @@ const MODEL_PRICING: Record<string, TokenPricePer1M> = {
   "@cf/openai/whisper": { inputUsd: 0.02, outputUsd: 0 },
 };
 
+/** True when a model has its own price, so its spend is not estimated from another model's rate. */
+export function hasModelPricing(model: string): boolean {
+  return Object.hasOwn(MODEL_PRICING, model);
+}
+
 /**
  * Computes estimated model spend in integer USD micros ($1.00 = 1_000_000 micros).
  */

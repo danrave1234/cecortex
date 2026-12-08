@@ -226,12 +226,20 @@ export interface FoundationRepository {
     integrationId: string,
   ): Promise<TenantIntegration | null>;
 
+  /**
+   * Looks an integration up by id alone, for an incoming webhook whose URL carries that id.
+   * The id is an unguessable UUID and the caller must still verify the request's signature
+   * with that integration's own secret before trusting anything in it.
+   */
+  getIntegrationForWebhook(integrationId: string): Promise<TenantIntegration | null>;
+
   findActiveIntegrationByExternalAccount(
     provider: IntegrationProvider,
     externalAccountId: string,
   ): Promise<TenantIntegration | null>;
 
   updateIntegrationHealth(
+    tenantId: string,
     integrationId: string,
     input: UpdateIntegrationHealthInput,
   ): Promise<TenantIntegration | null>;

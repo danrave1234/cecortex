@@ -191,7 +191,7 @@ export class MemoryFoundationRepository implements FoundationRepository {
       monthlyEventsLimit: 50_000,
       monthlyBudgetUsdMicros: 25_000_000,
       alertThresholdPercent: 80,
-      hardStopOnLimit: false,
+      hardStopOnLimit: true,
       updatedBy: actorUserId,
       createdAt: ts,
       updatedAt: ts,
@@ -734,7 +734,7 @@ export class MemoryFoundationRepository implements FoundationRepository {
       ) {
         throw new RepositoryError(
           "CONFLICT",
-          `Active integration for ${input.provider}:${input.externalAccountId} already exists.`,
+          "A record with these values already exists.",
         );
       }
     }
@@ -778,6 +778,11 @@ export class MemoryFoundationRepository implements FoundationRepository {
     return item && item.tenantId === tenantId ? item : null;
   }
 
+  async getIntegrationForWebhook(integrationId: string): Promise<TenantIntegration | null> {
+    const item = this.integrations.get(integrationId);
+    return item && item.status !== "disconnected" ? item : null;
+  }
+
   async findActiveIntegrationByExternalAccount(
     provider: IntegrationProvider,
     externalAccountId: string,
@@ -795,11 +800,12 @@ export class MemoryFoundationRepository implements FoundationRepository {
   }
 
   async updateIntegrationHealth(
+    tenantId: string,
     integrationId: string,
     input: UpdateIntegrationHealthInput,
   ): Promise<TenantIntegration | null> {
     const current = this.integrations.get(integrationId);
-    if (!current) return null;
+    if (!current || current.tenantId !== tenantId) return null;
     const updated: TenantIntegration = {
       ...current,
       status: input.status ?? current.status,
@@ -1221,7 +1227,7 @@ export async function createSeededMemoryRepository(): Promise<SeededFoundationFi
     syncIntervalMinutes: 60,
     metadata: {},
   });
-  await repository.updateIntegrationHealth(mariaPage.id, {
+  await repository.updateIntegrationHealth(ind.tenant.id, mariaPage.id, {
     lastWebhookAt: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
     lastSyncAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
     lastSyncStatus: "ok",
@@ -1235,7 +1241,7 @@ export async function createSeededMemoryRepository(): Promise<SeededFoundationFi
     syncIntervalMinutes: 30,
     metadata: {},
   });
-  await repository.updateIntegrationHealth(harborPage.id, {
+  await repository.updateIntegrationHealth(brk.tenant.id, harborPage.id, {
     lastWebhookAt: new Date(Date.now() - 3 * 60 * 1000).toISOString(),
     lastSyncAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
     lastSyncStatus: "ok",

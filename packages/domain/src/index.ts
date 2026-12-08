@@ -9,3 +9,5 @@ export * from "./events-integrations.js";
 export * from "./spoken-text.js";
 export * from "./heard-speech.js";
 export * from "./cece-context.js";
+export * from "./ai-guard.js";
+export * from "./tenant-memory.js";

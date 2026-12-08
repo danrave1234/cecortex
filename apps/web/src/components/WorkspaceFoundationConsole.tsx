@@ -15,6 +15,7 @@ import {
   evaluateProactiveCallDecision,
   isUnintelligibleSpeech,
   redactSensitive,
+  safeBrowserTarget,
   toBrandingCssVariables,
   type CallMinUrgency,
 } from "@cecortex/domain";
@@ -42,6 +43,8 @@ import {
 import { ceceSpeech, type WakeWatchStatus } from "../lib/speechEngine";
 import { runRadialViewTransition, type SurfaceMode } from "../lib/viewTransition";
 import { normalizeCeceTranscript, parseWakeUtterance } from "../lib/wakeWord";
+import { createDemoInquiries, type CeceInquiry } from "../lib/ceceInquiries";
+import { AppUpdateSettings } from "./AppUpdateSettings";
 import { CeceLook, type AgentState, type CeceLookCue } from "./CeceLook";
 import { LiveWaveform } from "./elevenlabs-ui/live-waveform";
 import { ShimmeringText } from "./elevenlabs-ui/shimmering-text";
@@ -66,19 +69,7 @@ import {
 export type AssistantViewMode = "focus" | "mobile";
 type TtsProviderPref = "openai" | "voicebox" | "auto";
 
-interface BuyerLead {
-  id: BuyerId;
-  buyerName: string;
-  property: string;
-  shortTag: string;
-  primaryActionLabel: string;
-  spokenBrief: string;
-  spokenConfirm: string;
-  /** The reply she has drafted for this customer, shown beside her before it is sent. */
-  draftSubject: string;
-  draftReply: string;
-  status: "calling" | "waiting" | "approved" | "held";
-}
+type BuyerLead = CeceInquiry;
 
 interface CeceConfigState {
   hasOpenAiKey: boolean;
@@ -148,48 +139,7 @@ function formatModelShort(model: string): string {
 // which covers several minutes of talk. Older context is the job of saved memory, not this window.
 const CONVERSATION_MEMORY_MESSAGES = 24;
 
-function createInitialLeads(firstName: string): BuyerLead[] {
-  return [
-    {
-      id: "carlo",
-      buyerName: "Carlo Mendoza",
-      property: "Oakwood 3BR",
-      shortTag: "Tomorrow 2 PM · Cash",
-      primaryActionLabel: "Lock 2 PM",
-      spokenBrief: `${firstName}, Carlo would like to view the Oakwood three-bedroom tomorrow at two. Cash buyer. Shall I confirm it?`,
-      spokenConfirm: "Done. Carlo is confirmed for two tomorrow.",
-      draftSubject: "Your viewing at Oakwood, tomorrow 2 PM",
-      draftReply: `Hi Carlo,\n\nThe Oakwood three-bedroom is still available, and you are confirmed for a viewing tomorrow at 2 PM. I will meet you at the lobby.\n\n${firstName}`,
-      status: "waiting",
-    },
-    {
-      id: "hannah",
-      buyerName: "Hannah Lim",
-      property: "Garnetville PH",
-      shortTag: "Friday 10 AM · 2-car bay",
-      primaryActionLabel: "Confirm 2 bays",
-      spokenBrief:
-        "Hannah asks whether the Garnetville penthouse has tandem parking, ahead of Friday. Shall I confirm two bays?",
-      spokenConfirm: "Done. Hannah has her answer.",
-      draftSubject: "Parking at the Garnetville penthouse",
-      draftReply: `Hi Hannah,\n\nYes, the penthouse comes with tandem parking for two cars. I will show you both bays on Friday at 10 AM.\n\n${firstName}`,
-      status: "waiting",
-    },
-    {
-      id: "marco",
-      buyerName: "Marco Reyes",
-      property: "Seaside Villa",
-      shortTag: "₱48M · Signed LOI",
-      primaryActionLabel: "Book review",
-      spokenBrief:
-        "Marco sent a signed letter of intent for Seaside Villa, at forty-eight million. Shall I book the closing review?",
-      spokenConfirm: "Done. The closing review is booked.",
-      draftSubject: "Closing review for Seaside Villa",
-      draftReply: `Hi Marco,\n\nThank you for the signed letter of intent. I have booked the closing review, and you will receive the invitation shortly.\n\n${firstName}`,
-      status: "waiting",
-    },
-  ];
-}
+const createInitialLeads = createDemoInquiries;
 
 export function WorkspaceFoundationConsole({
   workspaces: initialWorkspaces,
@@ -763,7 +713,9 @@ export function WorkspaceFoundationConsole({
           }
 
           case "browser_action": {
-            const target = action.target ?? "";
+            // The server already checks the address; checking again here keeps a bad one from ever reaching window.open.
+            const target =
+              action.operation === "open_url" ? (safeBrowserTarget(action.target) ?? "") : (action.target ?? "");
             if (action.operation === "open_url" && target) {
               const win = window.open(target, "_blank", "noopener,noreferrer");
               showBanner(
@@ -1573,7 +1525,7 @@ export function WorkspaceFoundationConsole({
 
           <button
             type="button"
-            className="circle-icon-btn"
+            className="circle-icon-btn view-toggle-btn"
             aria-label={
               viewMode === "focus"
                 ? "Preview mobile frame"
@@ -2286,6 +2238,8 @@ export function WorkspaceFoundationConsole({
                         ))}
                       </div>
                     </div>
+
+                    <AppUpdateSettings />
                   </>
                 )}
               </div>

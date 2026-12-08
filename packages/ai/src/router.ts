@@ -1,10 +1,12 @@
 import { z } from "zod";
 import {
   DEFAULT_OPENAI_MAIN_MODEL,
+  DEFAULT_OPENAI_REASONING_MODEL,
   DEFAULT_WORKERS_AI_EMBEDDING_MODEL,
   DEFAULT_WORKERS_AI_TRIAGE_MODEL,
   EventClassificationSchema,
   EventUrgencySchema,
+  resolveAllowedAiModel,
   type NormalizedCloudEvent,
   type QuotaEvaluation,
   type TenantAiRoutingSettings,
@@ -21,6 +23,11 @@ import {
   type ModelRouterOptions,
   type TriageOutput,
 } from "./types.js";
+
+/** A stored Workers AI model when it is on the allowlist, otherwise the default triage model. */
+function workersTriageModel(stored: string): string {
+  return resolveAllowedAiModel("cloudflare_workers_ai", stored, DEFAULT_WORKERS_AI_TRIAGE_MODEL);
+}
 
 const TriageJsonSchema = z.object({
   classification: EventClassificationSchema.catch("general_inquiry"),
@@ -151,7 +158,7 @@ export class HybridModelRouter {
     ];
 
     if (routing.triageProvider === "cloudflare_workers_ai" && this.workersAi) {
-      const model = routing.triageModel || DEFAULT_WORKERS_AI_TRIAGE_MODEL;
+      const model = workersTriageModel(routing.triageModel);
       const res = await this.workersAi.generateJsonText({
         model,
         messages,
@@ -176,7 +183,7 @@ export class HybridModelRouter {
     if (this.openAi) {
       const model =
         routing.triageProvider === "openai"
-          ? routing.triageModel
+          ? resolveAllowedAiModel("openai", routing.triageModel, DEFAULT_OPENAI_MAIN_MODEL)
           : DEFAULT_OPENAI_MAIN_MODEL;
       const res = await this.openAi.generateJsonText({
         model,
@@ -250,8 +257,8 @@ export class HybridModelRouter {
     const selectedOpenAiModel =
       input.routing.escalateToReasoningOnUrgent &&
       input.triage.urgency === "urgent"
-        ? input.routing.reasoningModel
-        : input.routing.mainModel;
+        ? resolveAllowedAiModel("openai", input.routing.reasoningModel, DEFAULT_OPENAI_REASONING_MODEL)
+        : resolveAllowedAiModel("openai", input.routing.mainModel, DEFAULT_OPENAI_MAIN_MODEL);
 
     // Primary path: OpenAI
     if (input.routing.mainProvider === "openai" && this.openAi) {
@@ -284,8 +291,7 @@ export class HybridModelRouter {
           this.workersAi &&
           isRetryableAiError(error)
         ) {
-          const fallbackModel =
-            input.routing.triageModel || DEFAULT_WORKERS_AI_TRIAGE_MODEL;
+          const fallbackModel = workersTriageModel(input.routing.triageModel);
           const res = await this.workersAi.generateJsonText({
             model: fallbackModel,
             messages,
@@ -316,8 +322,8 @@ export class HybridModelRouter {
     if (this.workersAi) {
       const model =
         input.routing.mainProvider === "cloudflare_workers_ai"
-          ? input.routing.mainModel
-          : input.routing.triageModel || DEFAULT_WORKERS_AI_TRIAGE_MODEL;
+          ? workersTriageModel(input.routing.mainModel)
+          : workersTriageModel(input.routing.triageModel);
       const res = await this.workersAi.generateJsonText({
         model,
         messages,
@@ -357,7 +363,11 @@ export class HybridModelRouter {
     >,
   ): Promise<EmbeddingResult> {
     if (this.workersAi && routing.embeddingProvider === "cloudflare_workers_ai") {
-      const model = routing.embeddingModel || DEFAULT_WORKERS_AI_EMBEDDING_MODEL;
+      const model = resolveAllowedAiModel(
+        "cloudflare_workers_ai",
+        routing.embeddingModel,
+        DEFAULT_WORKERS_AI_EMBEDDING_MODEL,
+      );
       const res = await this.workersAi.embed({
         model,
         texts,

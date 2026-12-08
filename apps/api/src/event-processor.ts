@@ -6,7 +6,9 @@ import {
   type EventTriageRecord,
 } from "@cecortex/domain";
 import {
+  AiProviderError,
   isRetryableAiError,
+  QuotaHardStopError,
   type HybridModelRouter,
 } from "@cecortex/ai";
 import { RepositoryError, type FoundationRepository } from "@cecortex/db";
@@ -28,6 +30,26 @@ export interface ProcessEventResult {
   outcome: ProcessEventOutcome;
   retryDelaySeconds?: number;
   error?: string;
+}
+
+/**
+ * The error text kept on an event, which the workspace's own users can read. A provider's
+ * error body or a database message can carry prompt text, keys in URLs or schema details,
+ * so only a fixed description is stored and the full error goes to the server log.
+ */
+function describeProcessingError(error: unknown): string {
+  if (error instanceof QuotaHardStopError) {
+    return "The workspace has reached its usage limit.";
+  }
+  if (error instanceof AiProviderError) {
+    return error.statusCode === null
+      ? `The ${error.provider} request could not be completed.`
+      : `The ${error.provider} request failed with status ${error.statusCode}.`;
+  }
+  if (error instanceof RepositoryError) {
+    return `A storage error occurred (${error.code}).`;
+  }
+  return "Event processing failed.";
 }
 
 export async function processCloudEventById(input: {
@@ -62,6 +84,9 @@ export async function processCloudEventById(input: {
   }
 
   const nextAttempt = event.attemptCount;
+  // One id per run. A retry or a replay is a new run that spends tokens again, so its usage must not
+  // be dropped as a duplicate of the first run's ledger rows.
+  const runId = crypto.randomUUID();
 
   try {
     // Stage 1: Deterministic noise/echo/receipt filter ($0 AI cost)
@@ -115,7 +140,12 @@ export async function processCloudEventById(input: {
       repository.listTenantMembers(tenantId),
     ]);
 
-    const quotaEvaluation = quota ? evaluateQuotaStatus(quota, rollup) : null;
+    // No quota row means no limit was ever set for this workspace. Model calls run on the platform's
+    // own keys, so that is treated as "not allowed" rather than "unlimited".
+    if (!quota) {
+      throw new QuotaHardStopError("No usage quota is set for this workspace.");
+    }
+    const quotaEvaluation = evaluateQuotaStatus(quota, rollup);
     const ownerMember =
       members.find((m) => m.role === "owner" && m.status === "active") ??
       members.find((m) => m.status === "active") ??
@@ -138,7 +168,7 @@ export async function processCloudEventById(input: {
         inputTokens: triageOut.usage.inputTokens,
         outputTokens: triageOut.usage.outputTokens,
         estimatedCostUsdMicros: triageOut.usage.estimatedCostUsdMicros,
-        idempotencyKey: `event:${eventId}:triage`,
+        idempotencyKey: `event:${eventId}:${runId}:triage`,
         correlationId: event.correlationId,
         metadata: { stage: "edge_triage_ai" },
       });
@@ -187,7 +217,7 @@ export async function processCloudEventById(input: {
       });
 
       if (event.integrationId) {
-        await repository.updateIntegrationHealth(event.integrationId, {
+        await repository.updateIntegrationHealth(tenantId, event.integrationId, {
           status: "active",
           consecutiveFailures: 0,
           lastErrorMessage: null,
@@ -210,7 +240,11 @@ export async function processCloudEventById(input: {
       communicationStyle:
         overview?.assistant.communicationStyle ?? "concise_professional",
       routing,
-      quotaEvaluation,
+      // Read again: the triage call above, and other events running at the same time, have used some of the allowance.
+      quotaEvaluation: evaluateQuotaStatus(
+        quota,
+        await repository.getMonthlyUsageRollup(tenantId, toUtcBillingMonth()),
+      ),
     });
 
     await repository.recordUsage(tenantId, null, {
@@ -221,7 +255,7 @@ export async function processCloudEventById(input: {
       inputTokens: analysis.usage.inputTokens,
       outputTokens: analysis.usage.outputTokens,
       estimatedCostUsdMicros: analysis.usage.estimatedCostUsdMicros,
-      idempotencyKey: `event:${eventId}:main`,
+      idempotencyKey: `event:${eventId}:${runId}:main`,
       correlationId: event.correlationId,
       metadata: {
         stage: "main_ai_analysis",
@@ -288,7 +322,7 @@ export async function processCloudEventById(input: {
     });
 
     if (event.integrationId) {
-      await repository.updateIntegrationHealth(event.integrationId, {
+      await repository.updateIntegrationHealth(tenantId, event.integrationId, {
         status: "active",
         consecutiveFailures: 0,
         lastErrorMessage: null,
@@ -297,8 +331,15 @@ export async function processCloudEventById(input: {
 
     return { outcome: "processed" };
   } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : "Unknown event processing error";
+    console.error(
+      JSON.stringify({
+        level: "error",
+        eventId,
+        tenantId,
+        message: error instanceof Error ? error.message : "Unknown event processing error",
+      }),
+    );
+    const errorMessage = describeProcessingError(error);
     const retryable =
       error instanceof RepositoryError
         ? error.retryable
@@ -336,7 +377,7 @@ export async function processCloudEventById(input: {
       );
       if (integration) {
         const failures = integration.consecutiveFailures + 1;
-        await repository.updateIntegrationHealth(integration.id, {
+        await repository.updateIntegrationHealth(tenantId, integration.id, {
           consecutiveFailures: failures,
           status: failures >= 3 ? "degraded" : integration.status,
           lastErrorMessage: errorMessage,
@@ -415,7 +456,7 @@ export async function runScheduledHealthAndRetrySweep(deps: {
   const expiring = await deps.repository.listExpiringIntegrations(48);
   for (const integration of expiring) {
     if (integration.status === "active") {
-      await deps.repository.updateIntegrationHealth(integration.id, {
+      await deps.repository.updateIntegrationHealth(integration.tenantId, integration.id, {
         status: "degraded",
         lastErrorMessage: "Integration OAuth token expires within 48 hours.",
       });

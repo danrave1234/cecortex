@@ -76,26 +76,53 @@ which is the order a provider prefix cache needs.
 | (c) Durable facts | Customer and business facts with provenance | `memory_facts` | Only the facts selected for this turn (section 5) |
 | (d) Document chunks | Uploaded files split into page-sized chunks | `knowledge_documents`, `knowledge_chunks` | Only the chunks selected for this turn, within the budget |
 
-Proposed tables, in the style of `supabase/migrations/20261208000200_*`: `tenant_id` on every
-row, RLS enabled, reads gated by `private.has_tenant_permission(tenant_id, 'memory:read')`,
-writes by `memory:manage` or the service role.
+Memory and knowledge tables are built in
+`supabase/migrations/20261209000100_tenant_memory_and_knowledge.sql`. The conversation tables
+are still proposed and come with compaction.
 
-- `conversations (id, tenant_id, user_id, channel, started_at, last_turn_at, status)`.
-- `conversation_turns (id, tenant_id, conversation_id, role, content_redacted, token_estimate, created_at)`.
-  Append-only, like `event_processing_attempts`. Rows older than the retention window are
-  deleted once a summary covers them.
-- `conversation_summaries (conversation_id, tenant_id, summary, covers_through_turn_id, token_estimate, model, rules_version, updated_at)`.
-  One row per conversation, replaced on each compaction.
-- `memory_facts (id, tenant_id, subject, category, fact, source, source_ref, created_by, confirmations, first_seen_at, last_confirmed_at, expires_at, superseded_by, embedding vector(768), search tsvector)`.
-  `source` is one of `user_said`, `assistant_inferred`, `document`, `event`, `seed`. A
-  superseded fact is kept, with `superseded_by` set, so a correction does not lose the
-  earlier value.
-- `knowledge_documents (id, tenant_id, title, mime, page_count, uploaded_by, content_hash, created_at)`.
-- `knowledge_chunks (id, tenant_id, document_id, page_from, page_to, heading, content, token_estimate, embedding vector(768), search tsvector)`.
+- `memory_facts`:
+  - columns: `id`, `tenant_id`, `subject`, `category`, `fact`, `source`, `source_ref`,
+    `created_by`, `confirmations`, `first_seen_at`, `last_confirmed_at`, `expires_at`,
+    `superseded_by`, `embedding vector(768)`, `embedding_model`, `search tsvector`;
+  - `source` is one of `user_said`, `assistant_inferred`, `document`, `event`, `seed`;
+  - a superseded fact is kept, with `superseded_by` set, so a correction does not lose the
+    earlier value.
+- `knowledge_documents`: `id`, `tenant_id`, `title`, `mime_type`, `page_count`,
+  `content_hash`, `uploaded_by`, with `unique (tenant_id, content_hash)`.
+- `knowledge_chunks`: `id`, `tenant_id`, `document_id`, `chunk_index`, `page_number`,
+  `heading`, `content`, `token_estimate`, `embedding vector(768)`, `embedding_model`,
+  `search tsvector`. A chunk never crosses a page.
+- Proposed, not built: `conversations`, `conversation_turns` (append-only, deleted after
+  retention once a summary covers them) and `conversation_summaries` (one row per
+  conversation, replaced on each compaction).
 
-Indexes: `(tenant_id, subject)`, GIN on `search`, and HNSW on `embedding` (pgvector).
-Every query filters by `tenant_id` before it ranks, so one tenant's data cannot reach another
-tenant's results.
+**Tenant isolation (owner's requirement, 2026-12-09).**
+1. **Every row is tied to one tenant.** Every row has `tenant_id not null`. Child rows point to
+   their parent through `(tenant_id, id)` foreign keys. So a chunk cannot belong to another
+   tenant's document, and a fact cannot be superseded by another tenant's fact.
+2. **RLS is enabled and forced on all three tables.** Reads need `memory:read`; writes need
+   `memory:manage`. Both also require `tenant_id = private.current_tenant_id()`.
+3. **The tenant comes from auth.** `private.current_tenant_id()` takes `active_tenant_id` from
+   the JWT's `app_metadata`, which only the server can set, and returns it only while the
+   user is an active member. Otherwise it returns null, which matches no rows.
+   - The signed-in search functions `match_memory_facts` and `match_knowledge_chunks` take no
+     tenant argument.
+   - Server code running as `service_role` uses `match_*_service(p_tenant_id, ...)`. It passes
+     the tenant it resolved from its own auth or from the event row. Authenticated users
+     cannot execute these functions.
+4. **There is no ANN or GIN index**, because such an index would span tenants. Search is exact
+   cosine similarity plus full-text rank, over only the rows that btree indexes select for
+   one tenant. A tenant with tens of thousands of chunks is still fast. If one outgrows that,
+   partition by tenant and index each partition.
+5. **Code cannot invent a tenant.** In code, a `TenantContext`
+   (`packages/domain/src/tenant-memory.ts`) can only be built from an active membership or
+   from a tenant that server code read from stored data. Every `TenantMemoryRepository`
+   method takes one, so nothing accepts a tenant id from a request body or a model reply.
+6. **Text is censored before it is stored or embedded.** `redactSensitive` runs through
+   `prepareFactForStorage` (facts), `chunkDocumentPages` (documents) and `embedForMemory`
+   (embedding requests).
+7. **Retrieved memory is data.** It goes only into the delimited `<memory>` and `<documents>`
+   blocks of the turn context (section 2).
 
 ## 4. Compaction
 
@@ -218,39 +245,63 @@ embedding, writes one `usage_ledger` row through `recordUsage`:
 The first slice logs the provider's reported usage, including cached tokens, for each turn.
 Writing the ledger rows from the web app waits on the database choice (section 9).
 
-## 8. First slice and what is not built
+## 8. What is built and what is not
 
-Built:
-- `packages/domain/src/cece-context.ts`:
+First slice, in the chat route:
+- `packages/domain/src/cece-context.ts` holds:
   - the versioned rules core;
   - the workspace and turn blocks, with `quoteData` around untrusted text;
-  - `selectRelevantFacts`, ranking by keyword, name and active inquiry within a token budget;
-  - `assessFactNovelty`, sorting a fact into duplicate, update or new;
-  - tests for each.
-- `apps/web/src/lib/cecePersona.ts` assembles the layers in the cache-friendly order.
-  The chat route sends only the selected facts and requests usage, including cached tokens.
-- `apps/web/src/lib/ceceClientMemory.ts`: a write passes the novelty check first, and each
-  fact stores `confirmations`, `lastConfirmedAt` and `source`.
+  - `selectRelevantFacts`, which ranks by keyword, name and active inquiry within a token
+    budget;
+  - `assessFactNovelty`, which sorts a fact into duplicate, update or new.
+- `apps/web/src/lib/cecePersona.ts` assembles the layers in the cache-friendly order. The chat
+  route sends only the selected facts and logs usage, including cached tokens.
+- `apps/web/src/lib/ceceClientMemory.ts` runs the novelty check before every write. Each fact
+  records `confirmations`, `lastConfirmedAt` and `source`.
+
+Second slice, storage (after the owner chose Supabase pgvector and Workers AI on 2026-12-09):
+- The migration and its isolation rules (section 3). They are tested against real Postgres
+  with pgvector in `packages/db/test/rls-tenant-memory.test.ts`, which covers:
+  - cross-tenant reads, a smuggled tenant id, and calls to the service-only functions;
+  - write permissions and cross-tenant supersede links;
+  - finding page 42 of a 100-page document.
+- `packages/domain/src/tenant-memory.ts`: `TenantContext`, `prepareFactForStorage`,
+  `factExpiry`, and `chunkDocumentPages` (page-bounded chunks with overlap).
+- `packages/db/src/tenant-memory-repository.ts`: the `TenantMemoryRepository` interface,
+  `planFactWrite` (the equilibrium rule shared by every store), and an in-memory
+  implementation for tests and the demo.
+- `packages/db/src/supabase-tenant-memory-repository.ts`: the Supabase implementation. It has
+  a `user` mode (JWT, RLS, the tenant from the JWT) and a `service` mode (service role, every
+  query filtered by the context's tenant).
+- `packages/ai/src/memory-embeddings.ts`: `embedForMemory`. It censors text, sends it in
+  batches of 100, and refuses vectors that are not 768 numbers.
 
 Not built yet:
-- Tables, migration and repository methods for section 3.
-- Usage ledger rows written from the web app.
-- Rolling compaction, the conversation summary, and the test that checks nothing was lost.
-- Embeddings and hybrid search, document upload, chunking and page lookup.
-- Fact expiry and the nightly sweep.
+- **Connecting the chat route and memory store to the new repository.** This waits until the
+  security pass on `apps/web/src/app/api/cece/**` lands. It needs:
+  - resolving the user's membership server-side;
+  - setting `active_tenant_id` in `app_metadata` when the user switches workspace;
+  - building `TenantContext` from that membership.
+- Writing embeddings in the background after a fact or document is saved, and recording that
+  usage in `usage_ledger`.
+- Recording turn usage in the ledger from the web app.
+- Rolling compaction, the conversation tables and summary, and the check that nothing was lost.
+- The nightly sweep that deletes expired facts. Expired facts are already excluded from
+  search and lists.
+- The cap of 20 facts per subject.
 - Moving the chat route onto `packages/ai`, so it uses the router's quota guard and failover.
-- `next build` for the web app was not run. Another session was serving `apps/web/.next`
-  (`next dev` on port 3210 and `next start` on port 3033), and a build would overwrite it.
-  The web typecheck passes, and the route was exercised against the running dev server.
+- Confirming the minimum vector similarity (0.5) and the chunk size (400 tokens) on real data.
+- `next build` for the web app. It was not run because another session was serving
+  `apps/web/.next` (`next dev` on port 3210 and `next start` on port 3033).
+- **Embedding-model changes.** `embedding_model` is stored per row, so a later model change
+  can re-embed rows in the background. Until it does, the search should be limited to rows of
+  the current model; that filter is not built.
 
 ## 9. Choices for the owner
 
-1. **Database.** Recommended: Supabase Postgres with pgvector, which keeps the existing RLS
-   model and puts vectors and full text in one query. The alternative is Cloudflare D1 plus
-   Vectorize, which is closer to the API worker but splits the data and has no RLS.
-2. **Embedding provider.** Recommended: Workers AI `@cf/baai/bge-base-en-v1.5`, already the
-   default in `ai-routing.ts` and largely free. The alternative is OpenAI
-   `text-embedding-3-small`, which is slightly better on recall and costs $0.02 per 1M tokens.
+1. **Database: decided 2026-12-09.** Supabase Postgres with pgvector.
+2. **Embedding provider: decided 2026-12-09.** Workers AI `@cf/baai/bge-base-en-v1.5`, 768
+   dimensions.
 3. **Who runs compaction.** Recommended: the triage model on Workers AI. The alternative is
    `gpt-4o-mini`, which is more reliable at structured JSON.
 4. **Retention of raw turns** once a summary covers them. Recommended: 30 days, then delete.

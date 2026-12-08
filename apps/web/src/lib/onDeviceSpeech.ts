@@ -23,8 +23,17 @@ interface OnDeviceRecognitionStatics {
   install?: (options: LanguagePackOptions) => Promise<boolean>;
 }
 
+/**
+ * Android's WebView (the CeCortex Android app) exposes these methods but has no on-device
+ * recognizer behind them: calling one makes WebView kill the page, which closes the app.
+ * Its user agent carries "; wv)".
+ */
+function isAndroidWebView(): boolean {
+  return typeof navigator !== "undefined" && /;\s*wv\)/.test(navigator.userAgent);
+}
+
 function recognitionConstructor(): OnDeviceRecognitionStatics | null {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined" || isAndroidWebView()) return null;
   const w = window as unknown as {
     SpeechRecognition?: OnDeviceRecognitionStatics;
     webkitSpeechRecognition?: OnDeviceRecognitionStatics;

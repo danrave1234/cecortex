@@ -55,7 +55,8 @@ function mapPgError(error: { code?: string; message: string }): RepositoryError 
     return new RepositoryError("TRANSIENT", error.message, true);
   }
   if (error.code === "23505") {
-    return new RepositoryError("CONFLICT", error.message);
+    // Postgres names the constraint and the clashing value, which would tell one tenant what another holds.
+    return new RepositoryError("CONFLICT", "A record with these values already exists.");
   }
   if (error.code === "23514") {
     return new RepositoryError("INVALID_STATE", error.message);
@@ -983,6 +984,17 @@ export class SupabaseFoundationRepository implements FoundationRepository {
     return data ? this.mapIntegration(data) : null;
   }
 
+  async getIntegrationForWebhook(integrationId: string): Promise<TenantIntegration | null> {
+    const { data, error } = await this.client
+      .from("tenant_integrations")
+      .select("*")
+      .eq("id", integrationId)
+      .neq("status", "disconnected")
+      .maybeSingle();
+    if (error) throw mapPgError(error);
+    return data ? this.mapIntegration(data) : null;
+  }
+
   async findActiveIntegrationByExternalAccount(
     provider: IntegrationProvider,
     externalAccountId: string,
@@ -999,6 +1011,7 @@ export class SupabaseFoundationRepository implements FoundationRepository {
   }
 
   async updateIntegrationHealth(
+    tenantId: string,
     integrationId: string,
     input: UpdateIntegrationHealthInput,
   ): Promise<TenantIntegration | null> {
@@ -1017,6 +1030,7 @@ export class SupabaseFoundationRepository implements FoundationRepository {
     const { data, error } = await this.client
       .from("tenant_integrations")
       .update(patch)
+      .eq("tenant_id", tenantId)
       .eq("id", integrationId)
       .select("*")
       .maybeSingle();

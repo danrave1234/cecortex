@@ -21,7 +21,7 @@ Phase 2 delivers CeCortex's always-on cloud event backbone and a cost-discipline
 
 1. **Webhook Verification (`GET /webhooks/facebook`, `POST /webhooks/:provider`):**
    - `GET /webhooks/facebook` validates `hub.verify_token` in constant time and restricts `hub.challenge` to `[A-Za-z0-9._-]{1,128}` returned as `text/plain` with `X-Content-Type-Options: nosniff`.
-   - `POST /webhooks/:provider` enforces a 64 KiB streaming body cap and verifies HMAC-SHA256 (`x-hub-signature-256` / `x-cecortex-signature-256`) over raw request bytes in constant time before JSON parsing.
+   - `POST /webhooks/:provider` enforces a 64 KiB streaming body cap and verifies Meta's HMAC-SHA256 (`x-hub-signature-256`) over raw request bytes in constant time before JSON parsing. Custom webhooks use `POST /webhooks/custom/:integrationId` instead: each integration has its own signing secret (derived from `CUSTOM_WEBHOOK_SECRET` and the integration id), the signature in `x-cecortex-signature-256` covers `<x-cecortex-timestamp>.<raw body>` with a 5-minute window, and the tenant is taken from the integration row.
 2. **Persist-Before-Ack & Deduplication:**
    - Normalized events (including Facebook Messenger `referral.post_id` and `ad_id` metadata) are written to `public.cloud_events` with `unique (tenant_id, provider, external_event_id)` before acknowledging `200 OK`.
    - Repeated deliveries return `deduplicated: true` without re-queuing.

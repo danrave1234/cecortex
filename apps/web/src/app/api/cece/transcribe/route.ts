@@ -1,5 +1,6 @@
 import { isUnintelligibleSpeech } from "@cecortex/domain";
 import { NextResponse } from "next/server";
+import { authorizeCeceRequest } from "../../../../lib/ceceAccess";
 import {
   getCeceServerConfig,
   probeVoicebox,
@@ -26,11 +27,12 @@ function transcriptionResponse(
   const normalized = normalizeCeceTranscript(rawText);
   // Text in another script means the recogniser mis-heard English; it is dropped, not passed on.
   const filtered = isWhisperSilenceHallucination(normalized) || isUnintelligibleSpeech(normalized);
+  // What was said is never logged: a server log outlives the conversation and is read by other people.
   console.log("[cece-stt]", {
     peak: Number((stats?.peak ?? 0).toFixed(3)),
     rms: Number((stats?.rms ?? 0).toFixed(4)),
-    raw: rawText,
-    out: filtered ? "" : normalized,
+    heardChars: rawText.length,
+    filtered,
   });
   return NextResponse.json(
     filtered
@@ -39,7 +41,13 @@ function transcriptionResponse(
   );
 }
 
+/** About three minutes of 16 kHz mono speech; a listen is capped at 45 seconds, so anything larger is not ours. */
+const MAX_CLIP_BYTES = 6_000_000;
+
 export async function POST(request: Request) {
+  const access = authorizeCeceRequest(request, "listen");
+  if (!access.ok) return access.response;
+
   let formData: FormData;
   try {
     formData = await request.formData();
@@ -51,6 +59,9 @@ export async function POST(request: Request) {
   }
 
   const file = formData.get("file");
+  if (file instanceof Blob && file.size > MAX_CLIP_BYTES) {
+    return NextResponse.json({ error: "Audio clip is too large." }, { status: 413 });
+  }
   let wavStats: { peak: number; rms: number } | undefined;
   if (file instanceof Blob) {
     const bytes = new Uint8Array(await file.arrayBuffer());

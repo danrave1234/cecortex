@@ -1,7 +1,11 @@
 import {
   CECE_RULES_VERSION,
+  clampText,
   redactSensitive,
+  sanitizeChatHistory,
   selectRelevantFacts,
+  TURN_LIMITS,
+  type ChatHistoryTurn,
 } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import type {
@@ -10,6 +14,13 @@ import type {
   CeceChatTurnResponse,
   CeceClientAction,
 } from "../../../../lib/ceceActions";
+import {
+  authorizeCeceRequest,
+  buildChatContext,
+  guardActions,
+  resolveWorkspace,
+  unknownWorkspaceResponse,
+} from "../../../../lib/ceceAccess";
 import {
   forgetClientFact,
   listClientMemories,
@@ -27,14 +38,6 @@ import {
 } from "../../../../lib/ceceTtsServer";
 
 export const runtime = "nodejs";
-
-interface ChatRequestBody {
-  message: string;
-  inConversation?: boolean;
-  includeAudio?: boolean;
-  history?: Array<{ role: "user" | "assistant"; content: string }>;
-  context: CeceAppContextPayload;
-}
 
 interface RawSchemaAction {
   type:
@@ -83,6 +86,7 @@ interface RawSchemaAction {
 function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
   const actions: CeceClientAction[] = [];
   for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue;
     switch (item.type) {
       case "switch_theme":
         if (item.theme) actions.push({ type: "switch_theme", theme: item.theme });
@@ -264,7 +268,7 @@ function runLocalFallback(
   message: string,
   context: CeceAppContextPayload,
   memories: ClientMemoryFact[],
-  history: ChatRequestBody["history"] = [],
+  history: readonly ChatHistoryTurn[] = [],
 ): CeceChatTurnResponse {
   return (
     matchLocalIntent(message, context, memories, history) ??
@@ -287,7 +291,7 @@ function matchLocalIntent(
   message: string,
   context: CeceAppContextPayload,
   memories: ClientMemoryFact[],
-  history: ChatRequestBody["history"] = [],
+  history: readonly ChatHistoryTurn[] = [],
 ): CeceChatTurnResponse | null {
   const lower = message.trim().toLowerCase();
   const buyer = detectBuyer(lower, context.activeLeadId);
@@ -632,61 +636,72 @@ function logTurnUsage(
 }
 
 export async function POST(request: Request) {
-  let body: ChatRequestBody;
+  const access = authorizeCeceRequest(request, "chat");
+  if (!access.ok) return access.response;
+
+  let raw: Record<string, unknown>;
   try {
-    body = (await request.json()) as ChatRequestBody;
+    const parsed = (await request.json()) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an object");
+    raw = parsed as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
+  const rawContext = (typeof raw.context === "object" && raw.context !== null ? raw.context : {}) as Record<
+    string,
+    unknown
+  >;
+  // The workspace must be one this server holds. Its memory is the only memory this turn can read or write.
+  const workspace = await resolveWorkspace(rawContext.tenantId);
+  if (!workspace) return unknownWorkspaceResponse();
+  const tenantId = workspace.tenantId;
+  const context = buildChatContext(rawContext, workspace);
+
   // The client censors private details first. This repeats it, so nothing reaches the model or memory if a client does not.
-  const message = redactSensitive((body.message ?? "").trim()).redacted;
+  const message = redactSensitive(clampText(raw.message, TURN_LIMITS.messageChars)).redacted;
   if (!message) {
     return NextResponse.json({ error: "Missing message." }, { status: 400 });
   }
+  const history = sanitizeChatHistory(raw.history).map((turn) => ({
+    ...turn,
+    content: redactSensitive(turn.content).redacted,
+  }));
 
-  const includeAudio = Boolean(body.includeAudio);
+  const includeAudio = raw.includeAudio === true;
   const cfg = getCeceServerConfig();
-  const tenantId = (
-    body.context?.tenantId ||
-    body.context?.workspaceName ||
-    "maria-santos-realty"
-  ).trim();
   const memories = await listClientMemories(tenantId);
+
+  /** Answers from the rules, with the same action checks as a model turn. */
+  const replyLocally = async (turn: CeceChatTurnResponse) => {
+    const actions = guardActions(turn.actions, context);
+    const updatedMemories = await applyServerMemoryActions(tenantId, actions, "user_said");
+    return NextResponse.json(
+      await attachAudio({ ...turn, actions, memories: updatedMemories }, includeAudio, null),
+    );
+  };
 
   // Rules first: a plain request that a rule answers never reaches the model.
   const quick = cfg.openAiApiKey && isPlainRequest(message)
-    ? matchLocalIntent(message, body.context, memories, body.history)
+    ? matchLocalIntent(message, context, memories, history)
     : null;
   if (!cfg.openAiApiKey || quick) {
-    const fallback = quick ?? runLocalFallback(message, body.context, memories, body.history);
-    const updatedMemories = await applyServerMemoryActions(
-      tenantId,
-      fallback.actions,
-      "user_said",
-    );
-    return NextResponse.json(
-      await attachAudio(
-        { ...fallback, memories: updatedMemories },
-        includeAudio,
-        null,
-      ),
-    );
+    return replyLocally(quick ?? runLocalFallback(message, context, memories, history));
   }
 
   // Only the facts this message needs are sent; the rest stay in memory (docs/CONTEXT_MEMORY.md section 5).
-  const activeLead = body.context.leads.find((l) => l.id === body.context.activeLeadId);
+  const activeLead = context.leads.find((l) => l.id === context.activeLeadId);
   const selectedFacts = selectRelevantFacts(memories, {
     query: message,
     focusNames: activeLead ? [activeLead.buyerName] : [],
   });
-  const prompt = buildCecePrompt(body.context, selectedFacts);
+  const prompt = buildCecePrompt(context, selectedFacts);
 
   // Stable prefix first so the provider's prompt cache can reuse it across turns.
   const messages = [
     { role: "system", content: prompt.stablePrefix },
     { role: "system", content: prompt.turnContext },
-    ...(body.history ?? []).slice(-24).map((turn) => ({ ...turn, content: redactSensitive(turn.content).redacted })),
+    ...history,
     { role: "user", content: message },
   ];
 
@@ -721,19 +736,7 @@ export async function POST(request: Request) {
     if (!res.ok || !res.body) {
       const errDetail = await res.text().catch(() => "");
       console.error("[cece-chat] OpenAI HTTP", res.status, errDetail.slice(0, 300));
-      const fallback = runLocalFallback(message, body.context, memories, body.history);
-      const updatedMemories = await applyServerMemoryActions(
-        tenantId,
-        fallback.actions,
-        "user_said",
-      );
-      return NextResponse.json(
-        await attachAudio(
-          { ...fallback, memories: updatedMemories },
-          includeAudio,
-          null,
-        ),
-      );
+      return replyLocally(runLocalFallback(message, context, memories, history));
     }
 
     const reader = res.body.getReader();
@@ -786,30 +789,21 @@ export async function POST(request: Request) {
     logTurnUsage(tenantId, cfg.openAiModel, reportedUsage, selectedFacts.length, memories.length);
 
     if (!fullJson.trim()) {
-      const fallback = runLocalFallback(message, body.context, memories, body.history);
-      const updatedMemories = await applyServerMemoryActions(
-        tenantId,
-        fallback.actions,
-        "user_said",
-      );
-      return NextResponse.json(
-        await attachAudio(
-          { ...fallback, memories: updatedMemories },
-          includeAudio,
-          null,
-        ),
-      );
+      return replyLocally(runLocalFallback(message, context, memories, history));
     }
 
     const parsed = JSON.parse(fullJson) as {
-      spokenReply: string;
-      endConversation: boolean;
-      actions: RawSchemaAction[];
+      spokenReply?: unknown;
+      endConversation?: unknown;
+      actions?: unknown;
     };
 
-    const spokenReply = (parsed.spokenReply || "Done.").trim();
-    const endConversation = Boolean(parsed.endConversation);
-    const actions = normalizeSchemaActions(parsed.actions ?? []);
+    const spokenReply = clampText(parsed.spokenReply, TURN_LIMITS.speechChars) || "Done.";
+    const endConversation = parsed.endConversation === true;
+    const actions = guardActions(
+      normalizeSchemaActions(Array.isArray(parsed.actions) ? (parsed.actions as RawSchemaAction[]) : []),
+      context,
+    );
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "assistant_inferred");
     const isRingOnly = actions.some(
       (a) => a.type === "call_action" && a.operation === "ring",
@@ -832,18 +826,6 @@ export async function POST(request: Request) {
       await attachAudio(turn, includeAudio && !isRingOnly, matchingPending),
     );
   } catch {
-    const fallback = runLocalFallback(message, body.context, memories, body.history);
-    const updatedMemories = await applyServerMemoryActions(
-      tenantId,
-      fallback.actions,
-      "user_said",
-    );
-    return NextResponse.json(
-      await attachAudio(
-        { ...fallback, memories: updatedMemories },
-        includeAudio,
-        null,
-      ),
-    );
+    return replyLocally(runLocalFallback(message, context, memories, history));
   }
 }

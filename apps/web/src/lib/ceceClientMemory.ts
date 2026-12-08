@@ -1,4 +1,4 @@
-import { assessFactNovelty } from "@cecortex/domain";
+import { assessFactNovelty, isTenantSlug } from "@cecortex/domain";
 import crypto from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -34,6 +34,11 @@ const globalMemory = globalThis as unknown as {
   __ceceMemoryStore?: MemoryStoreMap;
   __ceceMemoryLoaded?: boolean;
 };
+
+/** No prototype, so a tenant key such as "constructor" can never resolve to an inherited property. */
+function emptyStore(): MemoryStoreMap {
+  return Object.create(null) as MemoryStoreMap;
+}
 
 function getMemoryFilePath(): string {
   return path.join(process.cwd(), ".cece-memory.local.json");
@@ -83,7 +88,7 @@ async function ensureStoreLoaded(): Promise<MemoryStoreMap> {
     return globalMemory.__ceceMemoryStore;
   }
 
-  let parsed: MemoryStoreMap = {};
+  let parsed = emptyStore();
   try {
     const raw = await readFile(getMemoryFilePath(), "utf8");
     const json = JSON.parse(raw) as unknown;
@@ -91,7 +96,7 @@ async function ensureStoreLoaded(): Promise<MemoryStoreMap> {
       parsed = upgradeStoredFacts(json as Record<string, unknown>);
     }
   } catch {
-    parsed = {};
+    parsed = emptyStore();
   }
 
   globalMemory.__ceceMemoryStore = parsed;
@@ -104,9 +109,9 @@ async function ensureStoreLoaded(): Promise<MemoryStoreMap> {
  * `lastConfirmedAt`. Those get defaults so every fact read back has the full shape.
  */
 function upgradeStoredFacts(json: Record<string, unknown>): MemoryStoreMap {
-  const store: MemoryStoreMap = {};
+  const store = emptyStore();
   for (const [tenantId, value] of Object.entries(json)) {
-    if (!Array.isArray(value)) continue;
+    if (!isTenantSlug(tenantId) || !Array.isArray(value)) continue;
     store[tenantId] = value
       .filter(
         (item): item is Partial<ClientMemoryFact> & Pick<ClientMemoryFact, "id" | "fact" | "updatedAt"> =>
@@ -118,7 +123,8 @@ function upgradeStoredFacts(json: Record<string, unknown>): MemoryStoreMap {
       )
       .map((item) => ({
         id: item.id,
-        tenantId: item.tenantId ?? tenantId,
+        // A fact belongs to the tenant it is filed under, whatever the stored record claims.
+        tenantId,
         clientName: item.clientName?.trim() || "General",
         fact: item.fact,
         category: normalizeCategory(item.category),
@@ -148,8 +154,14 @@ async function persistStore(store: MemoryStoreMap): Promise<void> {
   }
 }
 
+/**
+ * The key a tenant's facts are stored under. A value that is not a workspace slug is refused
+ * outright: falling back to a shared key would put two tenants' facts in one list.
+ */
 function normalizeTenantId(tenantId: string): string {
-  return tenantId.trim() || "default";
+  const key = tenantId.trim();
+  if (!isTenantSlug(key)) throw new Error("Memory was requested without a valid tenant.");
+  return key;
 }
 
 function normalizeCategory(

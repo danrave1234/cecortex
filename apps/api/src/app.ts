@@ -9,6 +9,7 @@ import {
   evaluateQuotaStatus,
   hasPermission,
   IntegrationProviderSchema,
+  isAllowedAiModel,
   normalizeIncomingWebhook,
   ProactiveCallCandidateEventSchema,
   RecordUsageInputSchema,
@@ -20,7 +21,10 @@ import {
   UpdateDeliveryPreferencesInputSchema,
   UpdateMemberInputSchema,
   validatePermissionDelegation,
+  type IntegrationProvider,
+  type NormalizedCloudEvent,
   type Permission,
+  type TenantIntegration,
   type TenantMembership,
 } from "@cecortex/domain";
 import { HybridModelRouter } from "@cecortex/ai";
@@ -35,11 +39,16 @@ import {
   processCloudEventById,
   type EventQueueMessage,
 } from "./event-processor.js";
-import { verifyWebhookHmacSignature } from "./webhook-security.js";
+import {
+  deriveIntegrationWebhookSecret,
+  verifyTimestampedWebhookSignature,
+  verifyWebhookHmacSignature,
+} from "./webhook-security.js";
 
 export interface WebhookSecretsConfig {
   facebookAppSecret?: string;
   facebookVerifyToken?: string;
+  /** Master secret. Each custom-webhook integration signs with a secret derived from it and the integration id. */
   customWebhookSecret?: string;
 }
 
@@ -69,6 +78,26 @@ class HttpError extends Error {
 }
 
 const MAX_JSON_BODY_BYTES = 64 * 1024; // 64 KiB hard cap per API request
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const REQUEST_ID_SHAPE = /^[A-Za-z0-9_-]{1,64}$/;
+const BILLING_MONTH_SHAPE = /^\d{4}-(?:0[1-9]|1[0-2])-01$/;
+
+/**
+ * An id from the URL, or a 404. A malformed id would otherwise reach Postgres and come back
+ * as a database error; answering "not found" says nothing about what exists.
+ */
+function requireUuidParam(value: string | undefined): string {
+  if (!value || !UUID_SHAPE.test(value)) {
+    throw new HttpError(404, "NOT_FOUND", "Resource not found.");
+  }
+  return value;
+}
+
+/** The caller's user agent, cut to a length that is safe to store in the audit log. */
+function userAgentOf(c: Context<{ Variables: AppVariables }>): string | null {
+  return c.req.header("user-agent")?.slice(0, 300) ?? null;
+}
 
 async function readBoundedBytes(
   request: Request,
@@ -161,13 +190,16 @@ function mapRepositoryError(err: RepositoryError): HttpError {
     case "NOT_FOUND":
       return new HttpError(404, "NOT_FOUND", err.message);
     case "CONFLICT":
-      return new HttpError(409, "CONFLICT", err.message);
+      // A fixed message: the stored one can name another workspace's slug, domain or account.
+      return new HttpError(409, "CONFLICT", "That value is already in use.");
     case "INVALID_STATE":
       return new HttpError(422, "INVALID_STATE", err.message);
     case "FORBIDDEN":
       return new HttpError(403, "FORBIDDEN", err.message);
     default:
-      return new HttpError(500, "INTERNAL_ERROR", err.message);
+      // Database text stays in the server log and is never sent to the caller.
+      console.error(JSON.stringify({ level: "error", code: err.code, message: err.message }));
+      return new HttpError(500, "INTERNAL_ERROR", "An unexpected internal error occurred.");
   }
 }
 
@@ -177,11 +209,23 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
   const app = new Hono<{ Variables: AppVariables }>();
 
   app.use("*", async (c, next) => {
-    const correlationId = c.req.header("x-request-id") ?? crypto.randomUUID();
+    // The id is written to audit logs and events, so a caller's value is only kept when it has a safe shape.
+    const supplied = c.req.header("x-request-id") ?? "";
+    const correlationId = REQUEST_ID_SHAPE.test(supplied) ? supplied : crypto.randomUUID();
     c.set("correlationId", correlationId);
     c.header("x-request-id", correlationId);
     await next();
   });
+
+  const guardTenantParam = async (
+    c: Context<{ Variables: AppVariables }>,
+    next: () => Promise<void>,
+  ): Promise<void> => {
+    requireUuidParam(c.req.param("tenantId"));
+    await next();
+  };
+  app.use("/v1/tenants/:tenantId", guardTenantParam);
+  app.use("/v1/tenants/:tenantId/*", guardTenantParam);
 
   app.onError((err, c) => {
     const correlationId = c.get("correlationId") ?? crypto.randomUUID();
@@ -326,21 +370,142 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
     });
   });
 
-  // Webhook Ingestion Gateway (HMAC-SHA256 verified, persist-before-ack, deduplicated)
-  // Supports unified Meta callback URL `POST /webhooks/facebook` (selecting
+  /**
+   * Stores one verified event for the integration it arrived on, and queues it. The tenant
+   * always comes from the integration row, never from the event's own content.
+   */
+  async function ingestVerifiedEvent(
+    integration: TenantIntegration,
+    provider: IntegrationProvider,
+    normalized: NormalizedCloudEvent,
+    correlationId: string,
+  ): Promise<{ deduplicated: boolean } | null> {
+    const tenant = await deps.repository.getTenantById(integration.tenantId);
+    if (!tenant || tenant.status !== "active") {
+      return null;
+    }
+
+    // Persist before ack & deduplicate on (tenant_id, provider, external_event_id)
+    const { event, deduplicated } = await deps.repository.ingestCloudEvent({
+      tenantId: integration.tenantId,
+      integrationId: integration.id,
+      source: "webhook",
+      provider,
+      externalEventId: normalized.externalEventId,
+      eventType: normalized.eventType,
+      signatureVerified: true,
+      occurredAt: normalized.occurredAt,
+      payload: normalized.rawSnippet,
+      normalized,
+      correlationId,
+    });
+
+    await deps.repository.updateIntegrationHealth(integration.tenantId, integration.id, {
+      lastWebhookAt: new Date().toISOString(),
+    });
+
+    if (!deduplicated) {
+      // Counted once per stored event, so the monthly events figure reflects what was received.
+      await deps.repository.recordUsage(integration.tenantId, null, {
+        category: "webhook_events",
+        provider,
+        quantity: 1,
+        inputTokens: 0,
+        outputTokens: 0,
+        estimatedCostUsdMicros: 0,
+        idempotencyKey: `event:${event.id}:ingest`,
+        correlationId,
+        metadata: {},
+      });
+
+      if (deps.enqueueEvent) {
+        // Enqueue BEFORE transitioning status to 'queued'; if enqueue throws,
+        // the row stays 'pending' so the scheduled sweep recovers it automatically.
+        await deps.enqueueEvent({
+          eventId: event.id,
+          tenantId: integration.tenantId,
+          correlationId,
+        });
+        await deps.repository.updateCloudEventProcessing(
+          integration.tenantId,
+          event.id,
+          { status: "queued" },
+        );
+      }
+    }
+
+    return { deduplicated };
+  }
+
+  // Custom webhook: one URL and one signing secret per integration. The integration id in the
+  // URL selects the secret; the signature then proves the sender holds that integration's secret.
+  app.post("/webhooks/custom/:integrationId", async (c) => {
+    const invalid = () =>
+      new HttpError(
+        401,
+        "INVALID_WEBHOOK_SIGNATURE",
+        "Missing or invalid webhook HMAC-SHA256 signature.",
+      );
+
+    const rawBytes = await readBoundedBytes(c.req.raw, MAX_JSON_BODY_BYTES);
+    const integrationId = c.req.param("integrationId");
+    const masterSecret = deps.webhookSecrets?.customWebhookSecret;
+    // An unknown id and a bad signature get the same answer, so the route cannot be used to test which ids exist.
+    if (!masterSecret || !UUID_SHAPE.test(integrationId)) {
+      throw invalid();
+    }
+
+    const integration = await deps.repository.getIntegrationForWebhook(integrationId);
+    const validSignature = await verifyTimestampedWebhookSignature({
+      rawBody: rawBytes,
+      timestampHeader: c.req.header("x-cecortex-timestamp"),
+      signatureHeader: c.req.header("x-cecortex-signature-256"),
+      secret: await deriveIntegrationWebhookSecret(masterSecret, integrationId),
+      nowMs: Date.now(),
+    });
+    if (!validSignature || !integration || integration.provider !== "custom_webhook") {
+      throw invalid();
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = JSON.parse(new TextDecoder().decode(rawBytes));
+    } catch {
+      throw new HttpError(400, "INVALID_JSON", "Webhook body must be valid JSON.");
+    }
+
+    // The account named in the body is ignored: the signed URL already says which integration this is.
+    const withAccount =
+      typeof rawJson === "object" && rawJson !== null && !Array.isArray(rawJson)
+        ? { ...(rawJson as Record<string, unknown>), externalAccountId: integration.externalAccountId }
+        : rawJson;
+
+    const results: Array<{ deduplicated: boolean }> = [];
+    for (const normalized of normalizeIncomingWebhook("custom_webhook", withAccount)) {
+      const result = await ingestVerifiedEvent(
+        integration,
+        "custom_webhook",
+        normalized,
+        c.get("correlationId"),
+      );
+      if (result) results.push(result);
+    }
+
+    return c.json({ received: true, acceptedCount: results.length, events: results }, 200);
+  });
+
+  // Meta Webhook Ingestion (HMAC-SHA256 verified, persist-before-ack, deduplicated)
+  // Supports the unified Meta callback URL `POST /webhooks/facebook` (selecting
   // facebook_page vs instagram_professional from the verified envelope `object`)
-  // as well as explicit `/webhooks/:provider`.
+  // as well as explicit `/webhooks/facebook_page` and `/webhooks/instagram_professional`.
   app.post("/webhooks/:provider", async (c) => {
     const providerParam = c.req.param("provider");
     const isMetaUnified = providerParam === "facebook" || providerParam === "meta";
-    let explicitProvider:
-      | "facebook_page"
-      | "instagram_professional"
-      | "custom_webhook"
-      | null = null;
+    let explicitProvider: "facebook_page" | "instagram_professional" | null = null;
     if (!isMetaUnified) {
       const parsed = IntegrationProviderSchema.safeParse(providerParam);
-      if (!parsed.success) {
+      if (!parsed.success || parsed.data === "custom_webhook") {
+        // Custom webhooks have no shared endpoint: a secret shared by every tenant could sign for any of them.
         throw new HttpError(
           400,
           "UNSUPPORTED_PROVIDER",
@@ -351,18 +516,10 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
     }
 
     const rawBytes = await readBoundedBytes(c.req.raw, MAX_JSON_BODY_BYTES);
-    const isCustom = explicitProvider === "custom_webhook";
-    const sigHeader = isCustom
-      ? c.req.header("x-cecortex-signature-256")
-      : c.req.header("x-hub-signature-256");
-    const secret = isCustom
-      ? deps.webhookSecrets?.customWebhookSecret
-      : deps.webhookSecrets?.facebookAppSecret;
-
     const validSignature = await verifyWebhookHmacSignature(
       rawBytes,
-      sigHeader,
-      secret,
+      c.req.header("x-hub-signature-256"),
+      deps.webhookSecrets?.facebookAppSecret,
     );
     if (!validSignature) {
       throw new HttpError(
@@ -383,25 +540,17 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       typeof rawJson === "object" && rawJson !== null
         ? (rawJson as Record<string, unknown>)
         : {};
-    const provider:
-      | "facebook_page"
-      | "instagram_professional"
-      | "custom_webhook" =
+    const provider: "facebook_page" | "instagram_professional" =
       explicitProvider ??
       (rawObj.object === "instagram"
         ? "instagram_professional"
         : "facebook_page");
 
-    const normalizedList = normalizeIncomingWebhook(provider, rawJson);
     const correlationId = c.get("correlationId");
-    const results: Array<{
-      eventId: string;
-      tenantId: string;
-      deduplicated: boolean;
-      status: string;
-    }> = [];
+    // Only whether each event was new is reported. Tenant and event ids stay inside the platform.
+    const results: Array<{ deduplicated: boolean }> = [];
 
-    for (const normalized of normalizedList) {
+    for (const normalized of normalizeIncomingWebhook(provider, rawJson)) {
       const integration =
         await deps.repository.findActiveIntegrationByExternalAccount(
           provider,
@@ -410,54 +559,8 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       if (!integration) {
         continue;
       }
-
-      const tenant = await deps.repository.getTenantById(integration.tenantId);
-      if (!tenant || tenant.status !== "active") {
-        continue;
-      }
-
-      // Persist before ack & deduplicate on (tenant_id, provider, external_event_id)
-      const { event, deduplicated } = await deps.repository.ingestCloudEvent({
-        tenantId: integration.tenantId,
-        integrationId: integration.id,
-        source: "webhook",
-        provider,
-        externalEventId: normalized.externalEventId,
-        eventType: normalized.eventType,
-        signatureVerified: true,
-        occurredAt: normalized.occurredAt,
-        payload: normalized.rawSnippet,
-        normalized,
-        correlationId,
-      });
-
-      await deps.repository.updateIntegrationHealth(integration.id, {
-        lastWebhookAt: new Date().toISOString(),
-      });
-
-      if (!deduplicated) {
-        if (deps.enqueueEvent) {
-          // Enqueue BEFORE transitioning status to 'queued'; if enqueue throws,
-          // the row stays 'pending' so the scheduled sweep recovers it automatically.
-          await deps.enqueueEvent({
-            eventId: event.id,
-            tenantId: integration.tenantId,
-            correlationId,
-          });
-          await deps.repository.updateCloudEventProcessing(
-            integration.tenantId,
-            event.id,
-            { status: "queued" },
-          );
-        }
-      }
-
-      results.push({
-        eventId: event.id,
-        tenantId: integration.tenantId,
-        deduplicated,
-        status: deduplicated ? event.status : "queued",
-      });
+      const result = await ingestVerifiedEvent(integration, provider, normalized, correlationId);
+      if (result) results.push(result);
     }
 
     return c.json(
@@ -497,7 +600,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       summary: `Created ${overview.tenant.tenantType} workspace '${overview.tenant.name}'`,
       metadata: { slug: overview.tenant.slug, tenantType: overview.tenant.tenantType },
       ipAddress: c.req.header("cf-connecting-ip") ?? null,
-      userAgent: c.req.header("user-agent") ?? null,
+      userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
 
@@ -601,7 +704,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       summary: `Invited ${invitation.email} as ${invitation.role}`,
       metadata: { email: invitation.email, role: invitation.role },
       ipAddress: c.req.header("cf-connecting-ip") ?? null,
-      userAgent: c.req.header("user-agent") ?? null,
+      userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
 
@@ -611,7 +714,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
   app.patch("/v1/tenants/:tenantId/members/:userId", async (c) => {
     const actor = await requireActor(c);
     const tenantId = c.req.param("tenantId");
-    const targetUserId = c.req.param("userId");
+    const targetUserId = requireUuidParam(c.req.param("userId"));
 
     const actorMembership = await requireTenantMembership(
       tenantId,
@@ -642,6 +745,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       actorMembership,
       grantedPermissions: input.grantedPermissions,
       revokedPermissions: input.revokedPermissions,
+      targetCurrentRevokedPermissions: targetMembership.revokedPermissions,
     });
     if (!delegationCheck.allowed) {
       throw new HttpError(
@@ -672,7 +776,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
         nextStatus: updated.status,
       },
       ipAddress: c.req.header("cf-connecting-ip") ?? null,
-      userAgent: c.req.header("user-agent") ?? null,
+      userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
 
@@ -702,7 +806,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       summary: `Updated branding (${branding.productName})`,
       metadata: { ...input },
       ipAddress: c.req.header("cf-connecting-ip") ?? null,
-      userAgent: c.req.header("user-agent") ?? null,
+      userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
 
@@ -731,7 +835,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       summary: `Updated assistant identity (${assistant.assistantName}, voice: ${assistant.voiceProvider})`,
       metadata: { ...input },
       ipAddress: c.req.header("cf-connecting-ip") ?? null,
-      userAgent: c.req.header("user-agent") ?? null,
+      userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
 
@@ -776,7 +880,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
         quietHoursEnabled: preferences.quietHoursEnabled,
       },
       ipAddress: c.req.header("cf-connecting-ip") ?? null,
-      userAgent: c.req.header("user-agent") ?? null,
+      userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
 
@@ -804,6 +908,9 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
     await requireTenantMembership(tenantId, actor.userId, "billing:read");
 
     const billingMonth = c.req.query("month") ?? toUtcBillingMonth();
+    if (!BILLING_MONTH_SHAPE.test(billingMonth)) {
+      throw new HttpError(422, "VALIDATION_ERROR", "Month must be given as YYYY-MM-01.");
+    }
     const [quota, rollup] = await Promise.all([
       deps.repository.getTenantQuota(tenantId),
       deps.repository.getMonthlyUsageRollup(tenantId, billingMonth),
@@ -826,15 +933,18 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       Boolean(deps.internalApiKey) &&
       (await timingSafeEqualSecret(internalHeader, deps.internalApiKey ?? ""));
 
-    let actorUserId: string | null = null;
+    // The ledger is what quotas and billing are computed from, so no tenant user may write to it:
+    // an owner could otherwise file a zero-cost row under a future event's key and have the real usage dropped.
     if (!isInternalService) {
-      const actor = await requireActor(c);
-      await requireTenantMembership(tenantId, actor.userId, "billing:manage");
-      actorUserId = actor.userId;
+      throw new HttpError(
+        403,
+        "FORBIDDEN",
+        "Usage is recorded by the platform and cannot be written through this endpoint.",
+      );
     }
 
     const input = await parseJsonBody(c, RecordUsageInputSchema);
-    const result = await deps.repository.recordUsage(tenantId, actorUserId, {
+    const result = await deps.repository.recordUsage(tenantId, null, {
       ...input,
       correlationId: input.correlationId ?? c.get("correlationId"),
     });
@@ -872,9 +982,15 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
   app.get("/v1/tenants/:tenantId/integrations", async (c) => {
     const actor = await requireActor(c);
     const tenantId = c.req.param("tenantId");
-    await requireTenantMembership(tenantId, actor.userId, "tenant:read");
+    const membership = await requireTenantMembership(tenantId, actor.userId, "tenant:read");
     const items = await deps.repository.listIntegrations(tenantId);
-    return c.json({ items });
+    // Secret references and provider metadata are for whoever manages integrations, not every member.
+    const canManage = hasPermission(membership, "integrations:manage");
+    return c.json({
+      items: canManage
+        ? items
+        : items.map((item) => ({ ...item, webhookSecretRef: null, metadata: {} })),
+    });
   });
 
   app.post("/v1/tenants/:tenantId/integrations", async (c) => {
@@ -882,10 +998,27 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
     const tenantId = c.req.param("tenantId");
     await requireTenantMembership(tenantId, actor.userId, "integrations:manage");
     const input = await parseJsonBody(c, CreateIntegrationInputSchema);
+
+    // A Facebook or Instagram account id is public. Accepting one on the caller's word would let any
+    // workspace claim another business's page and receive its customers' messages, so these are only
+    // created by a connection flow that has proved the caller administers the account.
+    if (input.provider !== "custom_webhook") {
+      throw new HttpError(
+        403,
+        "VERIFIED_CONNECTION_REQUIRED",
+        "Facebook and Instagram accounts are connected through the verified sign-in flow, which is not available yet.",
+      );
+    }
+
     const integration = await deps.repository.createIntegration(
       tenantId,
       actor.userId,
-      input,
+      {
+        ...input,
+        // Chosen by the server so one workspace cannot take, or guess, another's account id.
+        externalAccountId: `cw_${crypto.randomUUID()}`,
+        webhookSecretRef: null,
+      },
     );
 
     await deps.repository.appendAuditLog({
@@ -902,11 +1035,27 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
         externalAccountId: integration.externalAccountId,
       },
       ipAddress: c.req.header("cf-connecting-ip") ?? null,
-      userAgent: c.req.header("user-agent") ?? null,
+      userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
 
-    return c.json({ integration }, 201);
+    // The signing secret is shown here, to the member who created the integration, and nowhere else.
+    const masterSecret = deps.webhookSecrets?.customWebhookSecret;
+    return c.json(
+      {
+        integration,
+        webhook: masterSecret
+          ? {
+              path: `/webhooks/custom/${integration.id}`,
+              signingSecret: await deriveIntegrationWebhookSecret(masterSecret, integration.id),
+              signatureHeader: "x-cecortex-signature-256",
+              timestampHeader: "x-cecortex-timestamp",
+              signedContent: "<unix seconds>.<raw body>",
+            }
+          : null,
+      },
+      201,
+    );
   });
 
   // Phase 2: Cloud Events & Dead-Letter Replay
@@ -925,7 +1074,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
   app.get("/v1/tenants/:tenantId/events/:eventId", async (c) => {
     const actor = await requireActor(c);
     const tenantId = c.req.param("tenantId");
-    const eventId = c.req.param("eventId");
+    const eventId = requireUuidParam(c.req.param("eventId"));
     await requireTenantMembership(tenantId, actor.userId, "conversations:read");
     const event = await deps.repository.getCloudEvent(tenantId, eventId);
     if (!event) {
@@ -941,7 +1090,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
   app.post("/v1/tenants/:tenantId/events/:eventId/replay", async (c) => {
     const actor = await requireActor(c);
     const tenantId = c.req.param("tenantId");
-    const eventId = c.req.param("eventId");
+    const eventId = requireUuidParam(c.req.param("eventId"));
     await requireTenantMembership(tenantId, actor.userId, "integrations:manage");
 
     const event = await deps.repository.getCloudEvent(tenantId, eventId);
@@ -990,7 +1139,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       summary: `Replayed ${event.status} cloud event (${event.eventType})`,
       metadata: { previousStatus: event.status },
       ipAddress: c.req.header("cf-connecting-ip") ?? null,
-      userAgent: c.req.header("user-agent") ?? null,
+      userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
 
@@ -1012,6 +1161,24 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
     const tenantId = c.req.param("tenantId");
     await requireTenantMembership(tenantId, actor.userId, "assistant:manage");
     const input = await parseJsonBody(c, UpdateAiRoutingSettingsInputSchema);
+
+    // Each model must belong to the provider it will run on once this change is applied.
+    const current = await deps.repository.getAiRoutingSettings(tenantId);
+    const next = { ...current, ...input };
+    const pairs: Array<[provider: typeof next.mainProvider, model: string]> = [
+      [next.triageProvider, next.triageModel],
+      [next.mainProvider, next.mainModel],
+      [next.embeddingProvider, next.embeddingModel],
+      ["openai", next.reasoningModel],
+    ];
+    if (pairs.some(([provider, model]) => !isAllowedAiModel(provider, model))) {
+      throw new HttpError(
+        422,
+        "VALIDATION_ERROR",
+        "A selected model is not supported for its provider.",
+      );
+    }
+
     const routing = await deps.repository.updateAiRoutingSettings(
       tenantId,
       actor.userId,
@@ -1029,7 +1196,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       summary: `Updated AI routing (triage: ${routing.triageProvider}/${routing.triageModel}, main: ${routing.mainProvider}/${routing.mainModel})`,
       metadata: { ...input },
       ipAddress: c.req.header("cf-connecting-ip") ?? null,
-      userAgent: c.req.header("user-agent") ?? null,
+      userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
 

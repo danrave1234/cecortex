@@ -11,6 +11,50 @@ export const DEFAULT_WORKERS_AI_EMBEDDING_MODEL =
 export const DEFAULT_OPENAI_MAIN_MODEL = "gpt-5.4-mini";
 export const DEFAULT_OPENAI_REASONING_MODEL = "gpt-5.4";
 
+/**
+ * The models a workspace may route to. Every call runs on the platform's own provider keys,
+ * so a free-text model name would let a workspace pick the most expensive model there is.
+ * Each entry must also have a price in `packages/ai/src/pricing.ts`, or its cost is misreported.
+ */
+export const ALLOWED_AI_MODELS: Record<AiProvider, readonly string[]> = {
+  openai: [
+    "gpt-5.4-mini",
+    "gpt-5.4",
+    "gpt-4.1-mini",
+    "gpt-4.1",
+    "gpt-4o-mini",
+    "gpt-4o",
+    "text-embedding-3-small",
+  ],
+  cloudflare_workers_ai: [
+    "@cf/meta/llama-3.1-8b-instruct",
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "@cf/baai/bge-base-en-v1.5",
+  ],
+};
+
+export function isAllowedAiModel(provider: AiProvider, model: string): boolean {
+  return ALLOWED_AI_MODELS[provider].includes(model);
+}
+
+/**
+ * The model to call: the stored one when it is allowed for the provider, otherwise the
+ * fallback. Stored settings can predate the allowlist or be written straight to the
+ * database, so the check is repeated at the point of use.
+ */
+export function resolveAllowedAiModel(provider: AiProvider, model: string | null | undefined, fallback: string): string {
+  return model && isAllowedAiModel(provider, model) ? model : fallback;
+}
+
+const AllowedModelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .refine((model) => AI_PROVIDERS.some((provider) => isAllowedAiModel(provider, model)), {
+    message: "Model is not on the list of supported models.",
+  });
+
 export const TenantAiRoutingSettingsSchema = z.object({
   tenantId: z.string().uuid(),
   triageProvider: AiProviderSchema,
@@ -33,12 +77,12 @@ export type TenantAiRoutingSettings = z.infer<
 export const UpdateAiRoutingSettingsInputSchema = z
   .object({
     triageProvider: AiProviderSchema.optional(),
-    triageModel: z.string().trim().min(1).max(120).optional(),
+    triageModel: AllowedModelSchema.optional(),
     mainProvider: AiProviderSchema.optional(),
-    mainModel: z.string().trim().min(1).max(120).optional(),
-    reasoningModel: z.string().trim().min(1).max(120).optional(),
+    mainModel: AllowedModelSchema.optional(),
+    reasoningModel: AllowedModelSchema.optional(),
     embeddingProvider: AiProviderSchema.optional(),
-    embeddingModel: z.string().trim().min(1).max(120).optional(),
+    embeddingModel: AllowedModelSchema.optional(),
     enableWorkersAiFallback: z.boolean().optional(),
     escalateToReasoningOnUrgent: z.boolean().optional(),
   })

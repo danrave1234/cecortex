@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Instrument_Serif, JetBrains_Mono, Urbanist } from "next/font/google";
 import type { ReactNode } from "react";
 import "./globals.css";
+import { NativeAppFlag } from "../components/NativeAppFlag";
 
 // The same pairing as the homepage: Urbanist for text, Instrument Serif italic for what Cece says.
 const urbanist = Urbanist({
@@ -37,8 +38,13 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       data-surface="evening"
       data-scroll-behavior="smooth"
       className={`${urbanist.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable}`}
+      // The Android and iOS apps set safe-area CSS variables on <html> before React loads.
+      suppressHydrationWarning
     >
-      <body>{children}</body>
+      <body>
+        <NativeAppFlag />
+        {children}
+      </body>
     </html>
   );
 }

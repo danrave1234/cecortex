@@ -1,7 +1,8 @@
+import { isLoopbackUrl } from "@cecortex/domain";
 import { NextResponse } from "next/server";
+import { authorizeCeceRequest, isLocalDevelopment, isVoiceName } from "../../../../lib/ceceAccess";
 import {
   getCeceServerConfig,
-  isLocalhostRequest,
   maskApiKey,
   persistEnvLocalKey,
   probeVoicebox,
@@ -20,7 +21,16 @@ const ALLOWED_MODELS = new Set([
   "gpt-4.1",
 ]);
 
-export async function GET() {
+/** The shape of a provider key: no spaces or line breaks, so it cannot add a line to the env file it is saved in. */
+const API_KEY_SHAPE = /^[A-Za-z0-9_-]{20,256}$/;
+
+export async function GET(request: Request) {
+  const access = authorizeCeceRequest(request, "config");
+  if (!access.ok) return access.response;
+  return describeConfig();
+}
+
+async function describeConfig() {
   const cfg = getCeceServerConfig();
   const voicebox = await probeVoicebox(cfg.voiceboxUrl);
 
@@ -49,9 +59,12 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (!isLocalhostRequest(request)) {
+  const access = authorizeCeceRequest(request, "config");
+  if (!access.ok) return access.response;
+  // Changing the provider key or the voice service is a developer action; a deployed server takes both from its environment.
+  if (!isLocalDevelopment(request)) {
     return NextResponse.json(
-      { error: "Configuration updates are restricted to localhost." },
+      { error: "Configuration can only be changed on a local development server." },
       { status: 403 },
     );
   }
@@ -66,6 +79,9 @@ export async function POST(request: Request) {
   if (typeof body.openAiApiKey === "string") {
     const trimmed = body.openAiApiKey.trim();
     if (trimmed.length > 0) {
+      if (!API_KEY_SHAPE.test(trimmed)) {
+        return NextResponse.json({ error: "That does not look like an API key." }, { status: 400 });
+      }
       try {
         const verify = await fetch("https://api.openai.com/v1/models", {
           headers: { Authorization: `Bearer ${trimmed}` },
@@ -122,13 +138,17 @@ export async function POST(request: Request) {
     });
   }
 
-  if (typeof body.voice === "string" && body.voice.trim()) {
+  if (isVoiceName(body.voice)) {
     updateCeceServerConfig({ voice: body.voice.trim() });
   }
 
+  // The server calls this address itself, so it must stay on this machine or it becomes a way to reach other hosts.
   if (typeof body.voiceboxUrl === "string" && body.voiceboxUrl.trim()) {
+    if (!isLoopbackUrl(body.voiceboxUrl)) {
+      return NextResponse.json({ error: "The voice service address must be on this machine." }, { status: 400 });
+    }
     updateCeceServerConfig({ voiceboxUrl: body.voiceboxUrl.trim() });
   }
 
-  return GET();
+  return describeConfig();
 }

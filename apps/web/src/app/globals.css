@@ -76,6 +76,9 @@ input:focus-visible {
 .voice-stage {
   min-height: 100dvh;
   display: grid;
+  /* minmax(0, 1fr): without it the column grows to the header's natural width and pushes
+     everything past the right edge on a phone. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
   padding: 18px 26px 26px;
   gap: 12px;
@@ -1094,6 +1097,55 @@ input:focus-visible {
   .mobile-home-bar {
     display: none;
   }
+
+  /* Phone header, two rows: workspace and the round buttons, then the pills. The pills and
+     round buttons are pulled out of .topbar-actions so they can sit on different rows. */
+  .voice-topbar {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 10px 8px;
+  }
+
+  .voice-topbar::after {
+    content: "";
+    order: 2;
+    flex-basis: 100%;
+  }
+
+  .topbar-actions {
+    display: contents;
+  }
+
+  .topbar-left {
+    flex: 1 1 0;
+    order: 0;
+  }
+
+  .circle-icon-btn {
+    order: 1;
+    flex: none;
+  }
+
+  .memory-pill,
+  .wake-pill,
+  .engine-pill {
+    order: 3;
+  }
+
+  /* The voice engine is named in its drawer; on a phone the pill keeps only its icon. */
+  .engine-pill > span {
+    display: none;
+  }
+
+  /* A phone always gets the phone layout, so the switch to preview it does nothing. */
+  .view-toggle-btn {
+    display: none;
+  }
+}
+
+/* Inside the Android and iOS apps the marketing site is not a destination. */
+html[data-native-app] .home-back-pill {
+  display: none;
 
   .cece-caption {
     font-size: 18px;

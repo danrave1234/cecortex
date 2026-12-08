@@ -14,3 +14,7 @@ coverage/
 next-env.d.ts
 .DS_Store
 .cece-memory.local.json
+
+# Android signing keys live in GitHub secrets, never in the repo
+*.jks
+*.keystore

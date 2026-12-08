@@ -1,29 +1,33 @@
+import { clampText, TURN_LIMITS } from "@cecortex/domain";
 import { NextResponse } from "next/server";
+import { authorizeCeceRequest, isVoiceName } from "../../../../lib/ceceAccess";
 import type { TtsProviderPreference } from "../../../../lib/ceceServerConfig";
 import { synthesizeCeceSpeech } from "../../../../lib/ceceTtsServer";
 
 export const runtime = "nodejs";
 
+const PROVIDERS: readonly TtsProviderPreference[] = ["openai", "voicebox", "auto"];
+
 export async function POST(request: Request) {
-  let body: { text?: string; voice?: string; provider?: TtsProviderPreference };
+  const access = authorizeCeceRequest(request, "speech");
+  if (!access.ok) return access.response;
+
+  let body: { text?: unknown; voice?: unknown; provider?: unknown };
   try {
-    body = (await request.json()) as {
-      text?: string;
-      voice?: string;
-      provider?: TtsProviderPreference;
-    };
+    body = ((await request.json()) ?? {}) as typeof body;
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const text = (body.text ?? "").trim();
+  // Speech is billed by the character, so the text is cut to one reply's length before it is voiced.
+  const text = clampText(body.text, TURN_LIMITS.speechChars);
   if (!text) {
     return NextResponse.json({ error: "Missing text." }, { status: 400 });
   }
 
   const clip = await synthesizeCeceSpeech(text, {
-    voice: body.voice,
-    provider: body.provider,
+    voice: isVoiceName(body.voice) ? body.voice.trim() : undefined,
+    provider: PROVIDERS.find((p) => p === body.provider),
   });
 
   if (!clip) {
