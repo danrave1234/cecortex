@@ -20,6 +20,7 @@ The initial market is international real estate professionals. The architecture 
 
 See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the product logic, architecture, implementation phases, and operating principles.
 See [docs/ARCHITECTURE_PHASE1.md](docs/ARCHITECTURE_PHASE1.md) for the Phase 1 foundation architecture, database/RLS design, and API endpoints.
+See [docs/ARCHITECTURE_PHASE2.md](docs/ARCHITECTURE_PHASE2.md) for the Phase 2 cloud event pipeline and Hybrid Cloudflare Workers AI + OpenAI model router.
 
 ## Local development
 
@@ -47,7 +48,7 @@ pnpm build
 - API and event processing: Cloudflare Workers, Queues, and Workflows where appropriate.
 - Database and authentication: Supabase PostgreSQL and Auth.
 - File storage: Cloudflare R2.
-- AI: provider-independent model routing.
+- AI: provider-independent hybrid model routing — Cloudflare Workers AI (`@cf/meta/llama-3.1-8b-instruct` & `@cf/baai/bge-base-en-v1.5`) for edge triage, embeddings, and failover + OpenAI (`gpt-4.1-mini` / `gpt-4.1`) as the primary reasoning & reply-drafting engine.
 - Voice: device-native TTS for routine alerts, with ElevenLabs and a self-hosted/open-source option behind a common interface.
 - Mobile: React Native / Expo.
 - Desktop: Tauri.

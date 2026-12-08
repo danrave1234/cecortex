@@ -3,19 +3,28 @@ import {
   toUtcBillingMonth,
   type AuditLogEntry,
   type CallActionPermissions,
+  type CloudEvent,
   type CreateAuditLogInput,
+  type CreateIntegrationInput,
   type CreateInvitationInput,
   type CreateTenantInput,
+  type EventProcessingAttempt,
+  type EventTriageRecord,
+  type IntegrationProvider,
   type MonthlyUsageRollup,
+  type NormalizedCloudEvent,
   type Permission,
   type Profile,
   type RecordUsageInput,
   type Tenant,
+  type TenantAiRoutingSettings,
   type TenantAssistantSettings,
   type TenantBranding,
+  type TenantIntegration,
   type TenantInvitation,
   type TenantMembership,
   type TenantQuota,
+  type UpdateAiRoutingSettingsInput,
   type UpdateAssistantSettingsInput,
   type UpdateBrandingInput,
   type UpdateDeliveryPreferencesInput,
@@ -25,13 +34,26 @@ import {
 } from "@cecortex/domain";
 import {
   RepositoryError,
+  type AppendEventAttemptInput,
   type FoundationRepository,
+  type IngestCloudEventInput,
+  type IngestCloudEventResult,
   type RecordUsageResult,
   type TenantMemberWithProfile,
   type TenantOverview,
+  type UpdateCloudEventProcessingInput,
+  type UpdateIntegrationHealthInput,
 } from "./repository.js";
 
 function mapPgError(error: { code?: string; message: string }): RepositoryError {
+  if (
+    error.code === "40001" ||
+    error.code === "40P01" ||
+    error.code === "53300" ||
+    error.code?.startsWith("08")
+  ) {
+    return new RepositoryError("TRANSIENT", error.message, true);
+  }
   if (error.code === "23505") {
     return new RepositoryError("CONFLICT", error.message);
   }
@@ -831,5 +853,457 @@ export class SupabaseFoundationRepository implements FoundationRepository {
       correlationId: row.correlation_id ? String(row.correlation_id) : null,
       createdAt: String(row.created_at),
     }));
+  }
+
+  private mapIntegration(row: Record<string, unknown>): TenantIntegration {
+    return {
+      id: String(row.id),
+      tenantId: String(row.tenant_id),
+      provider: row.provider as TenantIntegration["provider"],
+      externalAccountId: String(row.external_account_id),
+      displayName: String(row.display_name),
+      status: row.status as TenantIntegration["status"],
+      webhookSecretRef: row.webhook_secret_ref
+        ? String(row.webhook_secret_ref)
+        : null,
+      scopes: (row.scopes as string[]) ?? [],
+      tokenExpiresAt: row.token_expires_at ? String(row.token_expires_at) : null,
+      syncIntervalMinutes: Number(row.sync_interval_minutes),
+      lastWebhookAt: row.last_webhook_at ? String(row.last_webhook_at) : null,
+      lastSyncAt: row.last_sync_at ? String(row.last_sync_at) : null,
+      lastSyncStatus: row.last_sync_status
+        ? (row.last_sync_status as TenantIntegration["lastSyncStatus"])
+        : null,
+      consecutiveFailures: Number(row.consecutive_failures ?? 0),
+      lastErrorMessage: row.last_error_message
+        ? String(row.last_error_message)
+        : null,
+      metadata: (row.metadata as Record<string, unknown>) ?? {},
+      createdBy: row.created_by ? String(row.created_by) : null,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  private mapCloudEvent(row: Record<string, unknown>): CloudEvent {
+    return {
+      id: String(row.id),
+      tenantId: String(row.tenant_id),
+      integrationId: row.integration_id ? String(row.integration_id) : null,
+      source: row.source as CloudEvent["source"],
+      provider: row.provider as IntegrationProvider,
+      externalEventId: String(row.external_event_id),
+      eventType: String(row.event_type),
+      signatureVerified: Boolean(row.signature_verified),
+      status: row.status as CloudEvent["status"],
+      attemptCount: Number(row.attempt_count ?? 0),
+      maxAttempts: Number(row.max_attempts ?? 5),
+      nextRetryAt: row.next_retry_at ? String(row.next_retry_at) : null,
+      occurredAt: String(row.occurred_at),
+      receivedAt: String(row.received_at),
+      processedAt: row.processed_at ? String(row.processed_at) : null,
+      payload: (row.payload as Record<string, unknown>) ?? {},
+      normalized: row.normalized as NormalizedCloudEvent,
+      triage: (row.triage as EventTriageRecord | null) ?? null,
+      lastError: row.last_error ? String(row.last_error) : null,
+      correlationId: row.correlation_id ? String(row.correlation_id) : null,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  private mapAiRouting(row: Record<string, unknown>): TenantAiRoutingSettings {
+    return {
+      tenantId: String(row.tenant_id),
+      triageProvider: row.triage_provider as TenantAiRoutingSettings["triageProvider"],
+      triageModel: String(row.triage_model),
+      mainProvider: row.main_provider as TenantAiRoutingSettings["mainProvider"],
+      mainModel: String(row.main_model),
+      reasoningModel: String(row.reasoning_model),
+      embeddingProvider:
+        row.embedding_provider as TenantAiRoutingSettings["embeddingProvider"],
+      embeddingModel: String(row.embedding_model),
+      enableWorkersAiFallback: Boolean(row.enable_workers_ai_fallback),
+      escalateToReasoningOnUrgent: Boolean(row.escalate_to_reasoning_on_urgent),
+      updatedBy: row.updated_by ? String(row.updated_by) : null,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  async createIntegration(
+    tenantId: string,
+    actorUserId: string,
+    input: CreateIntegrationInput,
+  ): Promise<TenantIntegration> {
+    const { data, error } = await this.client
+      .from("tenant_integrations")
+      .insert({
+        tenant_id: tenantId,
+        provider: input.provider,
+        external_account_id: input.externalAccountId,
+        display_name: input.displayName,
+        webhook_secret_ref: input.webhookSecretRef ?? null,
+        scopes: input.scopes,
+        token_expires_at: input.tokenExpiresAt ?? null,
+        sync_interval_minutes: input.syncIntervalMinutes,
+        metadata: input.metadata,
+        created_by: actorUserId,
+      })
+      .select("*")
+      .single();
+
+    if (error || !data) {
+      throw mapPgError(error ?? { message: "Failed to create integration" });
+    }
+    return this.mapIntegration(data);
+  }
+
+  async listIntegrations(tenantId: string): Promise<TenantIntegration[]> {
+    const { data, error } = await this.client
+      .from("tenant_integrations")
+      .select("*")
+      .eq("tenant_id", tenantId)
+      .order("created_at", { ascending: false });
+    if (error) throw mapPgError(error);
+    return (data ?? []).map((row) => this.mapIntegration(row));
+  }
+
+  async getIntegrationById(
+    tenantId: string,
+    integrationId: string,
+  ): Promise<TenantIntegration | null> {
+    const { data, error } = await this.client
+      .from("tenant_integrations")
+      .select("*")
+      .eq("tenant_id", tenantId)
+      .eq("id", integrationId)
+      .maybeSingle();
+    if (error) throw mapPgError(error);
+    return data ? this.mapIntegration(data) : null;
+  }
+
+  async findActiveIntegrationByExternalAccount(
+    provider: IntegrationProvider,
+    externalAccountId: string,
+  ): Promise<TenantIntegration | null> {
+    const { data, error } = await this.client
+      .from("tenant_integrations")
+      .select("*")
+      .eq("provider", provider)
+      .eq("external_account_id", externalAccountId)
+      .neq("status", "disconnected")
+      .maybeSingle();
+    if (error) throw mapPgError(error);
+    return data ? this.mapIntegration(data) : null;
+  }
+
+  async updateIntegrationHealth(
+    integrationId: string,
+    input: UpdateIntegrationHealthInput,
+  ): Promise<TenantIntegration | null> {
+    const patch: Record<string, unknown> = {};
+    if (input.status !== undefined) patch.status = input.status;
+    if (input.lastWebhookAt !== undefined) patch.last_webhook_at = input.lastWebhookAt;
+    if (input.lastSyncAt !== undefined) patch.last_sync_at = input.lastSyncAt;
+    if (input.lastSyncStatus !== undefined) patch.last_sync_status = input.lastSyncStatus;
+    if (input.consecutiveFailures !== undefined) {
+      patch.consecutive_failures = input.consecutiveFailures;
+    }
+    if (input.lastErrorMessage !== undefined) {
+      patch.last_error_message = input.lastErrorMessage;
+    }
+
+    const { data, error } = await this.client
+      .from("tenant_integrations")
+      .update(patch)
+      .eq("id", integrationId)
+      .select("*")
+      .maybeSingle();
+    if (error) throw mapPgError(error);
+    return data ? this.mapIntegration(data) : null;
+  }
+
+  async listExpiringIntegrations(
+    withinHours: number,
+  ): Promise<TenantIntegration[]> {
+    const cutoff = new Date(Date.now() + withinHours * 3600 * 1000).toISOString();
+    const { data, error } = await this.client
+      .from("tenant_integrations")
+      .select("*")
+      .neq("status", "disconnected")
+      .not("token_expires_at", "is", null)
+      .lte("token_expires_at", cutoff);
+    if (error) throw mapPgError(error);
+    return (data ?? []).map((row) => this.mapIntegration(row));
+  }
+
+  async ingestCloudEvent(
+    input: IngestCloudEventInput,
+  ): Promise<IngestCloudEventResult> {
+    const { data, error } = await this.client
+      .from("cloud_events")
+      .insert({
+        tenant_id: input.tenantId,
+        integration_id: input.integrationId,
+        source: input.source,
+        provider: input.provider,
+        external_account_id: input.normalized.externalAccountId,
+        external_event_id: input.externalEventId,
+        event_type: input.eventType,
+        signature_verified: input.signatureVerified,
+        occurred_at: input.occurredAt,
+        payload: input.payload,
+        normalized: input.normalized,
+        correlation_id: input.correlationId,
+      })
+      .select("*")
+      .single();
+
+    if (error?.code === "23505") {
+      const { data: existing, error: lookupError } = await this.client
+        .from("cloud_events")
+        .select("*")
+        .eq("tenant_id", input.tenantId)
+        .eq("provider", input.provider)
+        .eq("external_account_id", input.normalized.externalAccountId)
+        .eq("external_event_id", input.externalEventId)
+        .single();
+      if (lookupError || !existing) {
+        throw mapPgError(
+          lookupError ?? { message: "Failed to load deduplicated cloud event" },
+        );
+      }
+      return { event: this.mapCloudEvent(existing), deduplicated: true };
+    }
+
+    if (error || !data) {
+      throw mapPgError(error ?? { message: "Failed to persist cloud event" });
+    }
+    return { event: this.mapCloudEvent(data), deduplicated: false };
+  }
+
+  async getCloudEvent(
+    tenantId: string,
+    eventId: string,
+  ): Promise<CloudEvent | null> {
+    const { data, error } = await this.client
+      .from("cloud_events")
+      .select("*")
+      .eq("tenant_id", tenantId)
+      .eq("id", eventId)
+      .maybeSingle();
+    if (error) throw mapPgError(error);
+    return data ? this.mapCloudEvent(data) : null;
+  }
+
+  async listCloudEvents(tenantId: string, limit = 50): Promise<CloudEvent[]> {
+    const { data, error } = await this.client
+      .from("cloud_events")
+      .select("*")
+      .eq("tenant_id", tenantId)
+      .order("received_at", { ascending: false })
+      .limit(limit);
+    if (error) throw mapPgError(error);
+    return (data ?? []).map((row) => this.mapCloudEvent(row));
+  }
+
+  async updateCloudEventProcessing(
+    tenantId: string,
+    eventId: string,
+    input: UpdateCloudEventProcessingInput,
+  ): Promise<CloudEvent> {
+    const patch: Record<string, unknown> = { status: input.status };
+    if (input.attemptCount !== undefined) patch.attempt_count = input.attemptCount;
+    if (input.nextRetryAt !== undefined) patch.next_retry_at = input.nextRetryAt;
+    if (input.processedAt !== undefined) patch.processed_at = input.processedAt;
+    if (input.triage !== undefined) patch.triage = input.triage;
+    if (input.lastError !== undefined) patch.last_error = input.lastError;
+
+    const { data, error } = await this.client
+      .from("cloud_events")
+      .update(patch)
+      .eq("tenant_id", tenantId)
+      .eq("id", eventId)
+      .select("*")
+      .single();
+    if (error || !data) {
+      throw mapPgError(error ?? { message: "Failed to update cloud event" });
+    }
+    return this.mapCloudEvent(data);
+  }
+
+  async claimCloudEventForProcessing(
+    tenantId: string,
+    eventId: string,
+    attemptNumber: number,
+  ): Promise<CloudEvent | null> {
+    const { data, error } = await this.client
+      .from("cloud_events")
+      .update({
+        status: "processing",
+        attempt_count: attemptNumber,
+        next_retry_at: null,
+      })
+      .eq("tenant_id", tenantId)
+      .eq("id", eventId)
+      .in("status", ["pending", "queued", "failed"])
+      .select("*")
+      .maybeSingle();
+
+    if (error) throw mapPgError(error);
+    return data ? this.mapCloudEvent(data) : null;
+  }
+
+  async appendEventProcessingAttempt(
+    input: AppendEventAttemptInput,
+  ): Promise<EventProcessingAttempt> {
+    const { data, error } = await this.client
+      .from("event_processing_attempts")
+      .insert({
+        tenant_id: input.tenantId,
+        event_id: input.eventId,
+        attempt_number: input.attemptNumber,
+        stage: input.stage,
+        outcome: input.outcome,
+        ai_provider: input.aiProvider,
+        ai_model: input.aiModel,
+        duration_ms: input.durationMs,
+        error_message: input.errorMessage,
+        details: input.details,
+      })
+      .select("*")
+      .single();
+
+    if (error || !data) {
+      throw mapPgError(error ?? { message: "Failed to append event attempt" });
+    }
+    return {
+      id: Number(data.id),
+      tenantId: String(data.tenant_id),
+      eventId: String(data.event_id),
+      attemptNumber: Number(data.attempt_number),
+      stage: data.stage as EventProcessingAttempt["stage"],
+      outcome: data.outcome as EventProcessingAttempt["outcome"],
+      aiProvider: data.ai_provider
+        ? (data.ai_provider as EventProcessingAttempt["aiProvider"])
+        : null,
+      aiModel: data.ai_model ? String(data.ai_model) : null,
+      durationMs: Number(data.duration_ms),
+      errorMessage: data.error_message ? String(data.error_message) : null,
+      details: (data.details as Record<string, unknown>) ?? {},
+      createdAt: String(data.created_at),
+    };
+  }
+
+  async listEventProcessingAttempts(
+    tenantId: string,
+    eventId: string,
+  ): Promise<EventProcessingAttempt[]> {
+    const { data, error } = await this.client
+      .from("event_processing_attempts")
+      .select("*")
+      .eq("tenant_id", tenantId)
+      .eq("event_id", eventId)
+      .order("attempt_number", { ascending: true })
+      .order("id", { ascending: true });
+    if (error) throw mapPgError(error);
+    return (data ?? []).map((row) => ({
+      id: Number(row.id),
+      tenantId: String(row.tenant_id),
+      eventId: String(row.event_id),
+      attemptNumber: Number(row.attempt_number),
+      stage: row.stage as EventProcessingAttempt["stage"],
+      outcome: row.outcome as EventProcessingAttempt["outcome"],
+      aiProvider: row.ai_provider
+        ? (row.ai_provider as EventProcessingAttempt["aiProvider"])
+        : null,
+      aiModel: row.ai_model ? String(row.ai_model) : null,
+      durationMs: Number(row.duration_ms),
+      errorMessage: row.error_message ? String(row.error_message) : null,
+      details: (row.details as Record<string, unknown>) ?? {},
+      createdAt: String(row.created_at),
+    }));
+  }
+
+  async listRetryDueEvents(
+    nowStr: string,
+    limit = 25,
+  ): Promise<CloudEvent[]> {
+    const { data, error } = await this.client
+      .from("cloud_events")
+      .select("*")
+      .eq("status", "failed")
+      .lte("next_retry_at", nowStr)
+      .order("next_retry_at", { ascending: true })
+      .limit(limit);
+    if (error) throw mapPgError(error);
+    return (data ?? []).map((row) => this.mapCloudEvent(row));
+  }
+
+  async getAiRoutingSettings(
+    tenantId: string,
+  ): Promise<TenantAiRoutingSettings> {
+    const { data, error } = await this.client
+      .from("tenant_ai_routing_settings")
+      .select("*")
+      .eq("tenant_id", tenantId)
+      .maybeSingle();
+    if (error) throw mapPgError(error);
+    if (data) return this.mapAiRouting(data);
+
+    const { data: created, error: createError } = await this.client
+      .from("tenant_ai_routing_settings")
+      .insert({ tenant_id: tenantId })
+      .select("*")
+      .single();
+    if (createError || !created) {
+      throw mapPgError(
+        createError ?? { message: "Failed to initialize AI routing settings" },
+      );
+    }
+    return this.mapAiRouting(created);
+  }
+
+  async updateAiRoutingSettings(
+    tenantId: string,
+    actorUserId: string,
+    input: UpdateAiRoutingSettingsInput,
+  ): Promise<TenantAiRoutingSettings> {
+    const patch: Record<string, unknown> = { updated_by: actorUserId };
+    if (input.triageProvider !== undefined) {
+      patch.triage_provider = input.triageProvider;
+    }
+    if (input.triageModel !== undefined) patch.triage_model = input.triageModel;
+    if (input.mainProvider !== undefined) patch.main_provider = input.mainProvider;
+    if (input.mainModel !== undefined) patch.main_model = input.mainModel;
+    if (input.reasoningModel !== undefined) {
+      patch.reasoning_model = input.reasoningModel;
+    }
+    if (input.embeddingProvider !== undefined) {
+      patch.embedding_provider = input.embeddingProvider;
+    }
+    if (input.embeddingModel !== undefined) {
+      patch.embedding_model = input.embeddingModel;
+    }
+    if (input.enableWorkersAiFallback !== undefined) {
+      patch.enable_workers_ai_fallback = input.enableWorkersAiFallback;
+    }
+    if (input.escalateToReasoningOnUrgent !== undefined) {
+      patch.escalate_to_reasoning_on_urgent = input.escalateToReasoningOnUrgent;
+    }
+
+    const { data, error } = await this.client
+      .from("tenant_ai_routing_settings")
+      .update(patch)
+      .eq("tenant_id", tenantId)
+      .select("*")
+      .single();
+    if (error || !data) {
+      throw mapPgError(
+        error ?? { message: "Failed to update AI routing settings" },
+      );
+    }
+    return this.mapAiRouting(data);
   }
 }

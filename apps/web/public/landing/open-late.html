@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CeCortex: Cece’s up. The AI assistant that works your night shift</title>
+<meta name="description" content="Cece is an AI assistant for real estate agents. She watches your Facebook Page and Messenger through the night, sorts serious buyers from noise, and calls you when one can't wait.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&family=Tilt+Neon&display=swap" rel="stylesheet">
+<style>
+:root{
+  --night:#0c0608; --wall:#170a0e; --cream:#f8ebe5; --dim:#b9a19b; --faint:#7d6661;
+  --tube:#ff5340; --tube-soft:rgba(255,83,64,.72); --tube-far:rgba(255,83,64,.36);
+  --ice:#59d8ff; --paper:#f6eef0; --ink:#22090d; --mut:#6b4f55; --rule:rgba(34,9,13,.15);
+  --coral-ink:#cf2f1a;
+  --line:rgba(248,235,229,.12);
+  --sign:"Tilt Neon","DM Sans",sans-serif; --body:"DM Sans",system-ui,sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{background:var(--night);color:var(--cream);font-family:var(--body);font-size:17px;line-height:1.58;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--ice);outline-offset:3px;border-radius:6px}
+::selection{background:var(--tube);color:#fff}
+.wrap{width:min(1160px,100% - 48px);margin-inline:auto}
+h2,h3{font-family:var(--sign);font-weight:400;line-height:1.05;letter-spacing:-.01em}
+
+.neon{--glow:var(--tube);--soft:var(--tube-soft);--far:var(--tube-far);font-family:var(--sign);font-weight:400;color:#fff4f1;text-shadow:0 0 .03em #fff,0 0 .09em var(--glow),0 0 .22em var(--glow),0 0 .55em var(--soft),0 0 1.15em var(--far)}
+.neon.ice{--glow:var(--ice);--soft:rgba(89,216,255,.7);--far:rgba(89,216,255,.35);color:#f2fcff}
+
+/* hero */
+.hero{position:relative;min-height:100svh;display:flex;flex-direction:column;background:radial-gradient(70% 52% at 50% 40%,rgba(255,83,64,.2),transparent 70%),linear-gradient(var(--wall),var(--night) 78%)}
+.nav{display:flex;align-items:center;justify-content:space-between;padding:20px clamp(20px,4vw,44px)}
+.brand{font-family:var(--sign);font-size:22px;text-decoration:none}
+.nav-links{display:flex;align-items:center;gap:28px;font-size:15px}
+.nav-links a{text-decoration:none;color:var(--dim)}
+.nav-links a:hover{color:var(--cream)}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 24px;border-radius:10px;font-weight:600;font-size:15.5px;text-decoration:none;white-space:nowrap}
+.btn-tube{background:var(--tube);color:#1c0503 !important;box-shadow:0 0 24px var(--tube-soft),0 0 70px var(--tube-far)}
+.btn-tube:hover{background:#ff6b5a}
+.btn-ghost{border:1.5px solid rgba(248,235,229,.3);color:var(--cream)}
+.btn-ghost:hover{border-color:var(--cream)}
+.nav .btn{height:38px;padding:0 16px;font-size:14.5px;border-width:1px}
+.hero-main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px 24px 70px}
+.sign{font-size:clamp(56px,15vw,224px);line-height:.92}
+.sign h1{font-size:1em;animation:flick 2.1s linear 1 both}
+@keyframes flick{0%,7%{opacity:.14;text-shadow:none}8%,10%{opacity:1}11%,16%{opacity:.18;text-shadow:none}17%,27%{opacity:1}28%,30%{opacity:.3;text-shadow:none}31%,100%{opacity:1}}
+.reflect{height:.5em;overflow:hidden;-webkit-mask-image:linear-gradient(#000,transparent 85%);mask-image:linear-gradient(#000,transparent 85%)}
+.reflect span{display:block;transform:scaleY(-1);opacity:.3;filter:blur(.035em)}
+.closed{font-family:var(--sign);font-size:clamp(22px,2.6vw,34px);margin-top:-.4em}
+.lede{max-width:36em;margin:14px auto 0;color:var(--dim)}
+.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:26px}
+
+/* the night */
+.night{padding:clamp(60px,9vw,120px) 0 0}
+.night-head{max-width:32em;margin-bottom:clamp(30px,6vw,80px)}
+.night-head h2{font-size:clamp(32px,4.6vw,60px)}
+.night-head p{margin-top:16px;color:var(--dim)}
+.night-grid{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:clamp(30px,5vw,80px)}
+.clock{position:sticky;top:calc(50vh - 4.5rem);align-self:start;height:9rem}
+.clock .neon{font-size:clamp(54px,8.2vw,128px);line-height:1;white-space:nowrap}
+.clock .tick{animation:tick .28s steps(3) 1}
+@keyframes tick{0%{opacity:.25}60%{opacity:.6}100%{opacity:1}}
+.clock-sub{margin-top:14px;color:var(--faint);font-size:15.5px}
+.events{list-style:none;position:relative;border-left:2px solid rgba(248,235,229,.1);padding-left:clamp(24px,4vw,56px)}
+.events::before{content:"";position:absolute;left:-2px;top:0;width:2px;height:var(--fill,0px);background:#ffd9d2;box-shadow:0 0 8px var(--tube),0 0 22px var(--tube-soft)}
+.events li{position:relative;min-height:74vh;display:flex;flex-direction:column;justify-content:center;padding:40px 0}
+.events li::before{content:"";position:absolute;left:calc(-1 * clamp(24px,4vw,56px) - 7px);top:50%;width:12px;height:12px;border-radius:50%;background:var(--night);border:2px solid rgba(248,235,229,.3)}
+.js .events li{opacity:.3;transition:opacity .4s}
+.js .events li.on{opacity:1}
+.events li.on::before{background:#fff4f1;border-color:#fff4f1;box-shadow:0 0 10px var(--tube),0 0 26px var(--tube-soft)}
+.when{font-family:var(--sign);color:var(--tube);font-size:19px;margin-bottom:8px}
+.js .when{display:none}
+.events h2{font-size:clamp(30px,3.8vw,50px);margin-bottom:14px}
+.events li>p{color:var(--dim);max-width:30em}
+.card{margin-top:22px;max-width:31rem;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.035);padding:18px 20px;font-size:15px}
+.msg-meta{display:flex;justify-content:space-between;color:var(--faint);font-size:13.5px;margin-bottom:8px}
+.bubble{display:inline-block;background:#2a1318;border-radius:16px 16px 16px 4px;padding:11px 15px}
+.facts div{display:grid;grid-template-columns:6.4em 1fr;gap:12px;padding:9px 0;border-top:1px solid var(--line)}
+.facts div:first-child{border-top:0;padding-top:0}
+.facts div:last-child{padding-bottom:0}
+.facts dt{color:var(--faint)}
+.facts small{display:block;color:var(--faint);font-size:13px}
+.quiet{margin-top:22px;font-size:clamp(26px,3vw,38px)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.chips span{border:1px solid var(--line);border-radius:999px;padding:5px 13px;font-size:14px;color:var(--dim)}
+.chips .to{border-color:transparent;color:var(--faint);padding-inline:2px}
+.ring{display:flex;gap:26px;align-items:center;margin-top:24px;flex-wrap:wrap}
+.phone{flex:none;width:176px;aspect-ratio:9/18.4;border-radius:30px;background:#050203;border:1px solid rgba(248,235,229,.25);box-shadow:0 0 0 5px #1a0c0f,0 0 60px var(--tube-far),0 24px 80px rgba(255,83,64,.25);padding:14px 14px 18px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.ph-top{width:100%;display:flex;justify-content:space-between;font-size:11px;color:var(--dim)}
+.ph-top i{width:42px;height:12px;border-radius:8px;background:#1d0e11}
+.ph-orb{width:84px;height:84px;border-radius:50%;margin:30px 0 16px;border:3px solid #ffe3de;box-shadow:0 0 12px var(--tube),0 0 34px var(--tube-soft),inset 0 0 12px var(--tube),inset 0 0 30px var(--tube-far);animation:breathe 1.6s ease-in-out infinite}
+@keyframes breathe{50%{transform:scale(1.07);box-shadow:0 0 18px var(--tube),0 0 54px var(--tube-soft),inset 0 0 12px var(--tube),inset 0 0 30px var(--tube-far)}}
+.ph-name{font-family:var(--sign);font-size:18px}
+.ph-ctx{font-size:12px;color:var(--dim);margin-top:4px}
+.ph-btns{margin-top:auto;display:flex;gap:32px;font-size:11px;color:var(--dim)}
+.ph-btns span{display:grid;justify-items:center;gap:6px}
+.ph-btns span::before{content:"";width:40px;height:40px;border-radius:50%;background:#5b2a30}
+.ph-btns .ans::before{background:#35d07f;box-shadow:0 0 20px rgba(53,208,127,.7)}
+.talk{flex:1;min-width:15rem;font-size:15.5px}
+.talk p{display:grid;grid-template-columns:3.2em 1fr;gap:10px;padding:6px 0}
+.talk b{font-weight:500;color:var(--faint)}
+.talk .c b{color:var(--tube)}
+.sent{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.sent .bubble{background:#5c1d16;border-radius:16px 16px 4px 16px}
+.sent small{color:var(--faint);font-size:13.5px}
+.digest li{list-style:none;display:grid;grid-template-columns:2.2em 1fr;gap:10px;padding:10px 0;border-top:1px solid var(--line);min-height:0;opacity:1 !important}
+.digest li::before{display:none}
+.digest li:first-child{border-top:0;padding-top:0}
+.digest li:last-child{padding-bottom:0}
+.digest b{font-family:var(--sign);font-weight:400;font-size:22px;line-height:1.1;color:var(--cream)}
+.digest span{color:var(--dim)}
+
+/* dawn */
+.dawn{height:62vh;min-height:360px;background:linear-gradient(var(--night),#2a0d18 22%,#7c2330 44%,#e0613f 64%,#ffb48f 80%,#fbdccd 91%,var(--paper))}
+
+/* morning */
+.day{background:var(--paper);color:var(--ink)}
+.day ::selection{background:var(--ink);color:var(--paper)}
+.band{padding:clamp(72px,10vw,140px) 0}
+.day h2{font-size:clamp(36px,5.4vw,76px);max-width:13em}
+.where{margin-top:clamp(34px,5vw,64px)}
+.where div{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:24px;align-items:baseline;padding:30px 0;border-top:1.5px solid var(--rule)}
+.where div:last-child{border-bottom:1.5px solid var(--rule)}
+.where dt{font-family:var(--sign);font-size:clamp(28px,3.6vw,48px);line-height:1}
+.where dd{color:var(--mut);max-width:33em}
+.where dd b{display:block;color:var(--ink);font-weight:600;margin-bottom:4px}
+.rules{display:grid;grid-template-columns:repeat(2,1fr);gap:clamp(28px,4vw,56px) clamp(32px,6vw,90px);margin-top:clamp(34px,5vw,64px)}
+.rules h3{font-size:clamp(24px,2.4vw,31px);margin-bottom:10px}
+.rules p{color:var(--mut);max-width:30em}
+.own{background:#22090d;color:var(--cream)}
+.own .wrap{display:grid;grid-template-columns:1fr 1fr;gap:clamp(32px,6vw,90px);align-items:center}
+.own h2{font-size:clamp(36px,5vw,70px)}
+.own p{color:var(--dim);margin-top:18px;max-width:31em}
+.signs{font-family:var(--sign);font-size:clamp(40px,5.6vw,80px);line-height:1.12;text-align:right}
+.signs .off{color:transparent;-webkit-text-stroke:1.5px rgba(248,235,229,.28)}
+.rates{margin-top:clamp(30px,5vw,56px)}
+.rates div{display:grid;grid-template-columns:1fr 1.3fr auto;gap:20px;align-items:baseline;padding:24px 0;border-top:1.5px solid var(--rule)}
+.rates div:last-child{border-bottom:1.5px solid var(--rule)}
+.rates dt{font-family:var(--sign);font-size:clamp(24px,2.8vw,38px)}
+.rates .for{color:var(--mut)}
+.rates .price{font-family:var(--sign);font-size:clamp(30px,3.8vw,54px);color:var(--coral-ink)}
+.rates .price small{font-family:var(--body);font-size:15px;color:var(--mut)}
+.fine{margin-top:18px;color:var(--mut);font-size:15px}
+.end{text-align:center;padding-bottom:clamp(60px,8vw,110px)}
+.end h2{margin-inline:auto}
+.end .off{display:block;color:transparent;-webkit-text-stroke:1.5px rgba(34,9,13,.3)}
+.end p{margin:20px auto 28px;color:var(--mut);max-width:30em}
+.day .btn-ghost{border-color:rgba(34,9,13,.3);color:var(--ink)}
+.day .btn-ghost:hover{border-color:var(--ink)}
+.day .btn-tube{box-shadow:0 10px 30px rgba(255,83,64,.35)}
+footer{background:var(--paper);color:var(--mut);border-top:1.5px solid var(--rule);padding:24px 0 90px;font-size:14.5px}
+footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+
+.switch{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:50;display:flex;gap:4px;padding:5px;border-radius:999px;background:rgba(20,9,12,.9);border:1px solid rgba(248,235,229,.25);backdrop-filter:blur(12px);font-size:13.5px}
+.switch a{padding:7px 14px;border-radius:999px;text-decoration:none;color:var(--dim);white-space:nowrap}
+.switch a[aria-current]{background:var(--cream);color:#1c0503}
+
+@media (max-width:860px){
+  .nav-links a:not(.btn){display:none}
+  .night-grid{grid-template-columns:1fr;gap:0}
+  .clock{top:0;z-index:5;height:auto;margin-inline:-24px;padding:12px 24px;background:rgba(12,6,8,.9);backdrop-filter:blur(10px);display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line)}
+  .clock .neon{font-size:34px}
+  .clock-sub{margin:0;font-size:14px}
+  .events{margin-top:10px}
+  .events li{min-height:0;padding:54px 0}
+  .events li::before{top:66px}
+  .where div,.rules,.own .wrap{grid-template-columns:1fr}
+  .where div{gap:10px}
+  .signs{text-align:left}
+  .rates div{grid-template-columns:1fr auto}
+  .rates .for{grid-column:1/-1;grid-row:2;margin-top:-10px}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .sign h1,.ph-orb,.clock .tick{animation:none}
+  .js .events li{transition:none}
+}
+@media (max-width:620px){.switch a span{display:none}.switch a{padding:7px 13px}}
+</style>
+</head>
+<body>
+
+<section class="hero" id="top">
+  <header class="nav">
+    <a class="brand" href="#top">CeCortex</a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="#night">One night with Cece</a>
+      <a href="#where">Apps</a>
+      <a href="#pricing">Pricing</a>
+      <a class="btn btn-ghost" href="mailto:danravekeh123@gmail.com?subject=Interested%20in%20CeCortex">Email about access</a>
+    </nav>
+  </header>
+  <div class="hero-main">
+    <div class="sign">
+      <h1 class="neon">Cece’s up.</h1>
+      <div class="reflect neon" aria-hidden="true"><span>Cece’s up.</span></div>
+    </div>
+    <p class="closed">Your office closed at six. She didn't.</p>
+    <p class="lede">Cece is an AI assistant for real estate agents. She watches your Facebook Page and Messenger through the night, sorts the serious buyers from the noise, and calls you when one can't wait.</p>
+    <div class="cta">
+      <a class="btn btn-tube" href="mailto:danravekeh123@gmail.com?subject=Interested%20in%20CeCortex">Email about access</a>
+      <a class="btn btn-ghost" href="#night">See her night shift</a>
+    </div>
+  </div>
+</section>
+
+<main>
+  <section class="night" id="night">
+    <div class="wrap">
+      <div class="night-head">
+        <h2>One night with Cece on shift</h2>
+        <p>An example Tuesday. You go home, a buyer shows up anyway, and by breakfast it's handled.</p>
+      </div>
+      <div class="night-grid">
+        <aside class="clock" aria-hidden="true">
+          <p class="neon" id="clock">6:02 PM</p>
+          <p class="clock-sub" id="clock-sub">Tuesday evening</p>
+        </aside>
+        <ol class="events">
+          <li data-time="6:02 PM" data-sub="Tuesday evening">
+            <p class="when">6:02 PM</p>
+            <h2>You lock up.</h2>
+            <p>Laptop shut, phone on the charger. Cece doesn't live on either one. She runs in the cloud, so closing the app doesn't close anything.</p>
+          </li>
+          <li data-time="11:42 PM" data-sub="You're asleep">
+            <p class="when">11:42 PM</p>
+            <h2>A buyer writes in.</h2>
+            <p>The message lands on your Facebook Page. Cece saves it the second it arrives, before she does anything else with it.</p>
+            <div class="card">
+              <div class="msg-meta"><span>Maria Santos, via Messenger</span><span>11:42 PM</span></div>
+              <p class="bubble">Hi! Is the 3-bedroom on Oakwood Lane still available? We could come see it this Saturday.</p>
+            </div>
+          </li>
+          <li data-time="11:42 PM" data-sub="Three seconds later">
+            <p class="when">11:42 PM, three seconds later</p>
+            <h2>Cece reads it properly.</h2>
+            <p>She matches the message to your listing, works out what Maria wants and drafts a reply from your own records. If she can't tell which property a message is about, she says so. She doesn't make one up.</p>
+            <dl class="card facts">
+              <div><dt>Property</dt><dd>14 Oakwood Lane<small>Matched from the post Maria replied to</small></dd></div>
+              <div><dt>She wants</dt><dd>A viewing this Saturday</dd></div>
+              <div><dt>Status</dt><dd>Available<small>Your listing record, confirmed today 4:10 PM</small></dd></div>
+              <div><dt>Reply</dt><dd>Drafted, waiting for your approval</dd></div>
+            </dl>
+          </li>
+          <li data-time="11:43 PM" data-sub="Quiet hours until 7:00" data-tone="ice">
+            <p class="when">11:43 PM</p>
+            <h2>She lets you sleep.</h2>
+            <p>A buyer this keen is worth a phone call. But you set quiet hours from 10 PM to 7 AM, so the call waits. Cece keeps your rules, including the ones about not hearing from her.</p>
+            <p class="quiet neon ice">Quiet hours</p>
+          </li>
+          <li data-time="2:15 AM" data-sub="Quiet hours until 7:00" data-tone="ice">
+            <p class="when">2:15 AM</p>
+            <h2>The noise stays quiet.</h2>
+            <p>Four likes, a heart and someone commenting “nice!” under a listing. None of it is worth a buzz at any hour. Cece groups it for your morning summary.</p>
+            <div class="chips"><span>4 likes</span><span>1 heart</span><span>1 comment</span><span class="to">go to</span><span>Morning summary</span></div>
+          </li>
+          <li data-time="7:00 AM" data-sub="Wednesday morning">
+            <p class="when">7:00 AM</p>
+            <h2>Your phone rings.</h2>
+            <p>A real incoming call through the Cece app, even if the app is closed and the phone is locked. Pick up and she briefs you in three sentences.</p>
+            <div class="ring">
+              <div class="phone" aria-hidden="true">
+                <div class="ph-top"><span>7:00</span><i></i><span>5G</span></div>
+                <div class="ph-orb"></div>
+                <p class="ph-name">Cece is calling</p>
+                <p class="ph-ctx">Oakwood Lane, Maria Santos</p>
+                <div class="ph-btns"><span>Later</span><span class="ans">Answer</span></div>
+              </div>
+              <div class="talk">
+                <p class="c"><b>Cece</b><span>Morning. Maria Santos asked about Oakwood Lane last night. It's still available, and she wants to view on Saturday.</span></p>
+                <p><b>You</b><span>Offer her two o'clock.</span></p>
+                <p class="c"><b>Cece</b><span>I'll reply offering Saturday at 2 PM. Send it?</span></p>
+              </div>
+            </div>
+          </li>
+          <li data-time="7:02 AM" data-sub="Wednesday morning">
+            <p class="when">7:02 AM</p>
+            <h2>You say “send it.”</h2>
+            <p>Nothing goes to a client until you approve it, by voice or by tap. The call leaves a record of what Cece knew, what you told her and what went out. If you'd let it ring, the whole brief would be waiting in your inbox with a call back button.</p>
+            <div class="card sent">
+              <p class="bubble">Hi Maria! Yes, 14 Oakwood Lane is still available. Would Saturday at 2 PM work for a viewing?</p>
+              <small>Sent 7:02 AM. Approved by voice, logged.</small>
+            </div>
+          </li>
+          <li data-time="7:05 AM" data-sub="Coffee">
+            <p class="when">7:05 AM</p>
+            <h2>The rest, in one read.</h2>
+            <p>Everything that didn't need a call is waiting in one summary, sorted by how much it matters.</p>
+            <ul class="card digest">
+              <li><b>1</b><span>serious buyer, replied to. Viewing offered for Saturday.</span></li>
+              <li><b>2</b><span>new leads worth a follow-up today.</span></li>
+              <li><b>6</b><span>reactions and comments, nothing to do.</span></li>
+            </ul>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <div class="dawn" aria-hidden="true"></div>
+
+  <div class="day">
+    <section class="band" id="where">
+      <div class="wrap">
+        <h2>Where you'll find her in the morning</h2>
+        <dl class="where">
+          <div><dt>Your phone</dt><dd><b>Where Cece reaches you.</b>Incoming calls, push alerts, a conversation you can open any time and one-tap approval for the replies she drafts. Recent leads and listings stay readable without signal.</dd></div>
+          <div><dt>Your browser</dt><dd><b>Where you set her up.</b>Connect your Page, invite your team, review what she remembers and choose when she's allowed to call.</dd></div>
+          <div><dt>Your desktop</dt><dd><b>Where she keeps you company.</b>A command center that stays open while you work, with the inbox, your leads and Cece's voice a keystroke away.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="band" style="padding-top:0">
+      <div class="wrap">
+        <h2>House rules</h2>
+        <div class="rules">
+          <div><h3>You approve what goes out</h3><p>Cece drafts replies, tasks and appointment times. Sending a message, changing a listing or making a promise waits for your yes.</p></div>
+          <div><h3>Your clients stay yours</h3><p>Every agent and brokerage gets a separate workspace. What Cece learns about your business is never used to answer anyone else.</p></div>
+          <div><h3>She shows her sources</h3><p>Each fact carries where it came from and when it was last confirmed. She tells you which parts are records and which are her read.</p></div>
+          <div><h3>Nothing slips through</h3><p>Every message is saved before it's processed. If a service hiccups, Cece retries, and you never get the same lead twice.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band own">
+      <div class="wrap">
+        <div>
+          <h2>Running a brokerage? Hang your own sign.</h2>
+          <p>Give the assistant your own name, voice, logo and colors. Invite your agents, set who sees what, and keep every agent's leads in the right hands.</p>
+          <p>Cece starts with Facebook Pages and Messenger. Instagram is next.</p>
+        </div>
+        <p class="signs" aria-hidden="true"><span class="off">Ava’s up.</span><br><span class="neon">Luz’s up.</span><br><span class="off">Sam’s up.</span></p>
+      </div>
+    </section>
+
+    <section class="band" id="pricing">
+      <div class="wrap">
+        <h2>Monthly pricing</h2>
+        <dl class="rates">
+          <div><dt>Solo Agent</dt><dd class="for">One agent, one workspace.</dd><dd class="price">$39<small> /mo</small></dd></div>
+          <div><dt>Pro Producer</dt><dd class="for">For agents with a busy Page.</dd><dd class="price">$99<small> /mo</small></dd></div>
+          <div><dt>Brokerage Team</dt><dd class="for">A shared workspace with roles for your agents.</dd><dd class="price">$299<small> /mo</small></dd></div>
+        </dl>
+        <p class="fine">Proposed rates. Email to ask about availability.</p>
+      </div>
+    </section>
+
+    <section class="band end">
+      <div class="wrap">
+        <h2><span class="off">Cece’s up.</span>The sign’s off. She isn’t.</h2>
+        <p>Try the real estate demo, or write to ask about early access.</p>
+        <div class="cta">
+          <a class="btn btn-tube" href="mailto:danravekeh123@gmail.com?subject=Interested%20in%20CeCortex">Email about access</a>
+          <a class="btn btn-ghost" href="/app">Try the demo</a>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap"><span>CeCortex Realty</span><a href="mailto:danravekeh123@gmail.com">danravekeh123@gmail.com</a></div>
+</footer>
+
+<nav class="switch" aria-label="Design options">
+  <a href="presence.html">1<span> Presence</span></a>
+  <a href="open-late.html" aria-current="page">2<span> Open late</span></a>
+  <a href="daylight.html">3<span> Daylight</span></a>
+  <a href="chrome.html">4<span> Chrome</span></a>
+  <a href="halo.html">5<span> Halo</span></a>
+</nav>
+
+<script>
+(() => {
+  document.documentElement.classList.add('js');
+  const clock = document.getElementById('clock');
+  const sub = document.getElementById('clock-sub');
+  const list = document.querySelector('.events');
+  const events = [...list.children];
+  let current = null;
+
+  function activate(li) {
+    if (li === current) return;
+    current = li;
+    events.forEach(e => e.classList.toggle('on', e === li));
+    if (clock.textContent !== li.dataset.time) {
+      clock.textContent = li.dataset.time;
+      clock.classList.remove('tick');
+      void clock.offsetWidth; // restart the flicker
+      clock.classList.add('tick');
+    }
+    sub.textContent = li.dataset.sub;
+    clock.classList.toggle('ice', li.dataset.tone === 'ice');
+  }
+
+  // The event crossing the middle of the screen is "now"; the lit spine follows the same line.
+  function onScroll() {
+    const mid = innerHeight / 2;
+    const box = list.getBoundingClientRect();
+    list.style.setProperty('--fill', Math.max(0, Math.min(box.height, mid - box.top)) + 'px');
+    let best = events[0];
+    for (const e of events) if (e.getBoundingClientRect().top <= mid) best = e;
+    activate(best);
+  }
+  addEventListener('scroll', onScroll, { passive: true });
+  addEventListener('resize', onScroll);
+  onScroll();
+})();
+</script>
+</body>
+</html>

@@ -70,4 +70,17 @@ begin
     (v_tenant_ind_id, 'assistant', v_maria_id, 'call.action_executed', 'lead_reply', 'demo-inquiry-01', 'voice_call', 'Verbally confirmed and queued grounded reply for Oakwood 3BR cash-buyer inquiry'),
     (v_tenant_brk_id, 'user', v_elena_id, 'tenant.created', 'tenant', v_tenant_brk_id::text, 'ui', 'Created brokerage workspace Harborstone International Realty'),
     (v_tenant_brk_id, 'user', v_elena_id, 'branding.updated', 'tenant_branding', v_tenant_brk_id::text, 'ui', 'Configured Harborstone Concierge white-label domain and theme');
+
+  insert into public.tenant_integrations (tenant_id, provider, external_account_id, display_name, status, scopes, last_webhook_at, last_sync_at, last_sync_status, created_by)
+  values
+    (v_tenant_ind_id, 'facebook_page', 'fb_page_maria_santos_01', 'Maria Santos Realty — Official Page', 'active', array['pages_messaging', 'pages_manage_metadata']::text[], now() - interval '12 minutes', now() - interval '15 minutes', 'ok', v_maria_id),
+    (v_tenant_brk_id, 'facebook_page', 'fb_page_harborstone_01', 'Harborstone International Luxury', 'active', array['pages_messaging', 'pages_manage_metadata']::text[], now() - interval '4 minutes', now() - interval '10 minutes', 'ok', v_elena_id)
+  on conflict (tenant_id, provider, external_account_id) do nothing;
+
+  insert into public.tenant_ai_routing_settings (tenant_id, triage_provider, triage_model, main_provider, main_model, reasoning_model, embedding_provider, embedding_model, enable_workers_ai_fallback, escalate_to_reasoning_on_urgent, updated_by)
+  values
+    (v_tenant_ind_id, 'cloudflare_workers_ai', '@cf/meta/llama-3.1-8b-instruct', 'openai', 'gpt-4.1-mini', 'gpt-4.1', 'cloudflare_workers_ai', '@cf/baai/bge-base-en-v1.5', true, false, v_maria_id),
+    (v_tenant_brk_id, 'cloudflare_workers_ai', '@cf/meta/llama-3.1-8b-instruct', 'openai', 'gpt-4.1-mini', 'gpt-4.1', 'cloudflare_workers_ai', '@cf/baai/bge-base-en-v1.5', true, true, v_elena_id)
+  on conflict (tenant_id) do update
+    set escalate_to_reasoning_on_urgent = excluded.escalate_to_reasoning_on_urgent;
 end $$;

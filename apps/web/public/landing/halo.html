@@ -1,0 +1,911 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CeCortex: meet Cece, your business voice assistant</title>
+<meta name="description" content="Cece is a personal AI assistant for any business. She learns what yours does, keeps working in the cloud, and brings important things to your attention.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Urbanist:ital,wght@0,300..700;1,300..700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --black:#000; --coal:#0c0c0c; --band:#161616; --white:#fff; --grey:#9a9a9a;
+  --line:rgba(255,255,255,.16); --line-strong:rgba(255,255,255,.42);
+  --iris:linear-gradient(100deg,#8ffcff,#4a6bff 45%,#8a3dff 75%,#e9dcff);
+  --sans:"Urbanist",system-ui,sans-serif; --serif:"Instrument Serif",Georgia,serif;
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{background:var(--black);color:var(--white);font-family:var(--sans);font-size:16.5px;line-height:1.55;-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:inherit}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid #8ffcff;outline-offset:4px;border-radius:6px}
+::selection{background:#fff;color:#000}
+.wrap{width:min(1240px,100% - 48px);margin-inline:auto}
+.serif{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.01em}
+.ico{width:1em;height:1em;flex:none}
+
+/* the living orb is one fixed canvas behind the hero, the story and the closing band */
+#orb{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+
+/* entrances: hidden until scrolled into view, then played once */
+@media (prefers-reduced-motion:no-preference){
+  .js [data-in]:not(.in){opacity:0}
+  .js [data-in].in{animation:in-up 1s var(--ease) backwards;animation-delay:calc(var(--d,0) * 1ms)}
+  .js [data-in="scale"].in{animation-name:in-scale;animation-duration:1.2s}
+  .js [data-in="left"].in{animation-name:in-left}
+  .js [data-in="fade"].in{animation-name:in-fade}
+  .js [data-in="mask"].in{animation-name:in-mask;animation-duration:1.1s}
+}
+@keyframes in-up{from{opacity:0;transform:translateY(52px)}}
+@keyframes in-scale{from{opacity:0;transform:scale(.86) translateY(60px)}}
+@keyframes in-left{from{opacity:0;transform:translateX(-80px)}}
+@keyframes in-fade{from{opacity:0}}
+@keyframes in-mask{from{opacity:0;clip-path:inset(0 0 100% 0);transform:translateY(70%)}to{clip-path:inset(-20% -5% -20% -5%)}}
+
+.pill{display:inline-flex;align-items:center;gap:12px;height:48px;padding:0 24px;border:1px solid var(--line-strong);border-radius:999px;font-weight:600;font-size:15.5px;text-decoration:none;white-space:nowrap;transition:background .25s,color .25s,border-color .25s}
+.pill .ico{font-size:13px;transition:transform .25s}
+.pill:hover{background:#fff;color:#000;border-color:#fff}
+.pill:hover .ico{transform:rotate(45deg)}
+
+.tag{display:flex;align-items:center;gap:10px;font-size:13.5px;font-weight:500;margin-bottom:22px}
+.tag::before{content:"";width:13px;height:9px;background:repeating-linear-gradient(90deg,#fff 0 2px,transparent 2px 4px)}
+.tag.mid{justify-content:center}
+
+/* nav */
+.nav{position:absolute;top:0;left:0;right:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:26px clamp(24px,4vw,52px);font-size:14.5px;font-weight:500}
+.logo{font-size:23px;letter-spacing:.02em;text-decoration:none;font-weight:300}
+.logo b{font-weight:600}
+.logo sup{font-size:9px;margin-left:3px;vertical-align:10px}
+.nav-links{display:flex;align-items:center;gap:clamp(18px,3vw,46px)}
+.nav-links a{text-decoration:none}
+.nav-links a:hover{color:var(--grey)}
+.nav-links .ico{font-size:20px}
+
+/* hero */
+.hero{position:relative;z-index:1;height:100vh;min-height:660px}
+.orb-slot{position:absolute;left:53%;top:42%;width:min(50vw,78vh);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;cursor:pointer}
+.said{position:absolute;z-index:2;left:clamp(24px,4vw,52px);top:16vh;width:min(24em,30vw);font-size:15px;line-height:1.6;color:#e9e9e9}
+.said p{min-height:6.4em}
+.said .caret{display:inline-block;width:2px;height:1em;background:#8ffcff;vertical-align:-2px;margin-left:2px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.said footer{margin-top:18px;font-style:italic;font-weight:600;font-size:15.5px;line-height:1.5}
+.said footer small{display:block;font-weight:500;font-size:13px}
+.hero-title{position:absolute;z-index:2;left:clamp(24px,4vw,52px);bottom:clamp(40px,8vh,84px)}
+.hero h1{font-size:clamp(42px,5.7vw,84px);line-height:1.04;font-weight:300;font-style:italic;letter-spacing:-.025em;text-shadow:0 0 30px #000}
+.hero h1 span{display:block}
+.hero h1 .serif{font-size:1.08em;color:#dcdcdc}
+.hero h1 .fade{background:linear-gradient(90deg,#fff 45%,#8d8d8d);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.1em;text-shadow:none}
+.hero .pill{margin-top:30px}
+
+/* pinned story: the orb docks beside the text and changes state with each step */
+.story{position:relative;z-index:1}
+.panel{padding:56px 24px;max-width:38rem;margin-inline:auto}
+.panel h2{font-size:clamp(34px,4.5vw,66px);font-weight:300;line-height:1.02;letter-spacing:-.03em;color:#bdbdbd;margin-bottom:26px}
+.panel h2 .serif{color:#fff;font-size:1.04em}
+.feat{list-style:none;counter-reset:f;font-size:15px;font-weight:500;line-height:1.75;color:#d6d6d6;margin-bottom:26px}
+.feat li{counter-increment:f}
+.feat li::before{content:counter(f,upper-roman) ". ";color:var(--grey)}
+.eg{font-size:14.5px;border-top:1px solid var(--line-strong);padding-top:20px}
+.eg .who{display:flex;justify-content:space-between;gap:12px;color:var(--grey);font-size:13px;margin-bottom:8px}
+.eg .bubble{display:inline-block;background:#262626;border-radius:16px 16px 16px 4px;padding:10px 14px;color:#fff}
+.eg dl div{display:grid;grid-template-columns:5.6em 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);color:#fff}
+.eg dl div:first-child{border-top:0;padding-top:0}
+.eg dt{color:var(--grey)}
+.eg small{display:block;color:var(--grey);font-size:12.5px;margin-top:10px;line-height:1.45}
+.eg .vol{display:flex;gap:8px;flex-wrap:wrap}
+.eg .vol span{border:1px solid var(--line);border-radius:999px;padding:5px 16px;color:var(--grey)}
+.eg .vol .on{background:var(--iris);color:#000;border-color:transparent;font-weight:700}
+.eg.talk p{display:grid;grid-template-columns:3.4em 1fr;gap:8px;padding:3px 0;color:#fff}
+.eg.talk b{font-weight:500;color:var(--grey)}
+.rail{display:none}
+.js .story{height:540vh}
+.js .pin{position:sticky;top:0;height:100vh;overflow:hidden}
+.js .panel{position:absolute;left:0;right:0;bottom:0;top:calc(17vh + min(10vh,22vw) + 52px);padding:0 24px;opacity:0;visibility:hidden;transform:translateY(22px);transition:opacity .5s,transform .6s var(--ease),visibility 0s .5s}
+.js .panel.on{opacity:1;visibility:visible;transform:none;transition-delay:.1s,.1s,0s}
+.js .rail{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 10px;width:12em;position:absolute;left:var(--ox,50%);top:calc(var(--oy,17vh) + var(--or,10vh) * 1.12 + 14px);transform:translateX(-50%);z-index:3}
+.rail span{flex:0 0 100%;text-align:center;font-size:14px;font-style:italic;font-weight:600}
+.rail button{width:18px;height:18px;display:grid;place-items:center}
+.rail button::before{content:"";width:6px;height:6px;border-radius:50%;background:#555;transition:.3s}
+.rail button[aria-current="step"]::before{width:16px;border-radius:4px;background:#fff;box-shadow:0 0 12px #8ffcff}
+@media (min-width:900px){
+  .js .panel{left:50%;right:auto;top:0;bottom:0;width:min(38rem,44vw);max-width:none;padding:0;display:flex;flex-direction:column;justify-content:center}
+}
+@media (max-width:899px){
+  .js .panel h2{font-size:clamp(28px,7.4vw,38px);margin-bottom:14px}
+  .js .panel .tag{margin-bottom:10px}
+  .js .feat{font-size:14px;line-height:1.6;margin-bottom:14px}
+  .js .eg{padding-top:14px;font-size:14px}
+  .js .eg .long{display:none}
+  .rail span{display:none}
+}
+@media (max-width:899px) and (max-height:740px){
+  .js .feat{display:none}
+}
+
+/* everything after the story sits on solid black, above the canvas */
+.solid{position:relative;z-index:2;background:var(--black)}
+.sec{padding:clamp(80px,11vw,150px) 0}
+.statement{font-size:clamp(27px,3.8vw,52px);line-height:1.28;letter-spacing:-.025em;font-weight:400;max-width:22em}
+.statement span{transition:opacity .25s linear}
+.grad{background:linear-gradient(#121212,#000 70%)}
+
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;align-items:end;margin-top:clamp(50px,7vw,96px)}
+.stat{position:relative;min-height:270px;border:1px solid var(--line-strong);border-radius:16px;padding:22px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}
+.stat:nth-child(2){min-height:340px}
+.stat:nth-child(3){min-height:240px;margin-bottom:-34px}
+.stat:nth-child(4){min-height:340px}
+.stat dt{align-self:flex-end;text-align:right;max-width:9em;font-size:16.5px;font-weight:500;line-height:1.3}
+.stat dd{font-size:clamp(44px,4.8vw,66px);font-weight:300;letter-spacing:-.04em;line-height:1}
+.stat dd small{display:block;font-size:14.5px;letter-spacing:0;font-weight:400;color:var(--grey);margin-top:10px;line-height:1.35}
+.stat.lit{border:0;background:radial-gradient(120% 90% at 20% 0%,#3a3a3a,#111 55%,#050505)}
+.stat.lit::after{content:"";position:absolute;right:-34%;top:-22%;width:90%;aspect-ratio:1;border-radius:50%;background:var(--iris);filter:blur(46px);opacity:.5}
+.stat.lit>*{position:relative;z-index:1}
+.src{margin-top:60px;font-size:13.5px;color:var(--grey)}
+
+.big{text-align:center;font-size:clamp(42px,7.4vw,100px);font-weight:300;line-height:1.04;letter-spacing:-.03em;color:#bdbdbd}
+.big .serif{color:#fff;font-size:1.04em}
+.big-sub{text-align:center;max-width:39em;margin:20px auto 0;font-size:15px;font-weight:500}
+
+/* stacked showcase */
+.stack{margin-top:clamp(40px,6vw,70px);display:grid;gap:28px}
+.shot{position:sticky;top:calc(76px + var(--i) * 22px);border-radius:26px;background:var(--coal);border:1px solid #222;padding:10px;box-shadow:0 -30px 60px rgba(0,0,0,.8)}
+.shot-view{position:relative;height:min(56vh,520px);min-height:360px;border-radius:18px;overflow:hidden;background:radial-gradient(90% 120% at 50% 0%,#2c2c2c,#0a0a0a 62%);display:grid;place-items:center}
+.shot-view .ghost{position:absolute;left:4%;bottom:-2%;font-family:var(--serif);font-style:italic;font-size:clamp(90px,17vw,250px);line-height:.9;color:rgba(255,255,255,.06);white-space:nowrap;pointer-events:none}
+.shot-meta{display:grid;grid-template-columns:.7fr 1.5fr 1.2fr auto;gap:24px;align-items:end;padding:22px 18px 16px;font-size:14.5px}
+.shot-meta dt{color:var(--grey);font-size:13px;margin-bottom:6px}
+.shot-meta dd{font-weight:500;line-height:1.4}
+.shot-meta dd.surface{font-size:21px;letter-spacing:-.02em}
+
+.m-phone{position:relative;width:214px;aspect-ratio:9/18.4;border-radius:36px;background:#000;border:1px solid #4a4a4a;box-shadow:0 0 0 6px #121212,0 0 0 7px #2e2e2e,0 40px 80px #000;padding:16px 16px 20px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.m-top{width:100%;display:flex;justify-content:space-between;font-size:11.5px;color:var(--grey)}
+.m-top i{width:50px;height:14px;border-radius:9px;background:#1b1b1b}
+.m-head{width:100%;display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:11px;color:var(--grey)}
+.m-head b{border:1px solid #3a3a3a;border-radius:999px;padding:1px 9px;font-weight:500;color:#fff}
+.m-look{width:140px;height:140px;margin:0 0 -4px}
+.m-name{font-size:18px;font-weight:600;letter-spacing:-.02em}
+.m-ctx{font-size:11px;color:#d0d0d0;margin-top:8px;border:1px solid #333;border-radius:999px;padding:3px 9px;white-space:nowrap}
+.m-btns{margin-top:auto;display:flex;gap:38px;font-size:11.5px;color:var(--grey)}
+.m-btns span{display:grid;justify-items:center;gap:6px}
+.m-btns span::before{content:"";width:46px;height:46px;border-radius:50%;border:1px solid #555}
+.m-btns .go::before{background:#fff;border-color:#fff;box-shadow:0 0 30px rgba(255,255,255,.5)}
+.m-win{position:relative;width:min(780px,88%);border-radius:14px;background:#050505;border:1px solid #333;box-shadow:0 40px 90px #000;overflow:hidden;font-size:13.5px}
+.m-bar{display:flex;align-items:center;gap:6px;padding:12px 14px;border-bottom:1px solid #222;color:var(--grey);font-size:12.5px}
+.m-bar i{width:9px;height:9px;border-radius:50%;background:#333}
+.m-bar span{margin-left:10px}
+.m-bar em{margin-left:auto;font-style:normal}
+.m-leads li{list-style:none;display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:13px 16px;border-top:1px solid #1d1d1d}
+.m-leads li:first-child{border-top:0}
+.m-leads small{display:block;color:var(--grey);font-size:12.5px}
+.m-leads b{font-weight:600;border-radius:999px;padding:5px 14px;font-size:12.5px;white-space:nowrap;border:1px solid #3a3a3a}
+.m-leads b.go{background:#fff;color:#000;border-color:#fff}
+.m-mem{padding:6px 0}
+.m-mem li{list-style:none;display:grid;grid-template-columns:6.4em 1fr;gap:14px;padding:12px 18px;border-top:1px solid #1d1d1d}
+.m-mem li:first-child{border-top:0}
+.m-mem i{font-style:normal;font-size:11.5px;color:var(--grey);border:1px solid #333;border-radius:999px;padding:1px 9px;justify-self:start;align-self:start;margin-top:2px}
+.m-mem small{display:block;color:var(--grey);font-size:12.5px}
+.m-ask{border-top:1px solid #222;padding:16px 18px 18px;font-size:14px}
+.m-ask p{display:grid;grid-template-columns:3.4em 1fr;gap:8px;padding:2px 0}
+.m-ask b{font-weight:500;color:var(--grey)}
+
+/* principles list */
+.rules{margin-top:26px;border-top:1px solid var(--line)}
+.rule{position:relative;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:22px clamp(16px,3vw,44px);border-bottom:1px solid var(--line);overflow:hidden}
+.rule::before{content:"";position:absolute;inset:0;background:var(--iris);opacity:0;transition:opacity .35s}
+.rule>*{position:relative}
+.rule h3{font-size:clamp(29px,4.7vw,64px);font-weight:300;letter-spacing:-.035em;line-height:1.08;color:#fff;transition:color .3s}
+.rule h3 span{color:#8a8a8a;transition:color .3s}
+.rule p{flex:none;width:min(26em,36%);text-align:right;font-size:13.5px;font-weight:500;color:var(--grey);line-height:1.45;transition:color .3s}
+.rule:hover::before{opacity:1}
+.rule:hover h3,.rule:hover h3 span,.rule:hover p{color:#000}
+
+/* workspaces */
+.names{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:26px}
+.name{border-radius:20px;background:var(--coal);border:1px solid #1f1f1f;padding:12px 12px 26px;text-align:center}
+.name .face{aspect-ratio:1/1.05;border-radius:12px;background:radial-gradient(80% 80% at 50% 20%,#222,#070707);display:grid;place-items:center;margin-bottom:22px}
+.name .m-look{margin:0;width:72%;height:auto;aspect-ratio:1}
+.name h3{font-family:var(--sans);font-style:italic;font-weight:600;font-size:21px}
+.name h3+small{display:block;font-size:13px;color:#d0d0d0}
+.name hr{width:34px;border:0;border-top:1px solid var(--line-strong);margin:18px auto}
+.name p{font-size:14.5px;color:#cfcfcf;max-width:18em;margin-inline:auto}
+.swatches{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:78%}
+.swatches span{display:grid;gap:6px;font-size:11.5px;color:#d0d0d0}
+.swatches i{height:34px;border-radius:8px;background:linear-gradient(90deg,var(--a) 0 68%,var(--b) 68%)}
+.name.join{background:none;border-color:var(--line);display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left;padding:30px}
+.name.join h3{font-style:normal;font-weight:400;font-size:clamp(34px,3.6vw,48px);letter-spacing:-.03em;line-height:1.05}
+.name.join p{margin:16px 0 26px}
+
+/* her look: picker tiles, and a small floating control for changing it anywhere */
+.looks{display:grid;grid-template-columns:repeat(7,1fr);gap:12px;margin-top:clamp(36px,5vw,64px)}
+.look-tile{text-align:left;border-radius:18px;background:var(--coal);border:1px solid #1f1f1f;padding:10px 10px 16px;transition:border-color .25s,background .25s}
+.look-tile:hover{border-color:var(--line-strong)}
+.look-tile[aria-pressed="true"]{border-color:#fff;background:#121212}
+.look-tile canvas{display:block;width:100%;aspect-ratio:1;border-radius:10px;background:radial-gradient(80% 80% at 50% 30%,#1b1b1b,#050505)}
+.look-tile b{display:block;margin:12px 4px 0;font-family:var(--serif);font-style:italic;font-weight:400;font-size:25px;line-height:1.1}
+.look-tile span{display:block;margin:4px 4px 0;font-size:13px;line-height:1.35;color:#cfcfcf}
+.look-tile small{display:inline-block;margin:10px 4px 0;font-size:11.5px;border:1px solid var(--line-strong);border-radius:999px;padding:1px 9px}
+.src a{color:#fff}
+.look-btn{left:clamp(16px,3vw,40px);right:auto;bottom:84px;border:1px solid var(--line-strong);background:rgba(18,18,18,.92);backdrop-filter:blur(8px);opacity:0;pointer-events:none}
+.scrolled .look-btn{opacity:1;pointer-events:auto}
+.look-btn canvas{width:44px;height:44px}
+.look-menu{position:fixed;z-index:41;left:clamp(16px,3vw,40px);bottom:142px;display:grid;gap:2px;min-width:11em;padding:8px;border-radius:16px;background:rgba(18,18,18,.97);border:1px solid var(--line-strong);opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .2s,transform .2s,visibility 0s .2s}
+.look-menu.open{opacity:1;visibility:visible;transform:none;transition-delay:0s}
+.look-menu p{font-size:12.5px;color:var(--grey);padding:4px 12px 6px}
+.look-menu button{text-align:left;padding:8px 12px;border-radius:10px;font-size:15px;font-weight:500;color:#cfcfcf}
+.look-menu button:hover{background:#242424;color:#fff}
+.look-menu button[aria-pressed="true"]{background:#fff;color:#000}
+
+/* pricing */
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:clamp(40px,6vw,70px)}
+.plan{border-radius:20px;background:linear-gradient(#151515,#080808);border:1px solid #232323;padding:34px;display:flex;flex-direction:column;align-items:flex-start}
+.plan h3{font-size:17px;font-weight:500}
+.plan .price{font-size:clamp(50px,5.4vw,70px);font-weight:500;font-style:italic;letter-spacing:-.04em;line-height:1;margin:20px 0 26px}
+.plan .price small{font-size:17px;font-style:normal;font-weight:400;letter-spacing:0;color:var(--grey)}
+.plan p{font-size:15px;color:#d5d5d5;padding-top:20px;border-top:1px solid var(--line);width:100%;margin-bottom:34px}
+.plan p::before{content:"*";display:block;font-size:20px;line-height:1}
+.plan .pill{margin-top:auto}
+.fine{text-align:center;margin-top:24px;color:var(--grey);font-size:14.5px}
+
+/* voice marquee */
+.briefs{overflow:hidden;padding-bottom:clamp(70px,9vw,130px)}
+.lane{display:flex;gap:16px;width:max-content;margin-top:16px;animation:run 70s linear infinite}
+.lane.back{animation-direction:reverse}
+.briefs:hover .lane{animation-play-state:paused}
+@keyframes run{to{transform:translateX(-50%)}}
+.brief{width:min(400px,82vw);border-radius:18px;background:var(--coal);border:1px solid #1f1f1f;padding:26px}
+.brief q{display:block;font-size:19px;font-weight:500;line-height:1.35;letter-spacing:-.015em;quotes:"“" "”"}
+.brief footer{margin-top:22px;font-size:13.5px;color:var(--grey)}
+.brief footer b{display:block;color:#fff;font-style:italic;font-weight:600;font-size:15px}
+
+/* closing band: a window back onto the orb */
+.talk-band{position:relative;z-index:2;min-height:100vh;display:flex;align-items:center;border-top:1px solid var(--line-strong);border-radius:36px 36px 0 0}
+.talk-band .inner{max-width:min(34rem,46vw)}
+.talk-band h2{font-size:clamp(46px,6.6vw,92px);font-weight:300;letter-spacing:-.03em;line-height:1.02;text-shadow:0 0 30px #000}
+.talk-band p{margin:22px 0 30px;color:#e2e2e2}
+.talk-band .row{display:flex;gap:12px;flex-wrap:wrap}
+.foot{padding:34px 0 96px;border-top:1px solid var(--line);font-size:14.5px;color:var(--grey)}
+.foot .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.wordmark{display:block;text-align:center;font-size:clamp(70px,19.5vw,330px);font-weight:300;letter-spacing:-.04em;line-height:.86;padding:clamp(30px,5vw,70px) 0 0;color:transparent;-webkit-text-stroke:1px rgba(255,255,255,.3);user-select:none;overflow:hidden}
+
+/* floating controls */
+.fab{position:fixed;z-index:40;right:clamp(16px,3vw,40px);width:50px;height:50px;border-radius:50%;display:grid;place-items:center;transition:opacity .3s,transform .3s}
+.menu-btn{top:22px;border:1.5px solid #fff;background:rgba(40,40,40,.7);backdrop-filter:blur(8px);opacity:0;pointer-events:none;transform:scale(.8)}
+.menu-btn i,.menu-btn i::before,.menu-btn i::after{display:block;width:16px;height:1.5px;background:#fff;content:"";position:relative}
+.menu-btn i::before{position:absolute;top:-5px}.menu-btn i::after{position:absolute;top:5px}
+.scrolled .menu-btn{opacity:1;pointer-events:auto;transform:none}
+.top-btn{bottom:84px;opacity:0;pointer-events:none}
+.scrolled .top-btn{opacity:1;pointer-events:auto}
+.top-btn .ring{position:absolute;inset:0;transform:rotate(-90deg)}
+.top-btn circle{fill:none;stroke:rgba(255,255,255,.25);stroke-width:1.5}
+.top-btn circle+circle{stroke:#fff;stroke-dasharray:144.5;stroke-dashoffset:calc(144.5 - 144.5 * var(--scroll,0))}
+.top-btn .ico{font-size:14px;transform:rotate(-45deg)}
+.menu{position:fixed;inset:0;z-index:39;background:rgba(0,0,0,.96);display:grid;place-items:center;opacity:0;visibility:hidden;transition:opacity .3s,visibility 0s .3s}
+.menu.open{opacity:1;visibility:visible;transition-delay:0s}
+.menu nav{display:grid;gap:6px;text-align:center}
+.menu a{font-family:var(--serif);font-style:italic;font-size:clamp(40px,7vw,78px);line-height:1.15;text-decoration:none;color:#9a9a9a}
+.menu a:hover{color:#fff}
+
+.switch{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:50;display:flex;gap:4px;padding:5px;border-radius:999px;background:rgba(18,18,18,.92);border:1px solid var(--line-strong);backdrop-filter:blur(12px);font-size:13.5px;font-weight:500}
+.switch a{padding:7px 14px;border-radius:999px;text-decoration:none;color:#b5b5b5;white-space:nowrap}
+.switch a[aria-current]{background:#fff;color:#000}
+
+@media (max-width:920px){
+  .nav-links a:not(.keep){display:none}
+  .hero{height:auto;min-height:100vh;padding:96px 24px 56px;display:flex;flex-direction:column}
+  .said,.hero-title{position:static;width:auto}
+  .said p{min-height:8em}
+  .orb-slot{position:relative;left:auto;top:auto;transform:none;width:min(84vw,46vh);margin:6px auto}
+  .stats{grid-template-columns:1fr 1fr}
+  .stat,.stat:nth-child(n){min-height:220px;margin:0}
+  .shot{position:static}
+  .shot-view{height:auto;min-height:0;padding:36px 0}
+  .shot-meta{grid-template-columns:1fr;gap:16px}
+  .m-leads li{grid-template-columns:1fr auto}
+  .m-leads b:not(.go){display:none}
+  .rule{flex-direction:column;align-items:flex-start;gap:10px}
+  .rule p{width:auto;text-align:left}
+  .names{grid-template-columns:1fr 1fr}
+  .looks{grid-template-columns:repeat(4,1fr)}
+  .plans{grid-template-columns:1fr}
+  .talk-band{align-items:flex-end;padding-bottom:110px}
+  .talk-band .inner{max-width:none}
+}
+@media (max-width:620px){
+  .names{grid-template-columns:1fr}
+  .looks{grid-template-columns:1fr 1fr}
+  .name .face{aspect-ratio:1/.62}.name .m-look{width:44%}
+  .swatches{width:86%}
+  .switch a span{display:none}
+  .switch a{padding:7px 13px}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .lane,.said .caret{animation:none !important}
+  .lane{flex-wrap:wrap;width:auto;justify-content:center}
+  .lane [aria-hidden]{display:none}
+  .js .panel{transition:none}
+}
+</style>
+</head>
+<body>
+<canvas id="orb" aria-hidden="true"></canvas>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="arrow" viewBox="0 0 14 14"><path d="M1.5 12.5 12 2M4 1.5h8.5V10" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+  <symbol id="mail" viewBox="0 0 22 22"><path d="M2.5 5.5h13v11h-13zM2.5 6l6.5 5.5L15.5 6M17.5 10.5H21m-2-2 2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="nav" data-in="fade">
+  <a class="logo" href="#top"><b>CE</b>CORTEX<sup>®</sup></a>
+  <nav class="nav-links" aria-label="Main">
+    <a href="#how">How she works</a>
+    <a href="#apps">The demo</a>
+    <a href="#pricing">Pricing</a>
+    <a class="keep" href="mailto:danravekeh123@gmail.com?subject=Interested%20in%20CeCortex" aria-label="Email about access"><svg class="ico"><use href="#mail"/></svg></a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <blockquote class="said" data-in style="--d:500">
+      <p><span id="say">“Hey Maria — Carlo wants to see Oakwood three-bedroom tomorrow at two. He's paying cash. Should I lock it in?”</span></p>
+      <footer>Cece<small id="say-who">Call brief, Carlo Mendoza, Oakwood 3BR</small></footer>
+    </blockquote>
+    <button class="orb-slot" type="button" aria-label="Tap Cece"></button>
+    <div class="hero-title">
+      <h1><span class="serif" data-in="mask" style="--d:750">Meet Cece.</span><span class="fade" data-in="mask" style="--d:900">Your business voice assistant.</span></h1>
+      <a class="pill" data-in style="--d:1150" href="mailto:danravekeh123@gmail.com?subject=Interested%20in%20CeCortex">Email about access <svg class="ico"><use href="#arrow"/></svg></a>
+    </div>
+  </section>
+
+  <section class="story" id="how" aria-label="How Cece works, in five steps, using one real message from the demo">
+    <div class="pin">
+      <div class="rail" aria-label="Steps">
+        <span id="state">Listening</span>
+        <button type="button" aria-label="Step 1, she hears it"></button>
+        <button type="button" aria-label="Step 2, she understands it"></button>
+        <button type="button" aria-label="Step 3, she weighs it"></button>
+        <button type="button" aria-label="Step 4, she calls"></button>
+        <button type="button" aria-label="Step 5, she acts"></button>
+      </div>
+
+      <article class="panel">
+        <p class="tag">Step 1 of 5</p>
+        <h2><span class="serif">She hears</span> it land</h2>
+        <ol class="feat"><li>Facebook Pages and Messenger</li><li>Signature checked on arrival</li><li>Saved before it's acknowledged</li><li>Repeat deliveries dropped</li></ol>
+        <div class="eg"><div class="who"><span>Carlo Mendoza, Messenger, Maria Santos Realty — Official Page</span><span>2:30 PM</span></div><p class="bubble">Hi, is the Oakwood 3BR still available? Looking to view tomorrow afternoon, cash buyer.</p></div>
+      </article>
+
+      <article class="panel">
+        <p class="tag">Step 2 of 5</p>
+        <h2><span class="serif">She understands</span> what it means</h2>
+        <ol class="feat"><li>Echoes, receipts and reactions filtered out</li><li>Sorted into one of six kinds of event</li><li>Matched to the listing post he replied to</li><li>Questions pulled out, reply drafted</li></ol>
+        <div class="eg"><dl><div><dt>Kind</dt><dd>High-intent inquiry, 96% confident</dd></div><div><dt>Summary</dt><dd>Cash buyer Carlo Mendoza wants to schedule a viewing for Oakwood 3BR tomorrow afternoon.</dd></div><div><dt>He asked</dt><dd>Is Oakwood 3BR still available?</dd></div><div class="long"><dt>Draft</dt><dd>Hi Carlo! Let me confirm tomorrow afternoon's viewing slot for the Oakwood 3BR right away. Would 2:00 PM or 4:00 PM work better for you?</dd></div></dl></div>
+      </article>
+
+      <article class="panel">
+        <p class="tag">Step 3 of 5</p>
+        <h2><span class="serif">She weighs</span> how loud to be</h2>
+        <ol class="feat"><li>Urgent, important or digest</li><li>Your minimum urgency for a call</li><li>Your quiet hours</li><li>Your cooldown since the last call</li></ol>
+        <div class="eg"><div class="vol"><span class="on">Urgent</span><span>Important</span><span>Digest</span></div><small>Checked at 2:30 PM Manila time. Maria takes calls for urgent events, it's outside her 10 PM to 7 AM quiet hours, and no call in the last five minutes. Result: eligible for a call, with a push notification as the fallback.</small></div>
+      </article>
+
+      <article class="panel">
+        <p class="tag">Step 4 of 5</p>
+        <h2><span class="serif">She calls</span> you</h2>
+        <ol class="feat"><li>Rings through the mobile app</li><li>Briefs you from your own records</li><li>Answer, decline or call back</li><li>A missed call stays in the inbox</li></ol>
+        <div class="eg talk"><p><b>Cece</b><span>Hey Maria — Carlo wants to see Oakwood three-bedroom tomorrow at two. He's paying cash. Should I lock it in?</span></p><p><b>Maria</b><span>Lock 2 PM.</span></p></div>
+      </article>
+
+      <article class="panel">
+        <p class="tag">Step 5 of 5</p>
+        <h2><span class="serif">She acts</span> on your yes</h2>
+        <ol class="feat"><li>Tasks and notes: done on the spot</li><li>Lead status: asks you first</li><li>Replies to customers: asks you first</li><li>Every action lands in the audit log</li></ol>
+        <div class="eg talk"><p><b>Cece</b><span>Done — two o'clock tomorrow sent to Carlo.</span></p><small>Audit log, Maria Santos Realty: “Verbally confirmed during proactive call and queued reply for Oakwood 3BR buyer inquiry.”</small></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="solid sec grad" id="about">
+    <div class="wrap">
+      <p class="tag" data-in>About Cece</p>
+      <p class="statement" data-reveal>Cece is a personal AI assistant for any business. She learns what yours does, keeps working in the cloud, and brings important things to your attention.</p>
+      <dl class="stats" data-stagger="120">
+        <div class="stat lit" data-in><dt>Message to full read</dt><dd><span data-count="2">2</span> s<small>Carlo's message arrived at 2:30:00 PM. Cece had read and sorted it by 2:30:02.</small></dd></div>
+        <div class="stat" data-in><dt>Sure it was a serious buyer</dt><dd><span data-count="96">96</span>%<small>Her confidence that it was a high-intent inquiry.</small></dd></div>
+        <div class="stat" data-in><dt>Cooldown between calls</dt><dd><span data-count="5">5</span> min<small>A burst of messages rings your phone once.</small></dd></div>
+        <div class="stat" data-in><dt>Quiet hours</dt><dd>10–7<small>10 PM to 7 AM in Manila. Calls wait until morning.</small></dd></div>
+      </dl>
+      <p class="src" data-in>Numbers from the seeded demo workspace, Maria Santos Realty.</p>
+    </div>
+  </section>
+
+  <section class="solid sec" id="apps">
+    <div class="wrap">
+      <p class="tag mid" data-in>Inside the demo</p>
+      <h2 class="big"><span data-in="mask" style="display:inline-block"><span class="serif">One Cece,</span> two screens</span></h2>
+      <p class="big-sub" data-in style="--d:150">The demo runs in your browser today, as a phone view and a desk view over the same three leads. Native mobile and desktop apps are on the plan.</p>
+      <div class="stack">
+        <article class="shot" style="--i:0" data-in="scale">
+          <div class="shot-view">
+            <span class="ghost" aria-hidden="true">Incoming</span>
+            <div class="m-phone" aria-hidden="true">
+              <div class="m-top"><span>9:41</span><i></i><span>5G</span></div>
+              <div class="m-head"><span>Maria Santos</span><b>Calling</b></div>
+              <canvas class="m-look" data-mini="call" data-accent="#2563EB" data-primary="#0F172A"></canvas>
+              <p class="m-name">Cece</p>
+              <p class="m-ctx">Oakwood 3BR, Carlo Mendoza</p>
+              <div class="m-btns"><span>Later</span><span class="go">Answer</span></div>
+            </div>
+          </div>
+          <dl class="shot-meta">
+            <div><dt>Surface</dt><dd class="surface">Phone view</dd></div>
+            <div><dt>What it does</dt><dd>Cece rings with the property and the buyer on screen. Answer for the brief, or tap Later and it stays in your list.</dd></div>
+            <div><dt>You can say</dt><dd>“Hey Cece”, then talk. Or tap the orb.</dd></div>
+            <div><dt>Demo route</dt><dd>/mobile</dd></div>
+          </dl>
+        </article>
+        <article class="shot" style="--i:1" data-in="scale">
+          <div class="shot-view">
+            <span class="ghost" aria-hidden="true">Leads</span>
+            <div class="m-win" aria-hidden="true">
+              <div class="m-bar"><i></i><i></i><i></i><span>Maria Santos Realty</span><em>3 waiting</em></div>
+              <ul class="m-leads">
+                <li><span>Carlo Mendoza<small>Oakwood 3BR · Tomorrow 2 PM · Cash</small></span><b>Hold</b><b class="go">Lock 2 PM</b></li>
+                <li><span>Hannah Lim<small>Garnetville PH · Friday 10 AM · 2-car bay</small></span><b>Hold</b><b class="go">Confirm 2 bays</b></li>
+                <li><span>Marco Reyes<small>Seaside Villa · ₱48M · Signed LOI</small></span><b>Hold</b><b class="go">Book review</b></li>
+              </ul>
+            </div>
+          </div>
+          <dl class="shot-meta">
+            <div><dt>Surface</dt><dd class="surface">Desk view</dd></div>
+            <div><dt>What it does</dt><dd>Every waiting lead with the one action Cece suggests. Approve it, hold it, or ring your phone to hear the brief.</dd></div>
+            <div><dt>Shortcut</dt><dd>Ctrl K opens the command palette</dd></div>
+            <div><dt>Demo route</dt><dd>/web</dd></div>
+          </dl>
+        </article>
+        <article class="shot" style="--i:2" data-in="scale">
+          <div class="shot-view">
+            <span class="ghost" aria-hidden="true">Memory</span>
+            <div class="m-win" aria-hidden="true" style="width:min(700px,88%)">
+              <div class="m-bar"><i></i><i></i><i></i><span>Client memory</span><em>3 saved</em></div>
+              <ul class="m-mem">
+                <li><i>Budget</i><span>Carlo Mendoza<small>Cash buyer looking at Oakwood 3BR; prefers 2 PM afternoon viewings.</small></span></li>
+                <li><i>Preference</i><span>Hannah Lim<small>Requires 2-car tandem parking at Garnetville Penthouse before Friday 10 AM tour.</small></span></li>
+                <li><i>Timeline</i><span>Marco Reyes<small>Submitted signed ₱48M LOI on Seaside Villa; ready for closing counsel review.</small></span></li>
+              </ul>
+              <div class="m-ask"><p><b>You</b><span>What should I know before I call Carlo?</span></p><p><b>Cece</b><span>He's a cash buyer looking for a three-bedroom in Oakwood. He prefers 2 p.m. viewings.</span></p></div>
+            </div>
+          </div>
+          <dl class="shot-meta">
+            <div><dt>Feature</dt><dd class="surface">Client memory</dd></div>
+            <div><dt>What it does</dt><dd>Cece keeps notes per client and answers from them by voice. Tell her to remember or forget a fact and she does.</dd></div>
+            <div><dt>Sorted as</dt><dd>Preference, budget, property, timeline or note</dd></div>
+            <div><dt>Stays</dt><dd>In your workspace</dd></div>
+          </dl>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="solid sec" style="padding-top:0">
+    <div class="wrap"><p class="tag" data-in>Product principles</p></div>
+    <div class="rules" data-stagger="90">
+      <div class="rule" data-in="left"><h3>I. Cloud-<span>first</span></h3><p>Cece continues working when your mobile or desktop app is closed or offline.</p></div>
+      <div class="rule" data-in="left"><h3>II. Tenant-<span>aware</span></h3><p>Each agent or brokerage has isolated data, integrations, memory, settings, branding and users.</p></div>
+      <div class="rule" data-in="left"><h3>III. Two-level <span>learning</span></h3><p>She learns from your own context while also drawing on shared, general knowledge.</p></div>
+      <div class="rule" data-in="left"><h3>IV. Proactive, <span>not noisy</span></h3><p>Surfaces important changes, groups routine activity and respects your notification preferences.</p></div>
+      <div class="rule" data-in="left"><h3>V. Human-<span>controlled</span></h3><p>Prepares actions and recommendations. Consequential actions need your approval.</p></div>
+      <div class="rule" data-in="left"><h3>VI. Provider-<span>independent</span></h3><p>AI, speech, storage and notification providers are replaceable.</p></div>
+      <div class="rule" data-in="left"><h3>VII. Evidence-<span>based</span></h3><p>Distinguishes verified source data from AI interpretation, estimates and assumptions.</p></div>
+    </div>
+  </section>
+
+  <section class="solid sec" id="look" style="padding-top:0">
+    <div class="wrap">
+      <p class="tag" data-in>Her look</p>
+      <p class="statement" data-reveal>She arrives as Glyph, a small dot display behind glass. If that isn't you, give her another look. Your choice changes her everywhere on this page.</p>
+      <div class="looks" id="looks" role="group" aria-label="Choose Cece's look" data-in></div>
+      <p class="src" data-in>Remembered on this device. <a href="cece-look.html">See every look in each of her five states</a>.</p>
+    </div>
+  </section>
+
+  <section class="solid sec" style="padding-top:0">
+    <div class="wrap">
+      <p class="tag" data-in>Your business, her workspace</p>
+      <p class="statement" data-reveal>The demo follows a real estate agent, but Cece isn't a real estate product. Every business gets its own workspace, and she learns that business from what you give her: what you sell, how you work and who your customers are.</p>
+      <p class="src" data-in style="margin-bottom:22px">The two workspaces in the demo:</p>
+      <div class="names" data-stagger="110">
+        <article class="name" data-in><div class="face"><canvas class="m-look" data-mini="rest" data-accent="#2563EB" data-primary="#0F172A"></canvas></div><h3>Cece</h3><small>Maria Santos Realty</small><hr><p>An independent agent in Manila. Warm, consultative style, in Philippine English. Branded CeCortex Realty.</p></article>
+        <article class="name" data-in><div class="face"><canvas class="m-look" data-mini="rest" data-accent="#0D9488" data-primary="#111827"></canvas></div><h3>Harbor AI</h3><small>Harborstone International Realty</small><hr><p>A brokerage in New York. Direct, executive style. Runs as Harborstone Concierge on its own domain.</p></article>
+        <article class="name" data-in><div class="face"><div class="swatches"><span><i style="--a:#184E3B;--b:#C89B3C"></i>Estate Pine</span><span><i style="--a:#132A3A;--b:#0F766E"></i>Harbor Slate</span><span><i style="--a:#222624;--b:#A37234"></i>Warm Ink</span><span><i style="--a:#4A1D24;--b:#B45309"></i>Bordeaux</span></div></div><h3>Your brand</h3><small>Four palettes, six voices</small><hr><p>Pick a palette, then a voice: Marin, Cedar, Coral, Sage, Nova or Ash.</p></article>
+        <article class="name join" data-in><h3>Make her yours?</h3><p>Name her, set her style and colors, and invite your team as owner, admin, manager, agent or viewer.</p><a class="pill" href="mailto:danravekeh123@gmail.com?subject=CeCortex%20for%20my%20brokerage">Ask about teams <svg class="ico"><use href="#arrow"/></svg></a></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="solid sec" id="pricing" style="padding-top:0">
+    <div class="wrap">
+      <p class="tag mid" data-in>Monthly pricing</p>
+      <h2 class="big"><span data-in="mask" style="display:inline-block"><span class="serif">Three plans,</span> one Cece</span></h2>
+      <div class="plans" data-stagger="120">
+        <article class="plan" data-in><h3>Solo Agent</h3><div class="price">$39<small> /month</small></div><p>One person owns the workspace and connects their own business accounts.</p><a class="pill" href="mailto:danravekeh123@gmail.com?subject=CeCortex%20Solo%20Agent">Email about access <svg class="ico"><use href="#arrow"/></svg></a></article>
+        <article class="plan" data-in><h3>Pro Producer</h3><div class="price">$99<small> /month</small></div><p>Ask what's included when you write.</p><a class="pill" href="mailto:danravekeh123@gmail.com?subject=CeCortex%20Pro%20Producer">Email about access <svg class="ico"><use href="#arrow"/></svg></a></article>
+        <article class="plan" data-in><h3>Brokerage Team</h3><div class="price">$299<small> /month</small></div><p>An organization owns the workspace and invites its team with role-based access.</p><a class="pill" href="mailto:danravekeh123@gmail.com?subject=CeCortex%20Brokerage%20Team">Email about access <svg class="ico"><use href="#arrow"/></svg></a></article>
+      </div>
+      <p class="fine" data-in>Proposed rates. Email to ask about availability.</p>
+    </div>
+  </section>
+
+  <section class="solid briefs" aria-label="Lines Cece speaks in the demo">
+    <div class="wrap"><p class="tag" data-in>What she says in the demo</p></div>
+    <div data-in>
+      <div class="lane">
+        <article class="brief"><q>Hey Maria — Carlo wants to see Oakwood three-bedroom tomorrow at two. He's paying cash. Should I lock it in?</q><footer><b>Cece</b>Call brief, Carlo Mendoza, Oakwood 3BR</footer></article>
+        <article class="brief"><q>Hannah asked if Garnetville penthouse includes tandem parking before Friday morning. Want me to confirm two bays?</q><footer><b>Cece</b>Call brief, Hannah Lim, Garnetville PH</footer></article>
+        <article class="brief"><q>Marco uploaded a signed letter of intent at forty-eight million on Seaside Villa. Ready to schedule closing review?</q><footer><b>Cece</b>Call brief, Marco Reyes, Seaside Villa</footer></article>
+        <article class="brief"><q>He's a cash buyer looking for a three-bedroom in Oakwood. He prefers 2 p.m. viewings.</q><footer><b>Cece</b>Answer from client memory</footer></article>
+      </div>
+      <div class="lane back">
+        <article class="brief"><q>Done — two o'clock tomorrow sent to Carlo.</q><footer><b>Cece</b>After “Lock 2 PM”</footer></article>
+        <article class="brief"><q>Sent — confirmed tandem parking for Hannah.</q><footer><b>Cece</b>After “Confirm 2 bays”</footer></article>
+        <article class="brief"><q>Scheduled — closing review invite sent to Marco.</q><footer><b>Cece</b>After “Book review”</footer></article>
+        <article class="brief"><q>Hey Cece.</q><footer><b>You</b>The wake phrase that starts a conversation</footer></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="talk-band" id="talk">
+    <div class="wrap">
+      <div class="inner">
+        <h2><span class="serif" data-in="mask" style="display:inline-block">Interested in CeCortex?</span></h2>
+        <p data-in style="--d:150">Pick up a client follow-up where you left off. The real estate demo saves client notes locally and lets you ask for them by voice.</p>
+        <div class="row" data-in style="--d:300">
+          <a class="pill" href="mailto:danravekeh123@gmail.com?subject=Interested%20in%20CeCortex">Email about access <svg class="ico"><use href="#arrow"/></svg></a>
+          <a class="pill" href="/app">Try the demo <svg class="ico"><use href="#arrow"/></svg></a>
+        </div>
+      </div>
+    </div>
+  </section>
+  <footer class="solid foot">
+    <div class="wrap"><span>CeCortex Realty</span><a href="mailto:danravekeh123@gmail.com">danravekeh123@gmail.com</a></div>
+    <span class="wordmark" aria-hidden="true" data-in>CECORTEX</span>
+  </footer>
+</main>
+
+<button class="fab menu-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="menu"><i></i></button>
+<button class="fab look-btn" type="button" aria-expanded="false" aria-controls="look-menu"><canvas data-mini="rest"></canvas></button>
+<div class="look-menu" id="look-menu" role="group" aria-label="Cece's look"><p>Her look</p></div>
+<a class="fab top-btn" href="#top" aria-label="Back to top"><svg class="ring" viewBox="0 0 50 50"><circle cx="25" cy="25" r="23"/><circle cx="25" cy="25" r="23"/></svg><svg class="ico"><use href="#arrow"/></svg></a>
+<div class="menu" id="menu">
+  <nav aria-label="Menu">
+    <a href="#how">How she works</a>
+    <a href="#about">About Cece</a>
+    <a href="#apps">The demo</a>
+    <a href="#look">Her look</a>
+    <a href="#pricing">Pricing</a>
+    <a href="mailto:danravekeh123@gmail.com?subject=Interested%20in%20CeCortex">Email us</a>
+  </nav>
+</div>
+
+<nav class="switch" aria-label="Design options">
+  <a href="presence.html">1<span> Presence</span></a>
+  <a href="open-late.html">2<span> Open late</span></a>
+  <a href="daylight.html">3<span> Daylight</span></a>
+  <a href="chrome.html">4<span> Chrome</span></a>
+  <a href="halo.html" aria-current="page">5<span> Halo</span></a>
+</nav>
+
+<script src="cece-looks.js"></script>
+<script>
+(() => {
+  const root = document.documentElement;
+  root.classList.add('js');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const mix = (a, b, t) => a + (b - a) * t;
+
+  // ---- statements that light up word by word ----
+  const reveals = [...document.querySelectorAll('[data-reveal]')].map(el => {
+    const words = el.textContent.trim().split(/\s+/);
+    el.textContent = '';
+    return { el, spans: words.map(w => { const s = document.createElement('span'); s.textContent = w + ' '; el.append(s); return s; }) };
+  });
+
+  // ---- marquee: each lane's cards twice, so the loop has no seam ----
+  for (const lane of document.querySelectorAll('.lane')) {
+    for (const card of [...lane.children]) {
+      const twin = card.cloneNode(true);
+      twin.setAttribute('aria-hidden', 'true');
+      lane.append(twin);
+    }
+  }
+
+  // ---- entrances: each [data-in] plays once, the first time it scrolls into view ----
+  for (const group of document.querySelectorAll('[data-stagger]')) {
+    [...group.children].forEach((child, i) => child.style.setProperty('--d', i * Number(group.dataset.stagger)));
+  }
+  function countUp(el) {
+    const end = Number(el.dataset.count), t0 = performance.now(), ms = 1300;
+    const tick = now => {
+      const k = clamp((now - t0) / ms, 0, 1);
+      el.textContent = Math.round(end * (1 - Math.pow(1 - k, 3)));
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  const targets = [...document.querySelectorAll('[data-in]')];
+  if (reduce || !('IntersectionObserver' in window)) targets.forEach(el => el.classList.add('in'));
+  else {
+    const seen = new IntersectionObserver(entries => {
+      for (const e of entries) if (e.isIntersecting) {
+        e.target.classList.add('in');
+        e.target.querySelectorAll('[data-count]').forEach(countUp);
+        seen.unobserve(e.target);
+      }
+    }, { threshold: .12, rootMargin: '0px 0px -7% 0px' });
+    targets.forEach(el => seen.observe(el));
+  }
+
+  // ---- Cece: one fixed canvas behind the page, drawn in whichever look the visitor has chosen ----
+  const { NAMES, OPTIONS, DEFAULT, byId, tint, createEngine } = CeceLooks;
+  const LOOK_KEY = 'cece-look';
+  let lookId = DEFAULT;
+  try {
+    const saved = localStorage.getItem(LOOK_KEY);
+    if (OPTIONS.includes(saved)) lookId = saved;
+  } catch { /* storage can be blocked; she still gets the default look */ }
+
+  const cv = document.getElementById('orb');
+  const ctx = cv.getContext('2d');
+  const slot = document.querySelector('.orb-slot');
+  const story = document.querySelector('.story');
+  const pin = story.querySelector('.pin');
+  const panels = [...story.querySelectorAll('.panel')];
+  const ticks = [...story.querySelectorAll('.rail button')];
+  const stateLabel = document.getElementById('state');
+  const band = document.getElementById('talk');
+
+  const main = createEngine();   // the big one: follows the story
+  const demo = createEngine();   // the picker's previews: cycle through every state
+  const rest = createEngine();   // small copies that simply sit ready
+  const call = createEngine();   // the phone mock: always ringing
+  call.set('ringing');
+  const ENGINES = { rest, call };
+
+  const IRIS = { A: [74, 107, 255], B: [143, 252, 255], C: [138, 61, 255] };
+  // The hero, then one entry per step: the state she is in, the label under her, and her tint.
+  const STEPS = [
+    { state: 'idle',      label: '',              col: IRIS },
+    { state: 'listening', label: 'Listening',     col: { A: [74, 107, 255], B: [143, 252, 255], C: [143, 252, 255] } },
+    { state: 'thinking',  label: 'Understanding', col: IRIS },
+    { state: 'thinking',  label: 'Weighing it',   col: { A: [138, 61, 255], B: [205, 180, 255], C: [74, 107, 255] } },
+    { state: 'ringing',   label: 'Calling Maria', col: { A: [255, 110, 214], B: [255, 196, 238], C: [138, 61, 255] } },
+    { state: 'talking',   label: 'Confirming',    col: IRIS },
+  ];
+  const col = { A: [...IRIS.A], B: [...IRIS.B], C: [...IRIS.C] };
+  let active = -1, W = 0, H = 0, dpr = 1, morph = 0, mode = 'hero', hero = { x: 0, y: 0, r: 100 };
+  let speaking = false, bigVisible = true, pointer = null, pointerAt = 0, look = [0, 0], demoAt = 0;
+  const born = performance.now();
+
+  // Small canvases elsewhere on the page that show a look: the picker tiles, the phone mock, the workspace cards.
+  const minis = [];
+  const addMini = (canvas, engine, lookOf, tints) => minis.push({ canvas, ctx: canvas.getContext('2d'), engine, lookOf, tints, size: 0, visible: true });
+
+  function measure() {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    // The hero position comes from an empty layout box, so CSS decides where she sits at the top of the page.
+    const b = slot.getBoundingClientRect();
+    hero = { x: b.left + b.width / 2, y: b.top + scrollY + b.height / 2, r: b.width * .383 };
+    for (const m of minis) {
+      m.size = m.canvas.getBoundingClientRect().width;
+      m.canvas.width = m.canvas.height = Math.round(m.size * dpr);
+    }
+    onScroll();
+  }
+
+  function geo() {
+    const wide = W >= 900;
+    if (mode === 'end') {
+      return wide ? { x: W * .73, y: H * .5, r: Math.min(W * .19, H * .3), a: 1 }
+                  : { x: W * .5, y: H * .3, r: Math.min(W * .3, H * .18), a: .8 };
+    }
+    const sr = wide ? Math.min(H * .24, W * .15) : Math.min(H * .1, W * .22);
+    const sx = wide ? W * .27 : W / 2, sy = wide ? H * .46 : H * .17;
+    const e = morph * morph * (3 - 2 * morph);
+    return { x: mix(hero.x, sx, e), y: mix(hero.y, sy, e), r: mix(hero.r, sr, e), a: 1 };
+  }
+
+  function paint(now) {
+    if (bigVisible) {
+      const goal = STEPS[mode === 'end' ? 0 : active + 1].col;
+      for (const k of ['A', 'B', 'C']) col[k] = col[k].map((v, i) => v + (goal[k][i] - v) * (reduce ? 1 : .06));
+      const g = geo();
+      // She watches the pointer while it is moving, and looks around on her own once it rests.
+      const watching = pointer && now - pointerAt < 2500;
+      const want = watching ? [clamp((pointer[0] - g.x) / (W * .4), -1, 1), clamp((pointer[1] - g.y) / (H * .4), -1, 1)] : main.glance;
+      look = reduce ? [0, 0] : [look[0] + (want[0] - look[0]) * .08, look[1] + (want[1] - look[1]) * .08];
+      const rise = reduce ? 1 : 1 - Math.pow(1 - clamp((now - born) / 1700, 0, 1), 3);
+      // Every look draws its main shape at 0.3 of its square, so this keeps her the size the layout asks for.
+      const size = g.r * (.72 + .28 * rise) / .3;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      ctx.translate(g.x - size / 2, g.y - size / 2);
+      main.draw(byId(lookId), ctx, size, now, { col, q: true, look });
+      cv.style.opacity = (g.a * rise).toFixed(3);
+    }
+    for (const m of minis) {
+      if (!m.visible || !m.size) continue;
+      m.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      m.ctx.clearRect(0, 0, m.size, m.size);
+      m.engine.draw(m.lookOf(), m.ctx, m.size, now, { col: m.tints || IRIS, q: false });
+    }
+  }
+
+  const stateNow = () => mode === 'end' ? 'idle' : active < 0 ? (speaking ? 'talking' : 'idle') : STEPS[active + 1].state;
+  function frame(now) {
+    main.set(stateNow());
+    if (now - demoAt > 2600) { demoAt = now; demo.set(NAMES[(NAMES.indexOf(demo.state) + 1) % NAMES.length]); }
+    for (const e of [main, demo, rest, call]) e.step(now);
+    paint(now);
+    requestAnimationFrame(frame);
+  }
+  // With reduced motion there is no loop: she is redrawn, already settled, whenever something changes.
+  function still() {
+    main.set(stateNow());
+    for (const e of [main, demo, rest, call]) e.settle();
+    paint(performance.now());
+  }
+
+  function setActive(i) {
+    if (i === active) return;
+    active = i;
+    panels.forEach((p, n) => p.classList.toggle('on', n === i));
+    ticks.forEach((b, n) => n === i ? b.setAttribute('aria-current', 'step') : b.removeAttribute('aria-current'));
+    if (i >= 0) stateLabel.textContent = STEPS[i + 1].label;
+    if (i === panels.length - 1) main.express('done', 1300);   // the last step opens on her confirmation
+  }
+
+  function onScroll() {
+    const vh = H || innerHeight, y = scrollY;
+    const max = root.scrollHeight - vh;
+    root.style.setProperty('--scroll', max > 0 ? (y / max).toFixed(4) : 0);
+    root.classList.toggle('scrolled', y > vh * .6);
+
+    for (const { el, spans } of reveals) {
+      const box = el.getBoundingClientRect();
+      const lit = reduce ? spans.length : clamp((vh * .88 - box.top) / (vh * .5 + box.height * .6), 0, 1) * (spans.length + 2);
+      spans.forEach((s, i) => { s.style.opacity = (.2 + .8 * clamp(lit - i, 0, 1)).toFixed(2); });
+    }
+
+    // Story progress: she leaves the hero, docks, and steps through her five states.
+    const top = story.offsetTop, span = story.offsetHeight - vh;
+    morph = clamp(y / (top * .9 || 1), 0, 1);
+    const storyPast = y >= top + story.offsetHeight;
+    const endInView = band.getBoundingClientRect().top < vh;
+    mode = storyPast && endInView ? 'end' : 'hero';
+    if (mode === 'end') setActive(-1);
+    else setActive(y < top - vh * .35 ? -1 : clamp(Math.floor((y - top) / span * panels.length), 0, panels.length - 1));
+
+    const g = geo();
+    pin.style.setProperty('--ox', g.x + 'px');
+    pin.style.setProperty('--oy', g.y + 'px');
+    pin.style.setProperty('--or', g.r + 'px');
+
+    // Solid sections cover the big canvas between the story and the closing band, so it is not painted there.
+    bigVisible = !storyPast || endInView;
+    cv.style.visibility = bigVisible ? 'visible' : 'hidden';
+    if (reduce) still();
+  }
+
+  ticks.forEach((b, i) => b.addEventListener('click', () => {
+    const span = story.offsetHeight - H;
+    scrollTo({ top: story.offsetTop + span * (i + .5) / panels.length, behavior: reduce ? 'auto' : 'smooth' });
+  }));
+  addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { pointer = [e.clientX, e.clientY]; pointerAt = performance.now(); } }, { passive: true });
+
+  // ---- choosing her look ----
+  const lookBtn = document.querySelector('.look-btn');
+  const lookMenu = document.getElementById('look-menu');
+  const setLookMenu = open => {
+    lookMenu.classList.toggle('open', open);
+    lookBtn.setAttribute('aria-expanded', String(open));
+  };
+  function setLook(id) {
+    lookId = id;
+    main.G.kick = 1;
+    try { localStorage.setItem(LOOK_KEY, id); } catch { /* not remembered, but still applied */ }
+    document.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.look === id)));
+    lookBtn.setAttribute('aria-label', `Change Cece's look. Now: ${byId(id).name}`);
+    if (reduce) still();
+  }
+  const tiles = document.getElementById('looks');
+  for (const id of OPTIONS) {
+    const L = byId(id);
+    const tile = document.createElement('button');
+    tile.type = 'button'; tile.className = 'look-tile'; tile.dataset.look = id;
+    const preview = document.createElement('canvas');
+    const name = document.createElement('b'); name.textContent = L.name;
+    const one = document.createElement('span'); one.textContent = L.one;
+    tile.append(preview, name, one);
+    if (id === DEFAULT) { const badge = document.createElement('small'); badge.textContent = 'Default'; tile.append(badge); }
+    tile.addEventListener('click', () => setLook(id));
+    tiles.append(tile);
+    addMini(preview, demo, () => L, null);
+
+    const item = document.createElement('button');
+    item.type = 'button'; item.dataset.look = id; item.textContent = L.name;
+    item.addEventListener('click', () => { setLook(id); setLookMenu(false); });
+    lookMenu.append(item);
+  }
+  // Canvases in the markup show the current look: data-mini names the engine, data-accent a workspace tint.
+  document.querySelectorAll('canvas[data-mini]').forEach(c =>
+    addMini(c, ENGINES[c.dataset.mini], () => byId(lookId), c.dataset.accent ? tint(c.dataset.accent, c.dataset.primary) : null));
+  if ('IntersectionObserver' in window) {
+    const onScreen = new IntersectionObserver(es => es.forEach(e => { const m = minis.find(m => m.canvas === e.target); if (m) m.visible = e.isIntersecting; }));
+    minis.forEach(m => onScreen.observe(m.canvas));
+  }
+  lookBtn.addEventListener('click', () => setLookMenu(!lookMenu.classList.contains('open')));
+  addEventListener('click', e => { if (!lookMenu.contains(e.target) && !lookBtn.contains(e.target)) setLookMenu(false); });
+  setLook(lookId);
+
+  // Tap her in the hero and she answers with a face. Looks without expressions still give their small pop.
+  const POKES = ['happy', 'wink', 'surprised', 'curious'];
+  let pokes = 0;
+  slot.addEventListener('click', () => {
+    main.express(POKES[pokes++ % POKES.length], 1500);
+    main.G.kick = 1;
+    if (reduce) still();
+  });
+  main.express('hello', 3200);
+
+  addEventListener('scroll', onScroll, { passive: true });
+  addEventListener('resize', measure);
+  measure();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
+  if (!reduce) requestAnimationFrame(frame);
+
+  // ---- hero quote: Cece speaks the three real call briefs, and goes into her talking state while she does ----
+  const say = document.getElementById('say');
+  const sayWho = document.getElementById('say-who');
+  const lines = [
+    ['Hey Maria — Carlo wants to see Oakwood three-bedroom tomorrow at two. He’s paying cash. Should I lock it in?', 'Call brief, Carlo Mendoza, Oakwood 3BR'],
+    ['Hannah asked if Garnetville penthouse includes tandem parking before Friday morning. Want me to confirm two bays?', 'Call brief, Hannah Lim, Garnetville PH'],
+    ['Marco uploaded a signed letter of intent at forty-eight million on Seaside Villa. Ready to schedule closing review?', 'Call brief, Marco Reyes, Seaside Villa'],
+  ];
+  if (!reduce) {
+    const caret = document.createElement('span');
+    caret.className = 'caret';
+    say.after(caret);
+    let li = 0;
+    const type = (n = 0) => {
+      const [text, who] = lines[li];
+      if (n === 0) sayWho.textContent = who;
+      speaking = n < text.length;
+      say.textContent = '“' + text.slice(0, n) + (n === text.length ? '”' : '');
+      if (n < text.length) setTimeout(type, 30, n + 1);
+      else setTimeout(() => { li = (li + 1) % lines.length; type(); }, 3400);
+    };
+    say.textContent = '';
+    setTimeout(type, 1500);
+  }
+
+  // ---- menu ----
+  const menu = document.getElementById('menu');
+  const menuBtn = document.querySelector('.menu-btn');
+  const setMenu = open => {
+    menu.classList.toggle('open', open);
+    menuBtn.setAttribute('aria-expanded', String(open));
+    menuBtn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  };
+  menuBtn.addEventListener('click', () => setMenu(!menu.classList.contains('open')));
+  menu.addEventListener('click', () => setMenu(false));
+  addEventListener('keydown', e => { if (e.key === 'Escape') { setMenu(false); setLookMenu(false); } });
+})();
+</script>
+</body>
+</html>

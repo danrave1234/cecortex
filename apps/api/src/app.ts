@@ -2,15 +2,19 @@ import { Hono, type Context } from "hono";
 import { ZodError, type ZodTypeAny, type z } from "zod";
 import {
   canActorManageMember,
+  CreateIntegrationInputSchema,
   CreateInvitationInputSchema,
   CreateTenantInputSchema,
   evaluateProactiveCallDecision,
   evaluateQuotaStatus,
   hasPermission,
+  IntegrationProviderSchema,
+  normalizeIncomingWebhook,
   ProactiveCallCandidateEventSchema,
   RecordUsageInputSchema,
   resolveEffectivePermissions,
   toUtcBillingMonth,
+  UpdateAiRoutingSettingsInputSchema,
   UpdateAssistantSettingsInputSchema,
   UpdateBrandingInputSchema,
   UpdateDeliveryPreferencesInputSchema,
@@ -19,6 +23,7 @@ import {
   type Permission,
   type TenantMembership,
 } from "@cecortex/domain";
+import { HybridModelRouter } from "@cecortex/ai";
 import { RepositoryError, type FoundationRepository } from "@cecortex/db";
 import {
   sha256Hex,
@@ -26,11 +31,25 @@ import {
   type AuthenticatedActor,
   type AuthVerifier,
 } from "./auth.js";
+import {
+  processCloudEventById,
+  type EventQueueMessage,
+} from "./event-processor.js";
+import { verifyWebhookHmacSignature } from "./webhook-security.js";
+
+export interface WebhookSecretsConfig {
+  facebookAppSecret?: string;
+  facebookVerifyToken?: string;
+  customWebhookSecret?: string;
+}
 
 export interface ApiAppDependencies {
   repository: FoundationRepository;
   authVerifier: AuthVerifier;
   internalApiKey?: string;
+  modelRouter?: HybridModelRouter;
+  enqueueEvent?: (message: EventQueueMessage) => Promise<void>;
+  webhookSecrets?: WebhookSecretsConfig;
 }
 
 interface AppVariables {
@@ -51,10 +70,10 @@ class HttpError extends Error {
 
 const MAX_JSON_BODY_BYTES = 64 * 1024; // 64 KiB hard cap per API request
 
-async function readBoundedText(
+async function readBoundedBytes(
   request: Request,
   maxBytes: number,
-): Promise<string> {
+): Promise<Uint8Array> {
   const declaredLength = request.headers.get("content-length");
   if (declaredLength !== null) {
     const parsedLength = Number(declaredLength);
@@ -69,7 +88,7 @@ async function readBoundedText(
 
   const body = request.body;
   if (!body) {
-    return "";
+    return new Uint8Array(0);
   }
 
   const reader = body.getReader();
@@ -103,7 +122,15 @@ async function readBoundedText(
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(merged);
+  return merged;
+}
+
+async function readBoundedText(
+  request: Request,
+  maxBytes: number,
+): Promise<string> {
+  const bytes = await readBoundedBytes(request, maxBytes);
+  return new TextDecoder().decode(bytes);
 }
 
 async function parseJsonBody<S extends ZodTypeAny>(
@@ -257,10 +284,190 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
     return c.json({
       status: "ok",
       service: "cecortex-api",
-      phase: "phase-1-foundation",
+      phase: "phase-2-events-and-hybrid-ai",
       timestamp: new Date().toISOString(),
       correlationId: c.get("correlationId"),
     });
+  });
+
+  // Meta Facebook/Instagram Webhook Verification Challenge (GET)
+  app.get("/webhooks/facebook", async (c) => {
+    const mode = c.req.query("hub.mode");
+    const verifyToken = c.req.query("hub.verify_token") ?? "";
+    const challenge = c.req.query("hub.challenge") ?? "";
+    const expectedToken = deps.webhookSecrets?.facebookVerifyToken ?? "";
+
+    if (
+      mode !== "subscribe" ||
+      !expectedToken ||
+      !(await timingSafeEqualSecret(verifyToken, expectedToken))
+    ) {
+      throw new HttpError(
+        403,
+        "WEBHOOK_VERIFY_FAILED",
+        "Webhook verification token mismatch.",
+      );
+    }
+
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(challenge)) {
+      throw new HttpError(
+        400,
+        "INVALID_CHALLENGE",
+        "Invalid webhook verification challenge format.",
+      );
+    }
+
+    return new Response(challenge, {
+      status: 200,
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  });
+
+  // Webhook Ingestion Gateway (HMAC-SHA256 verified, persist-before-ack, deduplicated)
+  // Supports unified Meta callback URL `POST /webhooks/facebook` (selecting
+  // facebook_page vs instagram_professional from the verified envelope `object`)
+  // as well as explicit `/webhooks/:provider`.
+  app.post("/webhooks/:provider", async (c) => {
+    const providerParam = c.req.param("provider");
+    const isMetaUnified = providerParam === "facebook" || providerParam === "meta";
+    let explicitProvider:
+      | "facebook_page"
+      | "instagram_professional"
+      | "custom_webhook"
+      | null = null;
+    if (!isMetaUnified) {
+      const parsed = IntegrationProviderSchema.safeParse(providerParam);
+      if (!parsed.success) {
+        throw new HttpError(
+          400,
+          "UNSUPPORTED_PROVIDER",
+          "Unsupported webhook provider.",
+        );
+      }
+      explicitProvider = parsed.data;
+    }
+
+    const rawBytes = await readBoundedBytes(c.req.raw, MAX_JSON_BODY_BYTES);
+    const isCustom = explicitProvider === "custom_webhook";
+    const sigHeader = isCustom
+      ? c.req.header("x-cecortex-signature-256")
+      : c.req.header("x-hub-signature-256");
+    const secret = isCustom
+      ? deps.webhookSecrets?.customWebhookSecret
+      : deps.webhookSecrets?.facebookAppSecret;
+
+    const validSignature = await verifyWebhookHmacSignature(
+      rawBytes,
+      sigHeader,
+      secret,
+    );
+    if (!validSignature) {
+      throw new HttpError(
+        401,
+        "INVALID_WEBHOOK_SIGNATURE",
+        "Missing or invalid webhook HMAC-SHA256 signature.",
+      );
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = JSON.parse(new TextDecoder().decode(rawBytes));
+    } catch {
+      throw new HttpError(400, "INVALID_JSON", "Webhook body must be valid JSON.");
+    }
+
+    const rawObj =
+      typeof rawJson === "object" && rawJson !== null
+        ? (rawJson as Record<string, unknown>)
+        : {};
+    const provider:
+      | "facebook_page"
+      | "instagram_professional"
+      | "custom_webhook" =
+      explicitProvider ??
+      (rawObj.object === "instagram"
+        ? "instagram_professional"
+        : "facebook_page");
+
+    const normalizedList = normalizeIncomingWebhook(provider, rawJson);
+    const correlationId = c.get("correlationId");
+    const results: Array<{
+      eventId: string;
+      tenantId: string;
+      deduplicated: boolean;
+      status: string;
+    }> = [];
+
+    for (const normalized of normalizedList) {
+      const integration =
+        await deps.repository.findActiveIntegrationByExternalAccount(
+          provider,
+          normalized.externalAccountId,
+        );
+      if (!integration) {
+        continue;
+      }
+
+      const tenant = await deps.repository.getTenantById(integration.tenantId);
+      if (!tenant || tenant.status !== "active") {
+        continue;
+      }
+
+      // Persist before ack & deduplicate on (tenant_id, provider, external_event_id)
+      const { event, deduplicated } = await deps.repository.ingestCloudEvent({
+        tenantId: integration.tenantId,
+        integrationId: integration.id,
+        source: "webhook",
+        provider,
+        externalEventId: normalized.externalEventId,
+        eventType: normalized.eventType,
+        signatureVerified: true,
+        occurredAt: normalized.occurredAt,
+        payload: normalized.rawSnippet,
+        normalized,
+        correlationId,
+      });
+
+      await deps.repository.updateIntegrationHealth(integration.id, {
+        lastWebhookAt: new Date().toISOString(),
+      });
+
+      if (!deduplicated) {
+        if (deps.enqueueEvent) {
+          // Enqueue BEFORE transitioning status to 'queued'; if enqueue throws,
+          // the row stays 'pending' so the scheduled sweep recovers it automatically.
+          await deps.enqueueEvent({
+            eventId: event.id,
+            tenantId: integration.tenantId,
+            correlationId,
+          });
+          await deps.repository.updateCloudEventProcessing(
+            integration.tenantId,
+            event.id,
+            { status: "queued" },
+          );
+        }
+      }
+
+      results.push({
+        eventId: event.id,
+        tenantId: integration.tenantId,
+        deduplicated,
+        status: deduplicated ? event.status : "queued",
+      });
+    }
+
+    return c.json(
+      {
+        received: true,
+        acceptedCount: results.length,
+        events: results,
+      },
+      200,
+    );
   });
 
   // Tenants
@@ -659,6 +866,174 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       : 50;
     const items = await deps.repository.listAuditLogs(tenantId, limit);
     return c.json({ items });
+  });
+
+  // Phase 2: Integrations & Health
+  app.get("/v1/tenants/:tenantId/integrations", async (c) => {
+    const actor = await requireActor(c);
+    const tenantId = c.req.param("tenantId");
+    await requireTenantMembership(tenantId, actor.userId, "tenant:read");
+    const items = await deps.repository.listIntegrations(tenantId);
+    return c.json({ items });
+  });
+
+  app.post("/v1/tenants/:tenantId/integrations", async (c) => {
+    const actor = await requireActor(c);
+    const tenantId = c.req.param("tenantId");
+    await requireTenantMembership(tenantId, actor.userId, "integrations:manage");
+    const input = await parseJsonBody(c, CreateIntegrationInputSchema);
+    const integration = await deps.repository.createIntegration(
+      tenantId,
+      actor.userId,
+      input,
+    );
+
+    await deps.repository.appendAuditLog({
+      tenantId,
+      actorType: "user",
+      actorUserId: actor.userId,
+      action: "integration.connected",
+      resourceType: "tenant_integration",
+      resourceId: integration.id,
+      approvalChannel: "ui",
+      summary: `Connected ${integration.provider} account '${integration.displayName}'`,
+      metadata: {
+        provider: integration.provider,
+        externalAccountId: integration.externalAccountId,
+      },
+      ipAddress: c.req.header("cf-connecting-ip") ?? null,
+      userAgent: c.req.header("user-agent") ?? null,
+      correlationId: c.get("correlationId"),
+    });
+
+    return c.json({ integration }, 201);
+  });
+
+  // Phase 2: Cloud Events & Dead-Letter Replay
+  app.get("/v1/tenants/:tenantId/events", async (c) => {
+    const actor = await requireActor(c);
+    const tenantId = c.req.param("tenantId");
+    await requireTenantMembership(tenantId, actor.userId, "conversations:read");
+    const rawLimit = Number(c.req.query("limit") ?? "50");
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(Math.max(Math.trunc(rawLimit), 1), 100)
+      : 50;
+    const items = await deps.repository.listCloudEvents(tenantId, limit);
+    return c.json({ items });
+  });
+
+  app.get("/v1/tenants/:tenantId/events/:eventId", async (c) => {
+    const actor = await requireActor(c);
+    const tenantId = c.req.param("tenantId");
+    const eventId = c.req.param("eventId");
+    await requireTenantMembership(tenantId, actor.userId, "conversations:read");
+    const event = await deps.repository.getCloudEvent(tenantId, eventId);
+    if (!event) {
+      throw new HttpError(404, "NOT_FOUND", "Cloud event not found.");
+    }
+    const attempts = await deps.repository.listEventProcessingAttempts(
+      tenantId,
+      eventId,
+    );
+    return c.json({ event, attempts });
+  });
+
+  app.post("/v1/tenants/:tenantId/events/:eventId/replay", async (c) => {
+    const actor = await requireActor(c);
+    const tenantId = c.req.param("tenantId");
+    const eventId = c.req.param("eventId");
+    await requireTenantMembership(tenantId, actor.userId, "integrations:manage");
+
+    const event = await deps.repository.getCloudEvent(tenantId, eventId);
+    if (!event) {
+      throw new HttpError(404, "NOT_FOUND", "Cloud event not found.");
+    }
+    if (event.status !== "failed" && event.status !== "dead_letter") {
+      throw new HttpError(
+        409,
+        "EVENT_NOT_REPLAYABLE",
+        `Only 'failed' or 'dead_letter' events can be replayed (current status: '${event.status}').`,
+      );
+    }
+
+    await deps.repository.updateCloudEventProcessing(tenantId, eventId, {
+      status: "queued",
+      attemptCount: 0,
+      nextRetryAt: null,
+      lastError: null,
+    });
+
+    if (deps.enqueueEvent) {
+      await deps.enqueueEvent({
+        eventId,
+        tenantId,
+        correlationId: c.get("correlationId"),
+      });
+    } else if (deps.modelRouter) {
+      await processCloudEventById({
+        eventId,
+        tenantId,
+        attemptNumber: 1,
+        repository: deps.repository,
+        modelRouter: deps.modelRouter,
+      });
+    }
+
+    await deps.repository.appendAuditLog({
+      tenantId,
+      actorType: "user",
+      actorUserId: actor.userId,
+      action: "event.replayed",
+      resourceType: "cloud_event",
+      resourceId: eventId,
+      approvalChannel: "ui",
+      summary: `Replayed ${event.status} cloud event (${event.eventType})`,
+      metadata: { previousStatus: event.status },
+      ipAddress: c.req.header("cf-connecting-ip") ?? null,
+      userAgent: c.req.header("user-agent") ?? null,
+      correlationId: c.get("correlationId"),
+    });
+
+    const refreshed = await deps.repository.getCloudEvent(tenantId, eventId);
+    return c.json({ replayed: true, event: refreshed });
+  });
+
+  // Phase 2: Hybrid AI Model Routing (Cloudflare Workers AI + OpenAI)
+  app.get("/v1/tenants/:tenantId/ai-routing", async (c) => {
+    const actor = await requireActor(c);
+    const tenantId = c.req.param("tenantId");
+    await requireTenantMembership(tenantId, actor.userId, "tenant:read");
+    const routing = await deps.repository.getAiRoutingSettings(tenantId);
+    return c.json({ routing });
+  });
+
+  app.patch("/v1/tenants/:tenantId/ai-routing", async (c) => {
+    const actor = await requireActor(c);
+    const tenantId = c.req.param("tenantId");
+    await requireTenantMembership(tenantId, actor.userId, "assistant:manage");
+    const input = await parseJsonBody(c, UpdateAiRoutingSettingsInputSchema);
+    const routing = await deps.repository.updateAiRoutingSettings(
+      tenantId,
+      actor.userId,
+      input,
+    );
+
+    await deps.repository.appendAuditLog({
+      tenantId,
+      actorType: "user",
+      actorUserId: actor.userId,
+      action: "ai_routing.updated",
+      resourceType: "tenant_ai_routing_settings",
+      resourceId: tenantId,
+      approvalChannel: "ui",
+      summary: `Updated AI routing (triage: ${routing.triageProvider}/${routing.triageModel}, main: ${routing.mainProvider}/${routing.mainModel})`,
+      metadata: { ...input },
+      ipAddress: c.req.header("cf-connecting-ip") ?? null,
+      userAgent: c.req.header("user-agent") ?? null,
+      correlationId: c.get("correlationId"),
+    });
+
+    return c.json({ routing });
   });
 
   return app;

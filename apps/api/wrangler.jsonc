@@ -8,7 +8,32 @@
     "enabled": true,
     "head_sampling_rate": 1
   },
+  "ai": {
+    "binding": "AI"
+  },
+  "queues": {
+    "producers": [
+      {
+        "binding": "EVENT_QUEUE",
+        "queue": "cecortex-events"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "cecortex-events",
+        "max_batch_size": 3,
+        "max_batch_timeout": 5,
+        "max_retries": 5,
+        "dead_letter_queue": "cecortex-events-dlq"
+      }
+    ]
+  },
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
   "vars": {
-    "ENVIRONMENT": "development"
+    "ENVIRONMENT": "development",
+    "OPENAI_MAIN_MODEL": "gpt-4.1-mini",
+    "OPENAI_REASONING_MODEL": "gpt-4.1"
   }
 }

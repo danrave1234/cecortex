@@ -52,7 +52,7 @@ describe("@cecortex/api Phase 1 Foundation Worker HTTP API", () => {
     expect(res.headers.get("x-request-id")).toBeTruthy();
     const body = (await res.json()) as { status: string; phase: string };
     expect(body.status).toBe("ok");
-    expect(body.phase).toBe("phase-1-foundation");
+    expect(body.phase).toBe("phase-2-events-and-hybrid-ai");
   });
 
   it("rejects unauthenticated requests with 401", async () => {

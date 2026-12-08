@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CeCortex — Home of Cece, your AI agent for real estate</title>
+<meta name="description" content="CeCortex is the cloud home of Cece, the AI agent who watches your Facebook Page and Messenger, understands every inquiry, and calls you when a buyer is ready.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --canvas:#0e1110; --well:#0a0c0b; --ink:#f3f1ec; --ink2:#a3aca8; --ink3:#6c7571;
+  --line:rgba(243,241,236,.09); --line2:rgba(243,241,236,.2);
+  --forest:#7fb89a; --sage:#b7d3c2;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{background:var(--canvas);color:var(--ink);font-family:"Plus Jakarta Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+::selection{background:#f3f1ec;color:#0e1110}
+a{color:inherit}
+button{font:inherit}
+
+/* scroll progress */
+.progress{position:fixed;top:0;left:0;height:2px;background:var(--ink);width:0;z-index:60}
+
+/* nav */
+nav{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;justify-content:space-between;align-items:center;padding:20px clamp(20px,4vw,48px);mix-blend-mode:difference;color:#fff}
+.brand{font-weight:800;letter-spacing:-.03em;font-size:18px;text-decoration:none}
+.nav-links{display:flex;gap:28px;font-size:13.5px;font-weight:500}
+.nav-links a{text-decoration:none;opacity:.75}.nav-links a:hover{opacity:1}
+.nav-cta{font-size:13.5px;font-weight:700;text-decoration:none;border:1px solid rgba(255,255,255,.55);padding:9px 16px;border-radius:99px;color:#fff}
+@media(max-width:760px){.nav-links{display:none}}
+
+/* ---- Cece, fixed. She travels the whole page. ---- */
+.cece{position:fixed;left:50%;top:50%;z-index:1;width:min(46vmin,420px);aspect-ratio:1;transform:translate(-50%,-50%);pointer-events:none;will-change:transform,opacity}
+.cece .ring,.cece .ring2{position:absolute;border-radius:50%;border:1px solid var(--line2)}
+.cece .ring{inset:0}
+.cece .ring2{inset:16%;border-style:dashed;opacity:.55}
+.cece .core{position:absolute;inset:29%;border-radius:50%;
+  background:radial-gradient(circle at 36% 30%,#ffffff 0%,#e9e6dd 34%,#b9c9bd 62%,#5f7a68 100%);
+  box-shadow:0 0 90px rgba(183,211,194,.28), inset 0 -18px 34px rgba(14,17,16,.35);
+  animation:breathe 5s ease-in-out infinite}
+.cece .pulse{position:absolute;inset:22%;border-radius:50%;border:1px solid rgba(243,241,236,.35);opacity:0}
+body[data-state="calling"] .cece .pulse{animation:pulse 1.7s ease-out infinite}
+body[data-state="calling"] .cece .pulse.p2{animation-delay:.55s}
+body[data-state="calling"] .cece .core{animation:breathe 1.6s ease-in-out infinite}
+.cece .caption{position:absolute;left:50%;top:calc(100% + 22px);transform:translateX(-50%);width:max-content;max-width:82vw;text-align:center;font-size:15px;line-height:1.55;color:var(--ink);transition:opacity .4s}
+.cece .caption span{display:block;font-size:12px;color:var(--ink3);margin-top:5px;letter-spacing:.02em}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}
+@keyframes pulse{0%{transform:scale(.82);opacity:.7}100%{transform:scale(1.45);opacity:0}}
+
+/* ghost parallax word */
+.ghost{position:fixed;left:50%;top:16%;transform:translateX(-50%);z-index:0;font-weight:800;font-size:clamp(90px,17vw,240px);letter-spacing:-.05em;color:transparent;-webkit-text-stroke:1px rgba(243,241,236,.055);white-space:nowrap;pointer-events:none;will-change:transform}
+
+main{position:relative;z-index:2}
+section{min-height:108vh;display:flex;align-items:center;padding:120px clamp(20px,6vw,72px);position:relative}
+.inner{width:min(1180px,100%);margin:0 auto}
+.side{max-width:430px}
+.side.right{margin-left:auto;text-align:left}
+.chapter{font-size:13px;color:var(--ink3);font-weight:600;margin-bottom:20px}
+h1{font-size:clamp(52px,9vw,118px);line-height:.95;letter-spacing:-.04em;font-weight:800}
+h2{font-size:clamp(36px,5.2vw,62px);line-height:1.02;letter-spacing:-.032em;font-weight:700;text-wrap:balance}
+p.lead{margin-top:22px;font-size:16.5px;line-height:1.7;color:var(--ink2);max-width:42ch}
+p.lead strong{color:var(--ink);font-weight:600}
+.facts{margin-top:30px;border-top:1px solid var(--line)}
+.facts div{display:flex;justify-content:space-between;gap:24px;padding:13px 0;border-bottom:1px solid var(--line);font-size:14px}
+.facts div span{color:var(--ink3)}
+.facts div b{font-weight:600;text-align:right}
+
+/* hero */
+.hero{min-height:100vh;flex-direction:column;justify-content:center;text-align:center;padding-top:110px}
+.hero .site-name{font-size:13px;font-weight:600;color:var(--ink2);letter-spacing:.28em;margin-bottom:26px}
+.hero h1{max-width:12ch;margin:0 auto}
+.hero .hero-sub{margin:26px auto 0;max-width:52ch;color:var(--ink2);font-size:17px;line-height:1.7}
+.hero .hero-cta{margin-top:34px;display:flex;gap:14px;justify-content:center;align-items:center;flex-wrap:wrap}
+.btn{display:inline-block;background:var(--ink);color:#0e1110;font-weight:700;font-size:14px;text-decoration:none;padding:14px 26px;border-radius:99px;border:1px solid var(--ink)}
+.btn.plain{background:transparent;color:var(--ink);border-color:var(--line2)}
+.scroll-hint{margin-top:9vh;font-size:12px;color:var(--ink3);display:flex;flex-direction:column;align-items:center;gap:10px}
+.scroll-hint i{display:block;width:1px;height:44px;background:linear-gradient(var(--line2),transparent);animation:drop 2.2s ease-in-out infinite}
+@keyframes drop{0%{transform:scaleY(.3);transform-origin:top;opacity:.4}55%{transform:scaleY(1);opacity:1}100%{transform:scaleY(1);opacity:.25}}
+
+/* phone, only in the Everywhere chapter */
+.phone-row{display:grid;grid-template-columns:1fr 300px;gap:64px;align-items:center}
+.phone{width:290px;margin:0 auto;border:1px solid var(--line2);border-radius:42px;padding:11px;background:var(--well)}
+.phone-scr{border-radius:32px;background:#101413;height:540px;display:flex;flex-direction:column;overflow:hidden}
+.phone-scr .st{display:flex;justify-content:space-between;padding:15px 20px 4px;font-size:11.5px;color:var(--ink2);font-weight:600}
+.phone-scr .who{text-align:center;margin-top:30px}
+.phone-scr .who b{font-size:17px}
+.phone-scr .who span{display:block;color:var(--ink3);font-size:12.5px;margin-top:5px;line-height:1.5;padding:0 30px}
+.phone-orb{width:120px;height:120px;margin:30px auto 0;border-radius:50%;border:1px solid var(--line2);display:grid;place-items:center}
+.phone-orb i{width:58px;height:58px;border-radius:50%;background:radial-gradient(circle at 36% 30%,#fff,#cfe0d4 55%,#6d8a77);animation:breathe 2s ease-in-out infinite}
+.phone-btns{margin-top:auto;padding:22px;display:flex;justify-content:space-around}
+.phone-btns div{text-align:center;font-size:11px;color:var(--ink2)}
+.round{width:58px;height:58px;border-radius:50%;border:0;display:grid;place-items:center;color:#fff;margin-bottom:7px}
+.round.no{background:#c8404f}.round.yes{background:#2e9e5b;animation:ringp 1.6s infinite}
+@keyframes ringp{0%{box-shadow:0 0 0 0 rgba(46,158,91,.45)}100%{box-shadow:0 0 0 20px transparent}}
+
+/* closing */
+.closing{min-height:92vh;flex-direction:column;justify-content:center;text-align:center}
+.price-ledger{width:min(680px,100%);margin:46px auto 0;text-align:left;border-top:1px solid var(--line)}
+.price-ledger a{display:grid;grid-template-columns:1fr auto;gap:6px 20px;padding:20px 2px;border-bottom:1px solid var(--line);text-decoration:none}
+.price-ledger a:hover{background:rgba(243,241,236,.03)}
+.price-ledger b{font-size:16px}.price-ledger span{color:var(--ink3);font-size:13.5px;grid-column:1}
+.price-ledger .amt{font-size:22px;font-weight:700;grid-row:1/3;align-self:center}
+footer{border-top:1px solid var(--line);padding:30px clamp(20px,4vw,48px) 40px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--ink3);position:relative;z-index:2;background:var(--canvas)}
+
+.rv{opacity:0;transform:translateY(26px);transition:opacity .8s ease,transform .8s cubic-bezier(.22,1,.36,1)}
+.rv.in{opacity:1;transform:none}
+
+@media(max-width:860px){
+  .phone-row{grid-template-columns:1fr}
+  section{min-height:96vh}
+  .cece{opacity:.5;width:74vmin}
+  .cece .caption{font-size:14px}
+  .side,.side.right{max-width:520px}
+}
+@media(prefers-reduced-motion:reduce){
+  .cece .core,.phone-orb i,.scroll-hint i,.round.yes{animation:none}
+  .rv{opacity:1;transform:none;transition:none}
+  html{scroll-behavior:auto}
+}
+</style>
+</head>
+<body data-state="idle">
+<div class="progress" id="progress"></div>
+<div class="ghost" id="ghost" aria-hidden="true">CeCortex</div>
+
+<div class="cece" id="cece" aria-hidden="true">
+  <div class="ring"></div><div class="ring2"></div>
+  <div class="pulse"></div><div class="pulse p2"></div>
+  <div class="core"></div>
+  <p class="caption"><span id="ceceCaption">I’m Cece. Scroll and I’ll show you what I do.</span><span id="ceceState">Cece · in the cloud · awake</span></p>
+</div>
+
+<nav>
+  <a class="brand" href="#top">CeCortex</a>
+  <div class="nav-links"><a href="#watching">What Cece does</a><a href="#calling">The call</a><a href="#everywhere">Everywhere</a><a href="#pricing">Pricing</a></div>
+  <a class="nav-cta" href="/app">Try the demo</a>
+</nav>
+
+<main id="top">
+  <!-- HERO — CeCortex the place, Cece the agent -->
+  <section class="hero">
+    <div>
+      <p class="site-name">CECORTEX</p>
+      <h1>Your business has someone watching over it.</h1>
+      <p class="hero-sub">CeCortex is the cloud home of <strong style="color:var(--ink)">Cece</strong> — an AI agent for real estate. She watches your Facebook Page and Messenger, understands every inquiry, and brings the important ones to you. Even when every app you own is closed.</p>
+      <div class="hero-cta"><a class="btn" href="mailto:danravekeh123@gmail.com?subject=Interested%20in%20CeCortex">Email about access</a><a class="btn plain" href="#watching">Meet Cece</a></div>
+      <p class="scroll-hint">Scroll<i></i></p>
+    </div>
+  </section>
+
+  <!-- WHAT CECE DOES — the rest of the home page -->
+  <section id="watching" data-state="watching" data-caption="I watch your Page and Messenger, day and night.">
+    <div class="inner"><div class="side rv">
+      <p class="chapter">Watching</p>
+      <h2>She never closes.</h2>
+      <p class="lead">Cece lives in the cloud, not on your phone. Connect your Facebook Page and Messenger once, and every inquiry reaches her — <strong>verified, saved, and deduplicated</strong> before anything else happens.</p>
+      <div class="facts"><div><span>Your apps</span><b>Can be closed or off</b></div><div><span>Cece</span><b>Still receives everything</b></div><div><span>When you return</span><b>It all syncs to you</b></div></div>
+    </div></div>
+  </section>
+
+  <section data-state="thinking" data-caption="That is Carlo. The Oakwood three-bedroom. He is serious.">
+    <div class="inner"><div class="side right rv">
+      <p class="chapter">Understanding</p>
+      <h2>She knows which property, and how serious.</h2>
+      <p class="lead">Cece matches each message to a listing, checks live availability, and reads intent and urgency. If the match is uncertain, <strong>she says so</strong> — she never invents an answer to sound sure.</p>
+      <div class="facts"><div><span>Oakwood 3BR</span><b>Matched · available</b></div><div><span>Carlo</span><b>Cash buyer · wants a viewing</b></div><div><span>Urgency</span><b>High</b></div></div>
+    </div></div>
+  </section>
+
+  <section id="calling" data-state="calling" data-caption="This cannot wait for you to open an app. I am calling you.">
+    <div class="inner"><div class="side rv">
+      <p class="chapter">Calling</p>
+      <h2>When it matters, she calls you.</h2>
+      <p class="lead">A serious buyer rings your phone like a normal incoming call — <strong>even locked, even with the app closed</strong>. Answer and Cece briefs you out loud, then takes your spoken instruction.</p>
+      <p class="lead">Miss it, and the full record waits in your inbox. Your quiet hours and thresholds always win.</p>
+    </div></div>
+  </section>
+
+  <section data-state="remembering" data-caption="He prefers two o’clock. I remembered, so you did not have to.">
+    <div class="inner"><div class="side right rv">
+      <p class="chapter">Remembering</p>
+      <h2>She remembers your clients.</h2>
+      <p class="lead">Listings, preferences, notes, and your corrections — kept with <strong>where each fact came from</strong> and when it was last true. Your memory belongs to your workspace alone. It never answers for another brokerage.</p>
+    </div></div>
+  </section>
+
+  <section data-state="notifying" data-caption="Three things today. One needs you now. Two can wait for your digest.">
+    <div class="inner"><div class="side rv">
+      <p class="chapter">Notifying</p>
+      <h2>Everything reaches you. Nothing nags you.</h2>
+      <p class="lead">Cece sorts your day into <strong>urgent, important, and digest</strong>. Bursts are grouped. Cooldowns stop repeat calls. The inbox is the permanent record, so a missed push is never a lost lead.</p>
+      <div class="facts"><div><span>Urgent</span><b>Push now, call if allowed</b></div><div><span>Important</span><b>While it is still warm</b></div><div><span>Digest</span><b>Grouped, once a day</b></div></div>
+    </div></div>
+  </section>
+
+  <section data-state="approving" data-caption="I drafted the reply from the real listing. Nothing sends until you say yes.">
+    <div class="inner"><div class="side right rv">
+      <p class="chapter">Acting, with you</p>
+      <h2>She drafts. You decide.</h2>
+      <p class="lead">Replies, follow-ups, and viewing times are prepared for you — by tap in the app, or by voice on her call. <strong>Nothing consequential sends without your yes</strong>, and every action is written to the audit log.</p>
+    </div></div>
+  </section>
+
+  <section id="everywhere" data-state="everywhere" data-caption="On your phone, at your desk, in your browser. One me, everywhere.">
+    <div class="inner"><div class="phone-row">
+      <div class="rv">
+        <p class="chapter">Everywhere</p>
+        <h2>One Cece. Every screen you own.</h2>
+        <p class="lead"><strong>Mobile</strong> is where she finds you — incoming calls, voice approvals, lead context in your pocket. <strong>Web</strong> is where you manage properties, leads, memory, and her call rules. <strong>Desktop</strong> keeps her present at your desk.</p>
+        <p class="lead">Close any of them. She keeps working in the cloud.</p>
+      </div>
+      <div class="phone" role="img" aria-label="Cece calling on the mobile app: Carlo, Oakwood three-bedroom, cash buyer">
+        <div class="phone-scr">
+          <div class="st"><span>9:41</span><span>CeCortex</span></div>
+          <div class="who"><b>Cece is calling</b><span>Carlo · Oakwood 3-bedroom<br>Cash buyer · wants 2 p.m.</span></div>
+          <div class="phone-orb"><i></i></div>
+          <div class="phone-btns">
+            <div><button class="round no" aria-label="Decline call"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg></button>Later</div>
+            <div><button class="round yes" aria-label="Answer call"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M6.6 3h3l1.7 4.5-2 1.5a12 12 0 0 0 5.7 5.7l1.5-2L21 14.4v3A2.6 2.6 0 0 1 18.3 20 16.8 16.8 0 0 1 4 5.7 2.6 2.6 0 0 1 6.6 3Z"/></svg></button>Answer</div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <section data-state="yours" data-caption="Your name on the door, if you want it. I can be yours.">
+    <div class="inner"><div class="side rv">
+      <p class="chapter">Yours</p>
+      <h2>Made for your brokerage.</h2>
+      <p class="lead">Independent agent or whole team — each workspace is isolated, with its own members, listings, and rules. White-label the name, logo, and colors, and even <strong>rename Cece and choose her voice</strong>.</p>
+    </div></div>
+  </section>
+
+  <!-- PRICING + CLOSE -->
+  <section class="closing" id="pricing" data-state="closing" data-caption="One saved buyer pays for me. Shall we start?">
+    <div class="rv">
+      <h2>Never miss an inquiry again.</h2>
+      <p class="lead" style="margin-left:auto;margin-right:auto;text-align:center">Even at midnight. Even with your phone off.</p>
+      <div class="price-ledger">
+        <a href="mailto:danravekeh123@gmail.com?subject=CeCortex%20Solo%20Agent"><b>Solo Agent</b><span>For one agent and their own Pages.</span><span class="amt">$39/mo</span></a>
+        <a href="mailto:danravekeh123@gmail.com?subject=CeCortex%20Pro%20Producer"><b>Pro Producer</b><span>Adds proactive calling and full memory.</span><span class="amt">$99/mo</span></a>
+        <a href="mailto:danravekeh123@gmail.com?subject=CeCortex%20Brokerage%20Team"><b>Brokerage Team</b><span>Team roles, white-label, and audit history.</span><span class="amt">$299/mo</span></a>
+      </div>
+      <div style="margin-top:40px"><a class="btn" href="mailto:danravekeh123@gmail.com?subject=Interested%20in%20CeCortex">Email about access</a></div>
+    </div>
+  </section>
+</main>
+<footer><span>CeCortex — the cloud home of Cece.</span><span>CeCortex Realty · <a href="mailto:danravekeh123@gmail.com">danravekeh123@gmail.com</a></span></footer>
+
+<script>
+const cece=document.getElementById('cece'), ghost=document.getElementById('ghost'),
+  cap=document.getElementById('ceceCaption'), stateEl=document.getElementById('ceceState'),
+  progress=document.getElementById('progress');
+const stateNames={idle:'Cece · in the cloud · awake',watching:'Cece · watching Messenger',thinking:'Cece · matching the property',calling:'Cece · calling you',remembering:'Cece · remembering Carlo',notifying:'Cece · sorting your day',approving:'Cece · waiting for your yes',everywhere:'Cece · mobile · web · desktop',yours:'Cece · your workspace',closing:'Cece · ready when you are'};
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let ticking=false;
+function onScroll(){
+  const max=document.documentElement.scrollHeight-innerHeight;
+  const p=max>0?scrollY/max:0;
+  progress.style.width=(p*100)+'%';
+  if(!reduce){
+    // Cece drifts down the page and settles smaller as the story unfolds
+    const drift=(p-.5)*14; // vh
+    const scale=1-p*.22;
+    cece.style.transform=`translate(-50%,calc(-50% + ${drift}vh)) scale(${scale})`;
+    // ghost word parallax: slower, counter-drift
+    ghost.style.transform=`translate(-50%,${p*-160}px)`;
+    ghost.style.opacity=String(Math.max(0,1-p*3.2));
+    // phone chapter drifts slower than the page (parallax layer)
+    const pr=document.querySelector('.phone');
+    if(pr){const r=pr.getBoundingClientRect();const off=(r.top+r.height/2-innerHeight/2)/innerHeight;pr.style.transform=`translateY(${off*-30}px)`;}
+  }
+  ticking=false;
+}
+addEventListener('scroll',()=>{if(!ticking){ticking=true;requestAnimationFrame(onScroll)}},{passive:true});
+onScroll();
+
+// Cece changes state + speaks as each chapter arrives
+const io=new IntersectionObserver(es=>{
+  es.forEach(e=>{
+    if(e.isIntersecting){
+      const s=e.target.dataset.state; if(!s) return;
+      document.body.dataset.state=s;
+      cap.textContent=e.target.dataset.caption||cap.textContent;
+      stateEl.textContent=stateNames[s]||stateEl.textContent;
+    }
+    if(e.target.classList.contains('rv')&&e.isIntersecting) e.target.classList.add('in');
+  });
+},{threshold:.35});
+document.querySelectorAll('section[data-state], .rv').forEach(el=>io.observe(el));
+</script>
+</body>
+</html>

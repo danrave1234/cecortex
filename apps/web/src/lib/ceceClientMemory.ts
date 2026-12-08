@@ -1,0 +1,279 @@
+import { assessFactNovelty } from "@cecortex/domain";
+import crypto from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+export type ClientMemoryCategory =
+  | "preference"
+  | "budget"
+  | "property"
+  | "timeline"
+  | "note";
+
+/** Who worded the fact: the user directly, the model from what the user said, or demo data. */
+export type ClientMemorySource = "user_said" | "assistant_inferred" | "seed";
+
+export interface ClientMemoryFact {
+  id: string;
+  tenantId: string;
+  clientName: string;
+  fact: string;
+  category: ClientMemoryCategory;
+  updatedAt: string;
+  source: ClientMemorySource;
+  /** How many times the fact has been stated; a repeat confirms it instead of adding a copy. */
+  confirmations: number;
+  lastConfirmedAt: string;
+}
+
+type MemoryStoreMap = Record<string, ClientMemoryFact[]>;
+
+const MAX_FACTS_PER_TENANT = 100;
+
+const globalMemory = globalThis as unknown as {
+  __ceceMemoryStore?: MemoryStoreMap;
+  __ceceMemoryLoaded?: boolean;
+};
+
+function getMemoryFilePath(): string {
+  return path.join(process.cwd(), ".cece-memory.local.json");
+}
+
+function buildStarterMemories(tenantId: string): ClientMemoryFact[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: `seed-${tenantId}-carlo`,
+      tenantId,
+      clientName: "Carlo Mendoza",
+      fact: "Cash buyer looking at Oakwood 3BR; prefers 2 PM afternoon viewings.",
+      category: "budget",
+      updatedAt: now,
+      source: "seed",
+      confirmations: 1,
+      lastConfirmedAt: now,
+    },
+    {
+      id: `seed-${tenantId}-hannah`,
+      tenantId,
+      clientName: "Hannah Lim",
+      fact: "Requires 2-car tandem parking at Garnetville Penthouse before Friday 10 AM tour.",
+      category: "preference",
+      updatedAt: now,
+      source: "seed",
+      confirmations: 1,
+      lastConfirmedAt: now,
+    },
+    {
+      id: `seed-${tenantId}-marco`,
+      tenantId,
+      clientName: "Marco Reyes",
+      fact: "Submitted signed ₱48M LOI on Seaside Villa; ready for closing counsel review.",
+      category: "timeline",
+      updatedAt: now,
+      source: "seed",
+      confirmations: 1,
+      lastConfirmedAt: now,
+    },
+  ];
+}
+
+async function ensureStoreLoaded(): Promise<MemoryStoreMap> {
+  if (globalMemory.__ceceMemoryLoaded && globalMemory.__ceceMemoryStore) {
+    return globalMemory.__ceceMemoryStore;
+  }
+
+  let parsed: MemoryStoreMap = {};
+  try {
+    const raw = await readFile(getMemoryFilePath(), "utf8");
+    const json = JSON.parse(raw) as unknown;
+    if (json && typeof json === "object" && !Array.isArray(json)) {
+      parsed = upgradeStoredFacts(json as Record<string, unknown>);
+    }
+  } catch {
+    parsed = {};
+  }
+
+  globalMemory.__ceceMemoryStore = parsed;
+  globalMemory.__ceceMemoryLoaded = true;
+  return parsed;
+}
+
+/**
+ * Files written before provenance existed have facts without `source`, `confirmations` or
+ * `lastConfirmedAt`. Those get defaults so every fact read back has the full shape.
+ */
+function upgradeStoredFacts(json: Record<string, unknown>): MemoryStoreMap {
+  const store: MemoryStoreMap = {};
+  for (const [tenantId, value] of Object.entries(json)) {
+    if (!Array.isArray(value)) continue;
+    store[tenantId] = value
+      .filter(
+        (item): item is Partial<ClientMemoryFact> & Pick<ClientMemoryFact, "id" | "fact" | "updatedAt"> =>
+          typeof item === "object" &&
+          item !== null &&
+          typeof (item as ClientMemoryFact).id === "string" &&
+          typeof (item as ClientMemoryFact).fact === "string" &&
+          typeof (item as ClientMemoryFact).updatedAt === "string",
+      )
+      .map((item) => ({
+        id: item.id,
+        tenantId: item.tenantId ?? tenantId,
+        clientName: item.clientName?.trim() || "General",
+        fact: item.fact,
+        category: normalizeCategory(item.category),
+        updatedAt: item.updatedAt,
+        source: normalizeSource(item.source, item.id),
+        confirmations: Math.max(1, Math.floor(Number(item.confirmations) || 1)),
+        lastConfirmedAt: item.lastConfirmedAt ?? item.updatedAt,
+      }));
+  }
+  return store;
+}
+
+function normalizeSource(source: unknown, id: string): ClientMemorySource {
+  if (source === "user_said" || source === "assistant_inferred" || source === "seed") return source;
+  return id.startsWith("seed-") ? "seed" : "user_said";
+}
+
+async function persistStore(store: MemoryStoreMap): Promise<void> {
+  try {
+    await writeFile(
+      getMemoryFilePath(),
+      `${JSON.stringify(store, null, 2)}\n`,
+      "utf8",
+    );
+  } catch {
+    // Ignore read-only filesystem errors in serverless previews
+  }
+}
+
+function normalizeTenantId(tenantId: string): string {
+  return tenantId.trim() || "default";
+}
+
+function normalizeCategory(
+  category?: string | null,
+): ClientMemoryCategory {
+  if (
+    category === "preference" ||
+    category === "budget" ||
+    category === "property" ||
+    category === "timeline" ||
+    category === "note"
+  ) {
+    return category;
+  }
+  return "note";
+}
+
+export async function listClientMemories(
+  tenantId: string,
+): Promise<ClientMemoryFact[]> {
+  const key = normalizeTenantId(tenantId);
+  const store = await ensureStoreLoaded();
+  if (!store[key]) {
+    store[key] = buildStarterMemories(key);
+    await persistStore(store);
+  }
+  return [...store[key]].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+}
+
+/**
+ * Saves a fact unless it is already known. A repeat of a stored fact only raises its
+ * confirmation count; a changed version of a stored fact in the same category replaces it;
+ * anything else is added. This keeps a settled workspace's memory from growing with copies.
+ */
+export async function rememberClientFact(input: {
+  tenantId: string;
+  clientName?: string;
+  fact: string;
+  category?: ClientMemoryCategory | string | null;
+  source?: ClientMemorySource;
+}): Promise<ClientMemoryFact> {
+  const key = normalizeTenantId(input.tenantId);
+  const clientName = (input.clientName ?? "").trim() || "General";
+  const fact = input.fact.trim();
+  const category = normalizeCategory(input.category);
+
+  const store = await ensureStoreLoaded();
+  if (!store[key]) {
+    store[key] = buildStarterMemories(key);
+  }
+
+  const now = new Date().toISOString();
+  const source = input.source ?? "user_said";
+  const novelty = assessFactNovelty({ clientName, fact, category }, store[key]);
+  const existingIndex =
+    novelty.kind === "new" ? -1 : store[key].findIndex((item) => item.id === novelty.matchId);
+  const existing = store[key][existingIndex];
+
+  if (existing && novelty.kind !== "new") {
+    const updated: ClientMemoryFact =
+      novelty.kind === "duplicate"
+        ? { ...existing, confirmations: existing.confirmations + 1, lastConfirmedAt: now }
+        : { ...existing, clientName, fact, category, source, updatedAt: now, confirmations: 1, lastConfirmedAt: now };
+    store[key].splice(existingIndex, 1);
+    store[key].unshift(updated);
+    await persistStore(store);
+    return updated;
+  }
+
+  const created: ClientMemoryFact = {
+    id: crypto.randomUUID(),
+    tenantId: key,
+    clientName,
+    fact,
+    category,
+    updatedAt: now,
+    source,
+    confirmations: 1,
+    lastConfirmedAt: now,
+  };
+
+  store[key] = [created, ...store[key]].slice(0, MAX_FACTS_PER_TENANT);
+  await persistStore(store);
+  return created;
+}
+
+export async function forgetClientFact(input: {
+  tenantId: string;
+  id?: string;
+  clientName?: string;
+  query?: string;
+}): Promise<number> {
+  const key = normalizeTenantId(input.tenantId);
+  const store = await ensureStoreLoaded();
+  if (!store[key]) {
+    store[key] = buildStarterMemories(key);
+  }
+
+  const before = store[key].length;
+
+  if (input.id && input.id.trim()) {
+    const targetId = input.id.trim();
+    store[key] = store[key].filter((item) => item.id !== targetId);
+  } else {
+    const nameQuery = (input.clientName ?? "").trim().toLowerCase();
+    const factQuery = (input.query ?? "").trim().toLowerCase();
+    if (!nameQuery && !factQuery) return 0;
+
+    store[key] = store[key].filter((item) => {
+      const nameMatches = nameQuery
+        ? item.clientName.toLowerCase().includes(nameQuery)
+        : true;
+      const factMatches = factQuery
+        ? item.fact.toLowerCase().includes(factQuery)
+        : true;
+      return !(nameMatches && factMatches);
+    });
+  }
+
+  const removed = before - store[key].length;
+  if (removed > 0) {
+    await persistStore(store);
+  }
+  return removed;
+}

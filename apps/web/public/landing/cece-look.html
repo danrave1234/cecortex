@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Cece looks: Glyph and six options</title>
+<meta name="description" content="How Cece, the CeCortex assistant, looks: Glyph by default and six looks people can choose instead, each shown in the five states the app already has.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Urbanist:ital,wght@0,300..700;1,300..700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --black:#000; --coal:#0c0c0c; --white:#fff; --grey:#9a9a9a;
+  --line:rgba(255,255,255,.16); --line-strong:rgba(255,255,255,.42);
+  --sans:"Urbanist",system-ui,sans-serif; --serif:"Instrument Serif",Georgia,serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--black);color:var(--white);font-family:var(--sans);font-size:16.5px;line-height:1.55;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid #8ffcff;outline-offset:3px;border-radius:8px}
+::selection{background:#fff;color:#000}
+.wrap{width:min(1240px,100% - 48px);margin-inline:auto}
+.serif{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.01em}
+.tag{display:flex;align-items:center;gap:10px;font-size:13.5px;font-weight:500;margin-bottom:18px}
+.tag::before{content:"";width:13px;height:9px;background:repeating-linear-gradient(90deg,#fff 0 2px,transparent 2px 4px)}
+
+.top{display:flex;align-items:center;justify-content:space-between;padding:26px 0;font-size:14.5px;font-weight:500}
+.logo{font-size:23px;letter-spacing:.02em;text-decoration:none;font-weight:300}
+.logo b{font-weight:600}
+.top a+a{text-decoration:none;color:var(--grey)}
+.top a+a:hover{color:#fff}
+
+.intro{padding:clamp(20px,4vw,56px) 0 clamp(28px,4vw,48px)}
+.intro h1{font-size:clamp(44px,7vw,100px);font-weight:300;line-height:1;letter-spacing:-.03em;color:#bdbdbd}
+.intro h1 .serif{color:#fff;font-size:1.04em}
+.intro p{margin-top:20px;max-width:38em;color:#d6d6d6}
+.intro p+p{margin-top:12px}
+
+/* controls */
+.bar{position:sticky;top:0;z-index:10;background:rgba(0,0,0,.86);backdrop-filter:blur(12px);border-block:1px solid var(--line)}
+.bar .wrap{display:flex;align-items:center;gap:14px 34px;flex-wrap:wrap;padding-block:12px}
+.group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.group>span{font-size:13.5px;color:var(--grey);margin-right:8px}
+.seg{height:36px;padding:0 15px;border-radius:999px;border:1px solid var(--line);font-size:14.5px;font-weight:500;color:#cfcfcf;transition:background .2s,color .2s,border-color .2s}
+.seg:hover{border-color:var(--line-strong);color:#fff}
+.seg[aria-pressed="true"]{background:#fff;color:#000;border-color:#fff}
+.sw{width:30px;height:30px;border-radius:50%;border:2px solid transparent;background:linear-gradient(135deg,var(--a) 0 50%,var(--b) 50%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+.sw[aria-pressed="true"]{border-color:#fff;box-shadow:0 0 0 2px #000 inset}
+#pal-name{font-size:13.5px;color:#cfcfcf;margin-left:8px;min-width:9em}
+
+/* stage */
+.stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,5vw,80px);align-items:start;padding:clamp(30px,5vw,70px) 0}
+.live{display:grid;justify-items:center;gap:8px;position:sticky;top:76px}
+.live canvas{width:min(100%,68vh);aspect-ratio:1;cursor:pointer}
+.cue{min-height:3.2em;max-width:26em;text-align:center;font-size:16px;font-weight:500;color:#e9e9e9}
+.cue small{display:block;color:var(--grey);font-size:13px;font-weight:400}
+.about h2{font-size:clamp(44px,5.6vw,80px);font-weight:300;line-height:1;letter-spacing:-.03em}
+.about .one{margin-top:10px;font-size:19px;font-weight:500;color:#d6d6d6}
+.about .why{margin-top:16px;color:#cfcfcf;max-width:34em}
+.does{margin-top:24px;border-top:1px solid var(--line-strong);font-size:15px}
+.does div{display:grid;grid-template-columns:6.2em 1fr;gap:14px;padding:9px 0;border-bottom:1px solid var(--line);color:var(--grey);transition:color .25s}
+.does dt{font-weight:500}
+.does div.on{color:#fff}
+.moods{margin-top:24px}
+.moods p{font-weight:600;font-size:14.5px;margin-bottom:10px}
+.moods ul{list-style:none;display:grid;gap:6px}
+.moods li{display:grid;grid-template-columns:7em 1fr;gap:14px;align-items:center;font-size:14px;color:#cfcfcf}
+.moods button{height:32px;border-radius:999px;border:1px solid var(--line);font-size:14px;font-weight:500;color:#fff;transition:background .2s,color .2s}
+.moods button:hover{background:#fff;color:#000}
+.verdict{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:22px;font-size:14.5px}
+.verdict b{display:block;font-weight:600;margin-bottom:4px}
+.verdict p{color:#cfcfcf}
+.sizes{display:flex;align-items:flex-end;gap:22px;flex-wrap:wrap;margin-top:28px}
+.sizes figure{display:grid;justify-items:center;gap:8px;font-size:12.5px;color:var(--grey)}
+.tile{width:84px;height:84px;border-radius:21px;background:#111;border:1px solid #2a2a2a;display:grid;place-items:center}
+.mini{width:156px;height:256px;border-radius:26px;background:#000;border:1px solid #4a4a4a;box-shadow:0 0 0 4px #121212;padding:12px 10px;display:flex;flex-direction:column;align-items:center;text-align:center;color:#fff}
+.mini b{font-size:14px;font-weight:600;margin-top:2px}
+.mini span{font-size:9.5px;color:#d0d0d0;border:1px solid #333;border-radius:999px;padding:2px 6px;margin-top:5px;white-space:nowrap}
+.mini i{margin-top:auto;display:flex;gap:22px}
+.mini i::before,.mini i::after{content:"";width:28px;height:28px;border-radius:50%;border:1px solid #555}
+.mini i::after{background:#fff;border-color:#fff}
+
+/* gallery */
+.gallery{padding:clamp(30px,5vw,60px) 0 120px;border-top:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:8px}
+.pick{display:block;width:100%;text-align:left;border-radius:22px;background:var(--coal);border:1px solid #1f1f1f;padding:14px 14px 22px;transition:border-color .25s,background .25s}
+.pick:hover{border-color:var(--line-strong)}
+.pick[aria-pressed="true"]{border-color:#fff;background:#111}
+.pick canvas{display:block;width:100%;aspect-ratio:1/.82;border-radius:12px;background:radial-gradient(80% 80% at 50% 30%,#1b1b1b,#050505)}
+.pick b{display:block;margin:16px 6px 2px;font-family:var(--serif);font-style:italic;font-weight:400;font-size:30px;line-height:1.1}
+.pick span{display:block;margin:0 6px;font-size:14.5px;color:#cfcfcf}
+.pick small{display:block;margin:10px 6px 0;font-size:12.5px;color:var(--grey)}
+.grid .tag{grid-column:1/-1;margin:34px 0 4px}
+.grid .tag:first-child{margin-top:0}
+
+@media (max-width:920px){
+  .stage{grid-template-columns:1fr}
+  .live{position:static}
+  .live canvas{width:min(100%,52vh)}
+  .grid{grid-template-columns:1fr 1fr}
+  .verdict{grid-template-columns:1fr}
+  #pal-name{display:none}
+}
+@media (max-width:540px){
+  .grid{grid-template-columns:1fr}
+  .group>span{flex:0 0 100%}
+  .bar{position:static}
+}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="top">
+    <a class="logo" href="index.html"><b>CE</b>CORTEX</a>
+    <a href="halo.html">Back to the Halo landing page</a>
+  </header>
+  <section class="intro">
+    <h1><span class="serif">How Cece</span> looks</h1>
+    <p>Cece's look is something each person chooses. Glyph is the default, and Halo, Face, Pearl, Voiceprint, Bracket and Visor are the alternatives. The five directions that were explored and left behind are kept at the bottom for reference.</p>
+    <p>Each one runs through the five states the app already has: ready, listening, thinking, talking and ringing. Choose a state and a workspace color, then click a look to put it on the stage.</p>
+  </section>
+</div>
+
+<div class="bar">
+  <div class="wrap">
+    <div class="group" role="group" aria-label="State">
+      <span>State</span>
+      <button class="seg" type="button" data-state="auto" aria-pressed="true">Cycle</button>
+      <button class="seg" type="button" data-state="idle" aria-pressed="false">Ready</button>
+      <button class="seg" type="button" data-state="listening" aria-pressed="false">Listening</button>
+      <button class="seg" type="button" data-state="thinking" aria-pressed="false">Thinking</button>
+      <button class="seg" type="button" data-state="talking" aria-pressed="false">Talking</button>
+      <button class="seg" type="button" data-state="ringing" aria-pressed="false">Ringing</button>
+    </div>
+    <div class="group" role="group" aria-label="Workspace color" id="pals">
+      <span>Color</span>
+    </div>
+    <span id="pal-name"></span>
+  </div>
+</div>
+
+<main class="wrap">
+  <section class="stage" id="stage">
+    <div class="live">
+      <canvas id="big" aria-label="Cece, live. Click to change state." role="img"></canvas>
+      <p class="cue" id="cue" aria-live="polite"></p>
+    </div>
+    <div class="about">
+      <p class="tag" id="d-num">Direction 1 of 6</p>
+      <h2 class="serif" id="d-name">Halo</h2>
+      <p class="one" id="d-one"></p>
+      <p class="why" id="d-why"></p>
+      <dl class="does" id="d-does"></dl>
+      <div class="moods" id="moods" hidden>
+        <p>Expressions. Press one to see it.</p>
+        <ul id="mood-list"></ul>
+      </div>
+      <div class="verdict">
+        <div><b>Good at</b><p id="d-good"></p></div>
+        <div><b>Watch out for</b><p id="d-bad"></p></div>
+      </div>
+      <div class="sizes" aria-label="The same design at small sizes">
+        <figure><canvas id="s24" style="width:24px;height:24px"></canvas>24 px</figure>
+        <figure><canvas id="s40" style="width:40px;height:40px"></canvas>40 px</figure>
+        <figure><div class="tile"><canvas id="s72" style="width:72px;height:72px"></canvas></div>App icon</figure>
+        <figure><div class="mini"><canvas id="s110" style="width:118px;height:118px"></canvas><b>Cece</b><span>Oakwood 3BR, Carlo Mendoza</span><i></i></div>Call screen</figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="gallery">
+    <div class="grid" id="grid"></div>
+  </section>
+</main>
+
+<script src="cece-looks.js"></script>
+<script>
+(() => {
+  const { NAMES, LOOKS, OPTIONS, MOODS, byId, tint, createEngine, hex, clamp } = CeceLooks;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const engine = createEngine();
+  let auto = true, autoAt = 0, col = null, pointer = [0, 0];
+
+  // The chosen seven first (Glyph is the default), then the five that were explored and left behind.
+  const ORDER = [...OPTIONS.map(byId), ...LOOKS.filter(l => !OPTIONS.includes(l.id))];
+  const roleOf = i => i === 0 ? 'Default' : i < OPTIONS.length ? 'Option' : 'Not carried forward';
+
+  // Colors come from the palettes and workspaces that exist in the app.
+  const PALETTES = [
+    { name: 'Study default',        a: '#4a6bff', b: '#8ffcff', c: '#8a3dff' },
+    { name: 'CeCortex Realty',      p: '#0F172A', a: '#2563EB' },
+    { name: 'Harborstone Concierge', p: '#111827', a: '#0D9488' },
+    { name: 'Estate Pine',          p: '#184E3B', a: '#C89B3C' },
+    { name: 'Harbor Slate',         p: '#132A3A', a: '#0F766E' },
+    { name: 'Warm Ink',             p: '#222624', a: '#A37234' },
+    { name: 'Bordeaux',             p: '#4A1D24', a: '#B45309' },
+  ];
+  const usePalette = p => { col = p.b ? { A: hex(p.a), B: hex(p.b), C: hex(p.c) } : tint(p.a, p.p); };
+
+  // ---- canvases ----
+  const views = [];   // { cv, ctx, size, look(), q, tracks }
+  function addView(cv, lookFn, q, tracks) {
+    const v = { cv, ctx: cv.getContext('2d'), size: 0, look: lookFn, q, tracks, visible: true };
+    views.push(v);
+    return v;
+  }
+  function fit() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    for (const v of views) {
+      const b = v.cv.getBoundingClientRect();
+      v.w = b.width; v.h = b.height; v.size = Math.min(b.width, b.height);
+      v.cv.width = Math.round(b.width * dpr); v.cv.height = Math.round(b.height * dpr);
+      v.dpr = dpr;
+    }
+  }
+
+  let selected = 0;
+  const big = document.getElementById('big');
+  addView(big, () => ORDER[selected], true, true);
+  for (const id of ['s24', 's40', 's72', 's110']) addView(document.getElementById(id), () => ORDER[selected], false, false);
+
+  const grid = document.getElementById('grid');
+  const groupLabel = text => { const p = document.createElement('p'); p.className = 'tag'; p.textContent = text; grid.append(p); };
+  const picks = ORDER.map((look, i) => {
+    if (i === 0) groupLabel('Chosen: Glyph by default, six more to pick from');
+    if (i === OPTIONS.length) groupLabel('Explored, not carried forward');
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'pick'; b.setAttribute('aria-pressed', String(i === 0));
+    const cv = document.createElement('canvas');
+    const name = document.createElement('b'); name.textContent = look.name;
+    const one = document.createElement('span'); one.textContent = look.one;
+    const from = document.createElement('small'); from.textContent = `${roleOf(i)}. ${look.from === 'Original' ? 'One of the first six' : look.from}`;
+    b.append(cv, name, one, from);
+    b.addEventListener('click', () => { select(i); document.getElementById('stage').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); });
+    grid.append(b);
+    addView(cv, () => look, false, false);
+    return b;
+  });
+
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(es => es.forEach(e => { const v = views.find(v => v.cv === e.target); if (v) v.visible = e.isIntersecting; }));
+    views.forEach(v => io.observe(v.cv));
+  }
+
+  // ---- text for the selected direction ----
+  const LABELS = ['Ready', 'Listening', 'Thinking', 'Talking', 'Ringing'];
+  const $ = id => document.getElementById(id);
+  const doesEl = $('d-does');
+  function select(i) {
+    selected = i;
+    const L = ORDER[i];
+    $('d-num').textContent = `${roleOf(i)}, ${i + 1} of ${ORDER.length}`;
+    $('d-name').textContent = L.name;
+    $('d-one').textContent = L.one;
+    $('d-why').textContent = L.why;
+    $('d-good').textContent = L.good;
+    $('d-bad').textContent = L.bad;
+    doesEl.textContent = '';
+    L.does.forEach((text, n) => {
+      const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+      dt.textContent = LABELS[n]; dd.textContent = text; row.append(dt, dd); doesEl.append(row);
+    });
+    picks.forEach((b, n) => b.setAttribute('aria-pressed', String(n === i)));
+    $('moods').hidden = !L.moods;
+    markState();
+    if (reduce) paint(performance.now());
+  }
+
+  // Expressions sit on top of her state. Only looks that draw them get the list.
+  for (const mood of MOODS) {
+    const li = document.createElement('li'), b = document.createElement('button'), when = document.createElement('span');
+    b.type = 'button'; b.textContent = mood.label; when.textContent = mood.when;
+    b.addEventListener('click', () => { engine.express(mood.id, 2600); if (reduce) { engine.settle(); paint(performance.now()); } });
+    li.append(b, when);
+    $('mood-list').append(li);
+  }
+
+  // The lines under the stage are the cues and the call brief the app itself uses.
+  const CUES = {
+    idle: ['Say “Hey Cece”', 'Ready'],
+    listening: ['Listening…', 'After the wake phrase, or a tap'],
+    thinking: ['Thinking…', 'Working out what you asked'],
+    talking: ['“Hey Maria — Carlo wants to see Oakwood three-bedroom tomorrow at two.”', 'Talking'],
+    ringing: ['Oakwood 3BR, Carlo Mendoza', 'Ringing your phone'],
+  };
+  const cue = $('cue');
+  function markState() {
+    [...doesEl.children].forEach((row, n) => row.classList.toggle('on', NAMES[n] === engine.state));
+    cue.textContent = CUES[engine.state][0];
+    const sm = document.createElement('small'); sm.textContent = CUES[engine.state][1]; cue.append(sm);
+    document.querySelectorAll('.seg').forEach(b => b.setAttribute('aria-pressed', String(auto ? b.dataset.state === 'auto' : b.dataset.state === engine.state)));
+  }
+  function setState(name, fromUser) {
+    if (fromUser) auto = false;
+    engine.set(name);
+    markState();
+    if (reduce) { engine.settle(); paint(performance.now()); }
+  }
+  document.querySelectorAll('.seg').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.state === 'auto') { auto = true; autoAt = performance.now(); markState(); }
+    else setState(b.dataset.state, true);
+  }));
+  big.addEventListener('click', () => setState(NAMES[(NAMES.indexOf(engine.state) + 1) % NAMES.length], true));
+  big.addEventListener('pointermove', e => {
+    const b = big.getBoundingClientRect();
+    pointer = [clamp((e.clientX - b.left) / b.width * 2 - 1, -1, 1), clamp((e.clientY - b.top) / b.height * 2 - 1, -1, 1)];
+  });
+  big.addEventListener('pointerenter', () => { hovering = true; });
+  big.addEventListener('pointerleave', () => { hovering = false; });
+
+  // ---- palettes ----
+  const pals = $('pals'), palName = $('pal-name');
+  const palButtons = PALETTES.map((p, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'sw'; b.setAttribute('aria-label', p.name); b.title = p.name;
+    b.style.setProperty('--a', p.a); b.style.setProperty('--b', p.b || p.p);
+    b.setAttribute('aria-pressed', String(i === 0));
+    b.addEventListener('click', () => {
+      usePalette(p);
+      palButtons.forEach(o => o.setAttribute('aria-pressed', String(o === b)));
+      palName.textContent = p.name;
+      if (reduce) paint(performance.now());
+    });
+    pals.append(b);
+    return b;
+  });
+  usePalette(PALETTES[0]);
+  palName.textContent = PALETTES[0].name;
+
+  // ---- loop ----
+  let look = [0, 0], hovering = false;
+  function step(now) {
+    if (auto && now - autoAt > 3400) { autoAt = now; setState(NAMES[(NAMES.indexOf(engine.state) + 1) % NAMES.length], false); }
+    engine.step(now);
+    const want = hovering ? pointer : engine.glance;
+    look = [look[0] + (want[0] - look[0]) * .08, look[1] + (want[1] - look[1]) * .08];
+    paint(now);
+    requestAnimationFrame(step);
+  }
+  function paint(now) {
+    for (const v of views) {
+      if (!v.visible || !v.size) continue;
+      const { ctx } = v;
+      ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+      ctx.clearRect(0, 0, v.w, v.h);
+      ctx.translate((v.w - v.size) / 2, (v.h - v.size) / 2);
+      engine.draw(v.look(), ctx, v.size, now, { col, q: v.q, look: v.tracks ? look : null });
+    }
+  }
+
+  select(0);
+  fit();
+  addEventListener('resize', fit);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+  if (reduce) { auto = false; markState(); paint(performance.now()); }
+  else requestAnimationFrame(step);
+})();
+</script>
+</body>
+</html>

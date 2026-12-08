@@ -4,3 +4,8 @@ export * from "./branding-assistant.js";
 export * from "./proactive-call-policy.js";
 export * from "./usage-accounting.js";
 export * from "./audit.js";
+export * from "./ai-routing.js";
+export * from "./events-integrations.js";
+export * from "./spoken-text.js";
+export * from "./heard-speech.js";
+export * from "./cece-context.js";
