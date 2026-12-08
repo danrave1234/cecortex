@@ -70,10 +70,6 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export function isSpeechRecognitionSupported(): boolean {
-  return getSpeechRecognitionCtor() !== null;
-}
-
 function downsampleTo16kPcm(chunks: Float32Array[], inputSampleRate: number): Int16Array {
   let totalLen = 0;
   for (const c of chunks) totalLen += c.length;

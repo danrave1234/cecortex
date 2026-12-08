@@ -789,7 +789,7 @@ export function CeCortexLandingPage() {
                 );
               })}
             </div>
-            <p className="ccx-src" data-in="up">Remembered on this device. <a href="/landing/cece-look.html">See every look in each of her five states</a>.</p>
+            <p className="ccx-src" data-in="up">Remembered on this device.</p>
           </div>
         </section>
 

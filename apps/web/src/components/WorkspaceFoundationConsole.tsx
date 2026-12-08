@@ -42,9 +42,8 @@ import {
 import { ceceSpeech, type WakeWatchStatus } from "../lib/speechEngine";
 import { runRadialViewTransition, type SurfaceMode } from "../lib/viewTransition";
 import { normalizeCeceTranscript, parseWakeUtterance } from "../lib/wakeWord";
-import { CeceLook, type CeceLookCue } from "./CeceLook";
+import { CeceLook, type AgentState, type CeceLookCue } from "./CeceLook";
 import { LiveWaveform } from "./elevenlabs-ui/live-waveform";
-import type { AgentState } from "./elevenlabs-ui/orb";
 import { ShimmeringText } from "./elevenlabs-ui/shimmering-text";
 import {
   CheckIcon,

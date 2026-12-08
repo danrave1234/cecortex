@@ -1,7 +1,6 @@
 /**
  * Cece's looks: how the assistant is drawn. One engine tracks her state, expressions and glance;
  * each look is a function that draws her into a square canvas area from that engine.
- * Ported from the design study in public/landing/cece-looks.js. This file is the one the app uses.
  */
 
 export type RGB = [number, number, number];

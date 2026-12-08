@@ -12,6 +12,9 @@ import {
   type StateName,
 } from "../lib/ceceLooks";
 
+/** What the assistant is doing, as the app tracks it. `null` is ready and waiting. */
+export type AgentState = Exclude<StateName, "idle"> | null;
+
 /** Asks Cece to show an expression. Change `key` to play it again. */
 export interface CeceLookCue {
   mood: MoodId;

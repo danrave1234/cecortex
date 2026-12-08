@@ -85,14 +85,3 @@ function relativeLuminance([r, g, b]: [number, number, number]): number {
   };
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }
-
-export function computeContrastRatio(hexA: string, hexB: string): number | null {
-  const rgbA = parseHexRgb(hexA);
-  const rgbB = parseHexRgb(hexB);
-  if (!rgbA || !rgbB) return null;
-  const lA = relativeLuminance(rgbA);
-  const lB = relativeLuminance(rgbB);
-  const lighter = Math.max(lA, lB);
-  const darker = Math.min(lA, lB);
-  return Math.round(((lighter + 0.05) / (darker + 0.05)) * 10) / 10;
-}

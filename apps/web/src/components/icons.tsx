@@ -19,42 +19,6 @@ function baseProps(size: number, props: IconProps) {
 }
 
 /** Layered geometric architectural cortex + acoustic wave emblem */
-export function CeceCortexMark({ size = 24, ...rest }: IconProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 28 28"
-      fill="none"
-      aria-hidden="true"
-      {...rest}
-    >
-      <rect
-        x="2"
-        y="2"
-        width="24"
-        height="24"
-        rx="7"
-        stroke="currentColor"
-        strokeWidth="1.75"
-      />
-      <path
-        d="M9.5 14C9.5 11.5147 11.5147 9.5 14 9.5C15.6 9.5 17 10.35 17.8 11.6"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-      <path
-        d="M18.5 14C18.5 16.4853 16.4853 18.5 14 18.5C12.4 18.5 11 17.65 10.2 16.4"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-      <circle cx="14" cy="14" r="1.8" fill="currentColor" />
-    </svg>
-  );
-}
-
 export function PhoneRingIcon({ size = 18, ...props }: IconProps) {
   return (
     <svg {...baseProps(size, props)}>
@@ -79,46 +43,6 @@ export function PhoneDeclineIcon({ size = 18, ...props }: IconProps) {
       <path d="M3 11.4c4.1-3.3 9.9-3.3 14 0" />
       <path d="M3.2 11.6l1.6 2.1a1.2 1.2 0 0 0 1.5.3l1.8-.9" />
       <path d="M16.8 11.6l-1.6 2.1a1.2 1.2 0 0 1-1.5.3l-1.8-.9" />
-    </svg>
-  );
-}
-
-export function VoiceWaveIcon({ size = 18, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <path d="M3.5 8.5v3" />
-      <path d="M6.8 5.5v9" />
-      <path d="M10 3.5v13" />
-      <path d="M13.2 6.5v7" />
-      <path d="M16.5 8.5v3" />
-    </svg>
-  );
-}
-
-export function EstateBuildingIcon({ size = 18, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <path d="M3.5 17h13" />
-      <path d="M5 17V5.5L10 3l5 2.5V17" />
-      <path d="M8.5 8.5h.01M11.5 8.5h.01M8.5 11.5h.01M11.5 11.5h.01" />
-      <path d="M9 17v-2.5h2V17" />
-    </svg>
-  );
-}
-
-export function WebhookPulseIcon({ size = 18, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <path d="M2.5 10h3l2-5 3.2 10 2.3-5h4.5" />
-    </svg>
-  );
-}
-
-export function EdgeGpuIcon({ size = 18, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <rect x="5.5" y="5.5" width="9" height="9" rx="2" />
-      <path d="M8.5 2.5v3M11.5 2.5v3M8.5 14.5v3M11.5 14.5v3M2.5 8.5h3M2.5 11.5h3M14.5 8.5h3M14.5 11.5h3" />
     </svg>
   );
 }
@@ -148,36 +72,6 @@ export function SunDaylightIcon({ size = 18, ...props }: IconProps) {
   );
 }
 
-export function ReplayEventIcon({ size = 16, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <path d="M4 10a6 6 0 1 0 1.6-4.1L4 7.5" />
-      <path d="M4 4v3.5h3.5" />
-    </svg>
-  );
-}
-
-export function ShieldVerifiedIcon({ size = 16, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <path d="M10 2.8 15.5 5v4.5c0 3.7-2.4 6.4-5.5 7.7-3.1-1.3-5.5-4-5.5-7.7V5L10 2.8Z" />
-      <path d="m7.6 10.1 1.7 1.7 3.3-3.5" />
-    </svg>
-  );
-}
-
-export function CommandIcon({ size = 16, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <path d="M7.5 7.5h5v5h-5z" />
-      <path d="M7.5 7.5V5.8a1.8 1.8 0 1 0-1.8 1.7h1.8Z" />
-      <path d="M12.5 7.5V5.8a1.8 1.8 0 1 1 1.8 1.7h-1.8Z" />
-      <path d="M7.5 12.5v1.7a1.8 1.8 0 1 1-1.8-1.7h1.8Z" />
-      <path d="M12.5 12.5v1.7a1.8 1.8 0 1 0 1.8-1.7h-1.8Z" />
-    </svg>
-  );
-}
-
 export function SlidersIcon({ size = 18, ...props }: IconProps) {
   return (
     <svg {...baseProps(size, props)}>
@@ -185,17 +79,6 @@ export function SlidersIcon({ size = 18, ...props }: IconProps) {
       <circle cx="7.5" cy="6" r="1.4" fill="var(--surface)" />
       <circle cx="13" cy="10" r="1.4" fill="var(--surface)" />
       <circle cx="8.5" cy="14" r="1.4" fill="var(--surface)" />
-    </svg>
-  );
-}
-
-export function UsersTeamIcon({ size = 18, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <circle cx="7.5" cy="7" r="2.4" />
-      <path d="M3 15.8c.6-2.2 2.4-3.3 4.5-3.3s3.9 1.1 4.5 3.3" />
-      <circle cx="13.8" cy="7.8" r="1.8" />
-      <path d="M13.5 12.6c1.5.2 2.8 1.2 3.3 2.9" />
     </svg>
   );
 }
@@ -268,16 +151,6 @@ export function DesktopWindowIcon({ size = 16, ...props }: IconProps) {
     <svg {...baseProps(size, props)}>
       <rect x="2.5" y="4" width="15" height="11.5" rx="2" />
       <path d="M2.5 7.5h15" />
-    </svg>
-  );
-}
-
-export function SplitDevicesIcon({ size = 16, ...props }: IconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <path d="M12.5 14.5H4.3A1.8 1.8 0 0 1 2.5 12.7V5.8A1.8 1.8 0 0 1 4.3 4h10.4a1.8 1.8 0 0 1 1.8 1.8V7" />
-      <path d="M2.5 7.2h9" />
-      <rect x="11.5" y="7" width="6" height="10.5" rx="1.6" />
     </svg>
   );
 }

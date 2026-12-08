@@ -1,5 +1,5 @@
 /*
- * Styles for the landing page at "/", ported from public/landing/halo.html.
+ * Styles for the landing page at "/".
  *
  * Next keeps this sheet loaded after a visitor moves on to the app, and globals.css is loaded here too.
  * So every class carries the ccx- prefix, every element or attribute selector is scoped to .ccx-page,
@@ -233,7 +233,6 @@
 .ccx-look-tile b{display:block;margin:12px 4px 0;font-family:var(--serif);font-style:italic;font-weight:400;font-size:25px;line-height:1.1}
 .ccx-look-tile span{display:block;margin:4px 4px 0;font-size:13px;line-height:1.35;color:#cfcfcf}
 .ccx-look-tile small{display:inline-block;margin:10px 4px 0;font-size:11.5px;border:1px solid var(--line-strong);border-radius:999px;padding:1px 9px}
-.ccx-src a{color:#fff}
 .ccx-look-btn{left:clamp(16px,3vw,40px);right:auto;bottom:84px;border:1px solid var(--line-strong);background:rgba(18,18,18,.92);backdrop-filter:blur(8px);opacity:0;pointer-events:none}
 .ccx-scrolled .ccx-look-btn{opacity:1;pointer-events:auto}
 .ccx-look-btn canvas{width:44px;height:44px}

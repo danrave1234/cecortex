@@ -90,10 +90,9 @@ actions she can take in `apps/web/src/lib/ceceActions.ts`.
   `apps/web/src/components/CeceLook.tsx` (the component) and the Look group in the settings
   drawer of `WorkspaceFoundationConsole.tsx`. The choice is stored in localStorage under
   `cece-look`, the same key the homepage uses.
-- `apps/web/public/landing/` keeps the design study (`cece-looks.js`, `halo.html`,
-  `cece-look.html` and the earlier explorations). It is a prototype copy; the app does not load it.
-- No longer rendered anywhere: `elevenlabs-ui/orb.tsx` (only its `AgentState` type is still
-  imported), `CeceVoiceOrb.tsx`, `CeceWebSurface.tsx`, `CeceMobileSurface.tsx`.
+- Removed in the 2026-12-09 cleanup: the design prototypes under `apps/web/public/` (they remain
+  in git history at commit `afd8a9e`), the old three.js orb, the unused surface components, the
+  duplicate `/web` route and the `three` dependency.
 
 ## Theme (decided 2026-12-09)
 
