@@ -41,6 +41,13 @@ const serif = Instrument_Serif({
 });
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+/**
+ * Screens where she docks to the left of the story text rather than above it. Landscape phones count:
+ * stacking her above the text leaves too little height. Must match the media query in the stylesheet.
+ */
+const WIDE_STORY = "(min-width: 900px), (min-width: 640px) and (min-aspect-ratio: 3/2)";
+/** The widest frame she is placed in, matching --edge in the stylesheet, so she stays near the text on very wide screens. */
+const FRAME = 1680;
 const MAIL = "mailto:danravekeh123@gmail.com";
 const ACCESS_HREF = `${MAIL}?subject=Interested%20in%20CeCortex`;
 
@@ -243,6 +250,7 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
   let mode: "hero" | "end" = "hero";
   let W = 0;
   let H = 0;
+  let wide = true;
   let dpr = 1;
   let morph = 0;
   let hero = { x: 0, y: 0, r: 100 };
@@ -261,14 +269,15 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
 
   // Where she sits and how big she is, in viewport pixels.
   const geo = () => {
-    const wide = W >= 900;
+    const F = Math.min(W, FRAME);
+    const left = (W - F) / 2;
     if (mode === "end") {
       return wide
-        ? { x: W * 0.73, y: H * 0.5, r: Math.min(W * 0.19, H * 0.3), a: 1 }
-        : { x: W * 0.5, y: H * 0.3, r: Math.min(W * 0.3, H * 0.18), a: 0.8 };
+        ? { x: left + F * 0.73, y: H * 0.5, r: Math.min(F * 0.19, H * 0.3), a: 1 }
+        : { x: W * 0.5, y: H * 0.22, r: Math.min(W * 0.28, H * 0.14), a: 0.8 }; // above the band's heading
     }
-    const sr = wide ? Math.min(H * 0.24, W * 0.15) : Math.min(H * 0.1, W * 0.22);
-    const sx = wide ? W * 0.27 : W / 2;
+    const sr = wide ? Math.min(H * 0.24, F * 0.15) : Math.min(H * 0.1, W * 0.22);
+    const sx = wide ? left + F * 0.27 : W / 2;
     const sy = wide ? H * 0.46 : H * 0.17;
     const e = morph * morph * (3 - 2 * morph);
     return { x: mix(hero.x, sx, e), y: mix(hero.y, sy, e), r: mix(hero.r, sr, e), a: 1 };
@@ -355,8 +364,9 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
     }
 
     // Story progress: she leaves the hero, docks, and steps through her five states.
+    // The pin, not the window, sets how far the story scrolls: on phones it is the toolbar-safe height.
     const top = storyTop();
-    const span = story.offsetHeight - vh;
+    const span = story.offsetHeight - pin.offsetHeight;
     morph = clamp(y / (top * 0.9 || 1), 0, 1);
     const storyPast = y >= top + story.offsetHeight;
     const endInView = band.getBoundingClientRect().top < vh;
@@ -377,8 +387,11 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
 
   const measure = () => {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
-    W = window.innerWidth;
-    H = window.innerHeight;
+    // The canvas's own box, not innerWidth/innerHeight: on phones the two differ while the browser
+    // toolbar slides, and drawing in the wrong size stretches her or puts her off screen.
+    W = orb.clientWidth || window.innerWidth;
+    H = orb.clientHeight || window.innerHeight;
+    wide = window.matchMedia(WIDE_STORY).matches;
     orb.width = W * dpr;
     orb.height = H * dpr;
     // The hero position comes from an empty layout box, so CSS decides where she sits at the top of the page.
@@ -409,12 +422,16 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
         });
   if (onScreen) for (const m of minis) onScreen.observe(m.canvas);
 
+  // On phones the hero is a column, so a quote that wraps onto another line moves her slot down; follow it.
+  const heroResized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measure());
+
   main.kick(); // she arrives with the same small pop a change of look gives
   main.express("hello", 3200);
   window.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("resize", measure);
   window.addEventListener("pointermove", onPointerMove, { passive: true });
   measure();
+  if (slot.parentElement) heroResized?.observe(slot.parentElement);
   // Web fonts move the hero layout when they arrive, so her position is taken again.
   void document.fonts.ready.then(() => {
     if (!disposed) measure();
@@ -433,7 +450,7 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
       if (reduce) still();
     },
     goToStep(index) {
-      const span = story.offsetHeight - H;
+      const span = story.offsetHeight - pin.offsetHeight;
       window.scrollTo({ top: storyTop() + (span * (index + 0.5)) / steps, behavior: reduce ? "auto" : "smooth" });
     },
     dispose() {
@@ -443,6 +460,7 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
       window.removeEventListener("resize", measure);
       window.removeEventListener("pointermove", onPointerMove);
       onScreen?.disconnect();
+      heroResized?.disconnect();
       // Leaves the panels and ticks as they were rendered, so a remount starts from a clean story.
       setActive(-1);
     },
@@ -616,11 +634,12 @@ export function CeCortexLandingPage() {
       <canvas ref={orbRef} className="ccx-orb" aria-hidden="true" />
 
       <header className="ccx-nav" data-in="fade">
-        <a className="ccx-logo" href="#top"><b>CE</b>CORTEX<sup>®</sup></a>
+        <a className="ccx-logo" href="#top"><img className="ccx-logo-mark" src="/brand/cecortex-logo.svg" alt="" width={30} height={30} /><span><b>CE</b>CORTEX<sup>®</sup></span></a>
         <nav className="ccx-nav-links" aria-label="Main">
           <a href="#how">How she works</a>
           <a href="#apps">The demo</a>
           <a href="#pricing">Pricing</a>
+          <Link className="ccx-keep" href="/login">Sign in</Link>
           <a className="ccx-keep" href={ACCESS_HREF} aria-label="Email about access"><MailIcon /></a>
         </nav>
       </header>
@@ -843,7 +862,7 @@ export function CeCortexLandingPage() {
               <p data-in="up" style={delay(150)}>Pick up a client follow-up where you left off. The real estate demo saves client notes locally and lets you ask for them by voice.</p>
               <div className="ccx-row" data-in="up" style={delay(300)}>
                 <a className="ccx-pill" href={ACCESS_HREF}>Email about access <ArrowIcon /></a>
-                <Link className="ccx-pill" href="/app">Try the demo <ArrowIcon /></Link>
+                <Link className="ccx-pill" href="/demo">Try the demo <ArrowIcon /></Link>
               </div>
             </div>
           </div>

@@ -21,6 +21,9 @@
   --iris:linear-gradient(100deg,#8ffcff,#4a6bff 45%,#8a3dff 75%,#e9dcff);
   --sans:var(--landing-sans),system-ui,sans-serif; --serif:var(--landing-serif),Georgia,serif;
   --ease:cubic-bezier(.2,.7,.2,1);
+  /* the hero and nav keep to a 1680px frame on very wide screens instead of hugging the far edges;
+     the stage script uses the same width (FRAME) to place her beside the story and the closing band */
+  --edge:max(clamp(24px,4vw,52px),calc((100% - 1680px) / 2));
   background:var(--black);color:var(--white);font-family:var(--sans);font-size:16.5px;line-height:1.55;-webkit-font-smoothing:antialiased;overflow-x:clip;
 }
 /* :where() keeps these resets as weightless as the prototype's bare selectors, so any class below overrides them */
@@ -51,7 +54,8 @@
 }
 @keyframes ccx-in-up{from{opacity:0;transform:translateY(52px)}}
 @keyframes ccx-in-scale{from{opacity:0;transform:scale(.86) translateY(60px)}}
-@keyframes ccx-in-left{from{opacity:0;transform:translateX(-80px)}}
+/* small screens have only 16px of padding, so the slide stays short enough to start on screen */
+@keyframes ccx-in-left{from{opacity:0;transform:translateX(clamp(-80px,-5vw,-14px))}}
 @keyframes ccx-in-fade{from{opacity:0}}
 @keyframes ccx-in-mask{from{opacity:0;clip-path:inset(0 0 100% 0);transform:translateY(70%)}to{clip-path:inset(-20% -5% -20% -5%)}}
 
@@ -65,8 +69,9 @@
 .ccx-tag.ccx-mid{justify-content:center}
 
 /* nav */
-.ccx-nav{position:absolute;top:0;left:0;right:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:26px clamp(24px,4vw,52px);font-size:14.5px;font-weight:500}
-.ccx-logo{font-size:23px;letter-spacing:.02em;text-decoration:none;font-weight:300}
+.ccx-nav{position:absolute;top:0;left:0;right:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:26px var(--edge);font-size:14.5px;font-weight:500}
+.ccx-logo{display:inline-flex;align-items:center;gap:10px;font-size:23px;letter-spacing:.02em;text-decoration:none;font-weight:300}
+.ccx-logo-mark{width:30px;height:30px;flex:none;display:block}
 .ccx-logo b{font-weight:600}
 .ccx-logo sup{font-size:9px;margin-left:3px;vertical-align:10px}
 .ccx-nav-links{display:flex;align-items:center;gap:clamp(18px,3vw,46px)}
@@ -75,16 +80,17 @@
 .ccx-nav-links .ccx-ico{font-size:20px}
 
 /* hero */
-.ccx-hero{position:relative;z-index:1;height:100vh;min-height:660px}
-.ccx-orb-slot{position:absolute;left:53%;top:42%;width:min(50vw,78vh);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;cursor:pointer}
-.ccx-said{position:absolute;z-index:2;left:clamp(24px,4vw,52px);top:16vh;width:min(24em,30vw);font-size:15px;line-height:1.6;color:#e9e9e9}
+.ccx-hero{position:relative;z-index:1;height:100vh;height:100svh;min-height:520px}
+/* sized by height as much as width, so she stays above the title on short laptop screens; capped for very large ones */
+.ccx-orb-slot{position:absolute;left:53%;top:42%;width:min(50vw,62vh,880px);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;cursor:pointer}
+.ccx-said{position:absolute;z-index:2;left:var(--edge);top:max(16vh,100px);width:min(24em,30vw);font-size:clamp(15px,.35vw + 10px,18px);line-height:1.6;color:#e9e9e9}
 .ccx-said p{min-height:6.4em}
 .ccx-said .ccx-caret{display:inline-block;width:2px;height:1em;background:#8ffcff;vertical-align:-2px;margin-left:2px;animation:ccx-blink 1s steps(2) infinite}
 @keyframes ccx-blink{50%{opacity:0}}
 .ccx-said footer{margin-top:18px;font-style:italic;font-weight:600;font-size:15.5px;line-height:1.5}
 .ccx-said footer small{display:block;font-weight:500;font-size:13px}
-.ccx-hero-title{position:absolute;z-index:2;left:clamp(24px,4vw,52px);bottom:clamp(40px,8vh,84px)}
-.ccx-hero h1{font-size:clamp(42px,5.7vw,84px);line-height:1.04;font-weight:300;font-style:italic;letter-spacing:-.025em;text-shadow:0 0 30px #000}
+.ccx-hero-title{position:absolute;z-index:2;left:var(--edge);bottom:clamp(32px,8vh,84px)}
+.ccx-hero h1{font-size:clamp(42px,min(5.7vw,9.5vh),100px);line-height:1.04;font-weight:300;font-style:italic;letter-spacing:-.025em;text-shadow:0 0 30px #000}
 .ccx-hero h1 span{display:block}
 .ccx-hero h1 .ccx-serif{font-size:1.08em;color:#dcdcdc}
 .ccx-hero h1 .ccx-fade{background:linear-gradient(90deg,#fff 45%,#8d8d8d);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.1em;text-shadow:none}
@@ -92,8 +98,10 @@
 
 /* pinned story: the orb docks beside the text and changes state with each step */
 .ccx-story{position:relative;z-index:1;height:540vh}
-.ccx-pin{position:sticky;top:0;height:100vh;overflow:hidden}
-.ccx-panel{position:absolute;left:0;right:0;bottom:0;top:calc(17vh + min(10vh,22vw) + 52px);max-width:38rem;margin-inline:auto;padding:0 24px;opacity:0;visibility:hidden;transform:translateY(22px);transition:opacity .5s,transform .6s var(--ease),visibility 0s .5s}
+/* svh: the pinned frame never runs under a phone's browser toolbar */
+.ccx-pin{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden}
+/* below her and the rail; --oy and --or come from the stage script, so text and orb agree on every screen */
+.ccx-panel{position:absolute;left:0;right:0;bottom:0;top:calc(var(--oy,17vh) + var(--or,10vh) * 1.12 + 52px);max-width:38rem;margin-inline:auto;padding:0 24px;opacity:0;visibility:hidden;transform:translateY(22px);transition:opacity .5s,transform .6s var(--ease),visibility 0s .5s}
 .ccx-panel.ccx-on{opacity:1;visibility:visible;transform:none;transition-delay:.1s,.1s,0s}
 .ccx-panel h2{font-size:clamp(34px,4.5vw,66px);font-weight:300;line-height:1.02;letter-spacing:-.03em;color:#bdbdbd;margin-bottom:26px}
 .ccx-panel h2 .ccx-serif{color:#fff;font-size:1.04em}
@@ -117,10 +125,11 @@
 .ccx-rail button{width:18px;height:18px;display:grid;place-items:center}
 .ccx-rail button::before{content:"";width:6px;height:6px;border-radius:50%;background:#555;transition:.3s}
 .ccx-rail button[aria-current="step"]::before{width:16px;border-radius:4px;background:#fff;box-shadow:0 0 12px #8ffcff}
-@media (min-width:900px){
-  .ccx-panel{left:50%;right:auto;top:0;bottom:0;width:min(38rem,44vw);max-width:none;padding:0;display:flex;flex-direction:column;justify-content:center}
+/* keep in step with WIDE_STORY in CeCortexLandingPage.tsx; the 90px keeps the text clear of the back-to-top button */
+@media (min-width:900px),(min-width:640px) and (min-aspect-ratio:3/2){
+  .ccx-panel{left:50%;right:auto;top:0;bottom:0;width:min(38rem,44vw,50% - 90px);max-width:none;padding:0;display:flex;flex-direction:column;justify-content:center}
 }
-@media (max-width:899px){
+@media (max-width:899px) and (max-aspect-ratio:3/2){
   .ccx-panel h2{font-size:clamp(28px,7.4vw,38px);margin-bottom:14px}
   .ccx-panel .ccx-tag{margin-bottom:10px}
   .ccx-feat{font-size:14px;line-height:1.6;margin-bottom:14px}
@@ -130,6 +139,18 @@
 }
 @media (max-width:899px) and (max-height:740px){
   .ccx-feat{display:none}
+}
+/* short landscape screens (phones on their side, small laptop windows): tighter story steps */
+@media (max-height:560px) and (min-aspect-ratio:3/2){
+  .ccx-feat,.ccx-eg .ccx-long{display:none}
+  .ccx-panel h2{font-size:clamp(26px,7.5vh,40px);margin-bottom:12px}
+  .ccx-panel .ccx-tag{margin-bottom:8px}
+  .ccx-eg{padding-top:12px;font-size:13.5px}
+  .ccx-rail span{display:none}
+}
+@media (max-height:560px) and (min-aspect-ratio:3/2) and (min-width:640px){
+  /* clears the floating back-to-top button at the right edge */
+  .ccx-panel{left:47%;width:min(34rem,40vw)}
 }
 
 /* everything after the story sits on solid black, above the canvas */
@@ -295,10 +316,6 @@
 
 @media (max-width:920px){
   .ccx-nav-links a:not(.ccx-keep){display:none}
-  .ccx-hero{height:auto;min-height:100vh;padding:96px 24px 56px;display:flex;flex-direction:column}
-  .ccx-said,.ccx-hero-title{position:static;width:auto}
-  .ccx-said p{min-height:8em}
-  .ccx-orb-slot{position:relative;left:auto;top:auto;transform:none;width:min(84vw,46vh);margin:6px auto}
   .ccx-stats{grid-template-columns:1fr 1fr}
   .ccx-stat,.ccx-stat:nth-child(n){min-height:220px;margin:0}
   .ccx-shot{position:static}
@@ -311,8 +328,28 @@
   .ccx-names{grid-template-columns:1fr 1fr}
   .ccx-looks{grid-template-columns:repeat(4,1fr)}
   .ccx-plans{grid-template-columns:1fr}
+}
+/* portrait phones and tablets stack the hero; landscape phones keep the side-by-side layout below */
+@media (max-width:920px) and (max-aspect-ratio:3/2){
+  .ccx-nav{padding-top:20px;padding-bottom:20px}
+  .ccx-hero{height:auto;min-height:100vh;min-height:100svh;padding:84px 24px 56px;display:flex;flex-direction:column}
+  .ccx-said,.ccx-hero-title{position:static;width:auto}
+  /* room for the longest brief at phone widths, so the orb below does not jump while she types */
+  .ccx-said p{min-height:5em}
+  .ccx-orb-slot{position:relative;left:auto;top:auto;transform:none;width:min(82vw,40vh,520px);margin:4px auto}
   .ccx-talk-band{align-items:flex-end;padding-bottom:110px}
   .ccx-talk-band .ccx-inner{max-width:none}
+}
+/* short landscape: quote top left, title bottom left, Cece to the right of both */
+@media (max-height:560px) and (min-aspect-ratio:3/2){
+  .ccx-nav{padding-top:18px;padding-bottom:18px}
+  .ccx-hero{min-height:300px}
+  .ccx-said{top:72px;width:min(24em,40vw);font-size:14px;line-height:1.5}
+  .ccx-said p{min-height:4.5em}
+  .ccx-said footer{margin-top:8px}
+  .ccx-hero h1{font-size:clamp(30px,9.5vh,42px)}
+  .ccx-orb-slot{left:68%;top:46%;width:min(40vw,66vh)}
+  .ccx-hero .ccx-pill{margin-top:16px;height:44px}
 }
 @media (max-width:620px){
   .ccx-names{grid-template-columns:1fr}
