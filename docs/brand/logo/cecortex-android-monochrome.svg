@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120"><title>CeCortex</title><defs>
+<radialGradient id="glassBody" gradientUnits="userSpaceOnUse" cx="60.0" cy="56.88" r="52.0">
+<stop offset="0" stop-color="#000"/><stop offset=".62" stop-color="#010101"/><stop offset=".86" stop-color="#0d0d0d"/><stop offset=".96" stop-color="#262626"/><stop offset="1" stop-color="#6a6a6a"/></radialGradient>
+<linearGradient id="glassRim" gradientUnits="userSpaceOnUse" x1="8.0" y1="8.0" x2="112.0" y2="112.0">
+<stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".45" stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-color="#fff" stop-opacity=".75"/></linearGradient>
+<radialGradient id="glassCap" gradientUnits="userSpaceOnUse" cx="49.6" cy="8.0" r="72.8">
+<stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<clipPath id="disc"><circle cx="60.0" cy="60.0" r="52.0"/></clipPath>
+<filter id="lit" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs><g transform="translate(16.7 16.7) scale(.7216)"><circle cx="60.0" cy="60.0" r="49.0" fill="none" stroke="#fff" stroke-width="6"/><g fill="#fff"><circle cx="43.88" cy="43.88" r="6.53"/><circle cx="43.88" cy="60.00" r="6.53"/><circle cx="76.12" cy="60.00" r="6.53"/><circle cx="92.24" cy="60.00" r="6.53"/></g></g></svg>

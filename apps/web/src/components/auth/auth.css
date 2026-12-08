@@ -1,0 +1,115 @@
+/*
+ * Sign-in and workspace setup. The look is the homepage's: black canvas, Urbanist with an
+ * Instrument Serif italic accent, hairline borders and pill buttons that fill white on hover.
+ * Every class carries the auth- prefix because Next keeps this sheet loaded after navigation.
+ */
+:root:has(.auth-page),:root:has(.auth-page) body{background:#000}
+
+.auth-page{
+  --auth-grey:#9a9a9a; --auth-line:rgba(255,255,255,.16); --auth-line-strong:rgba(255,255,255,.42);
+  --auth-iris:linear-gradient(100deg,#8ffcff,#4a6bff 45%,#8a3dff 75%,#e9dcff);
+  --auth-ease:cubic-bezier(.2,.7,.2,1);
+  position:relative;min-height:100dvh;display:flex;flex-direction:column;overflow:hidden;
+  background:#000;color:#fff;font-family:var(--font-sans),system-ui,sans-serif;font-size:16.5px;line-height:1.55;-webkit-font-smoothing:antialiased;
+}
+:where(.auth-page) *{margin:0;padding:0;box-sizing:border-box}
+:where(.auth-page) a{color:inherit}
+:where(.auth-page) button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.auth-page :focus-visible{outline:2px solid #8ffcff;outline-offset:4px;border-radius:6px}
+.auth-page ::selection{background:#fff;color:#000}
+
+/* the same soft light the homepage keeps behind its hero */
+.auth-page::before{content:"";position:absolute;left:50%;top:38%;width:min(120vw,1100px);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;pointer-events:none;
+  background:radial-gradient(closest-side,rgba(74,107,255,.20),rgba(138,61,255,.09) 45%,transparent 72%)}
+
+.auth-nav{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:26px clamp(24px,4vw,52px);font-size:14.5px;font-weight:500}
+.auth-logo{display:inline-flex;align-items:center;gap:10px;font-size:23px;letter-spacing:.02em;text-decoration:none;font-weight:300}
+.auth-logo-mark{width:30px;height:30px;flex:none;display:block}
+.auth-logo b{font-weight:600}
+.auth-logo sup{font-size:9px;margin-left:3px;vertical-align:10px}
+.auth-nav a.auth-link{text-decoration:none}
+.auth-nav a.auth-link:hover{color:var(--auth-grey)}
+
+.auth-main{position:relative;z-index:1;flex:1;display:grid;place-items:center;padding:24px clamp(24px,4vw,52px) clamp(48px,8vh,96px)}
+.auth-panel{width:min(30rem,100%);text-align:center}
+.auth-panel.auth-wide{width:min(34rem,100%);text-align:left}
+.auth-look{display:grid;place-items:center;margin-bottom:10px}
+
+.auth-tag{display:flex;align-items:center;justify-content:center;gap:10px;font-size:13.5px;font-weight:500;margin-bottom:20px}
+.auth-tag::before{content:"";width:13px;height:9px;background:repeating-linear-gradient(90deg,#fff 0 2px,transparent 2px 4px)}
+.auth-wide .auth-tag{justify-content:flex-start}
+
+.auth-title{font-size:clamp(38px,5.4vw,62px);line-height:1.04;font-weight:300;font-style:italic;letter-spacing:-.025em}
+.auth-title span{display:block}
+.auth-serif{font-family:var(--font-serif),Georgia,serif;font-style:italic;font-weight:400;letter-spacing:-.01em;font-size:1.08em;color:#dcdcdc}
+.auth-fade{background:linear-gradient(90deg,#fff 45%,#8d8d8d);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.1em}
+.auth-lede{margin-top:18px;color:#d6d6d6;font-size:15.5px}
+
+.auth-actions{display:grid;gap:12px;margin-top:18px}
+.auth-pill{display:inline-flex;align-items:center;justify-content:center;gap:12px;height:52px;padding:0 24px;width:100%;border:1px solid var(--auth-line-strong);border-radius:999px;font-weight:600;font-size:15.5px;text-decoration:none;white-space:nowrap;transition:background .25s,color .25s,border-color .25s}
+.auth-pill:hover:not(:disabled){background:#fff;color:#000;border-color:#fff}
+.auth-pill:disabled{opacity:.5;cursor:progress}
+.auth-pill.auth-primary{background:#fff;color:#000;border-color:#fff}
+.auth-pill.auth-primary:hover:not(:disabled){background:transparent;color:#fff}
+.auth-pill svg{width:18px;height:18px;flex:none}
+.auth-pill.auth-inline{width:auto}
+
+.auth-fine{margin-top:22px;color:var(--auth-grey);font-size:13.5px;line-height:1.5}
+.auth-fine a{text-underline-offset:3px}
+.auth-note{margin-top:26px;padding:16px 18px;border:1px solid var(--auth-line);border-radius:16px;background:#0c0c0c;text-align:left;font-size:14.5px;color:#d6d6d6}
+.auth-note strong{display:block;color:#fff;font-weight:600;margin-bottom:6px}
+.auth-note code{font-family:var(--font-mono),ui-monospace,monospace;font-size:12.5px;color:#8ffcff;word-break:break-all}
+.auth-note ul{margin:8px 0 0 18px;display:grid;gap:4px}
+.auth-success{padding:12px 16px;border:1px solid rgba(143,252,255,.45);border-radius:14px;color:#d6fbff;font-size:14.5px;text-align:left}
+.auth-error{margin-top:22px;padding:12px 16px;border:1px solid rgba(255,120,120,.5);border-radius:14px;color:#ffd0d0;font-size:14.5px;text-align:left}
+
+/* workspace setup form */
+.auth-form{display:grid;gap:22px;margin-top:34px;border-top:1px solid var(--auth-line-strong);padding-top:26px}
+.auth-field{display:grid;gap:8px}
+.auth-field label,.auth-field legend{font-size:13.5px;font-weight:500;color:var(--auth-grey)}
+.auth-field input[type="text"],.auth-field input[type="email"],.auth-field input[type="password"]{width:100%;height:52px;padding:0 18px;border:1px solid var(--auth-line);border-radius:14px;background:#0c0c0c;color:#fff;font:inherit;transition:border-color .2s}
+.auth-field input::placeholder{color:#6d6d6d}
+.auth-field input:focus{outline:none;border-color:#fff}
+.auth-field input[aria-invalid="true"]{border-color:rgba(255,120,120,.7)}
+.auth-field-error{color:#ffb4b4 !important}
+.auth-field small{color:var(--auth-grey);font-size:12.5px}
+.auth-choice{display:flex;gap:8px;flex-wrap:wrap;border:0}
+.auth-choice legend{margin-bottom:8px}
+.auth-choice label{position:relative;cursor:pointer}
+.auth-choice input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.auth-choice span{display:inline-block;border:1px solid var(--auth-line);border-radius:999px;padding:9px 20px;color:var(--auth-grey);font-size:14.5px;font-weight:500;transition:color .2s,border-color .2s}
+.auth-choice input:checked + span{background:var(--auth-iris);color:#000;border-color:transparent;font-weight:700}
+.auth-choice input:focus-visible + span{outline:2px solid #8ffcff;outline-offset:4px}
+.auth-row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.auth-who{color:var(--auth-grey);font-size:13.5px}
+
+@media (prefers-reduced-motion:no-preference){
+  .auth-panel > *{animation:auth-in-up .9s var(--auth-ease) backwards}
+  .auth-panel > *:nth-child(2){animation-delay:80ms}
+  .auth-panel > *:nth-child(3){animation-delay:160ms}
+  .auth-panel > *:nth-child(4){animation-delay:240ms}
+  .auth-panel > *:nth-child(5){animation-delay:320ms}
+  .auth-panel > *:nth-child(n+6){animation-delay:400ms}
+}
+@keyframes auth-in-up{from{opacity:0;transform:translateY(28px)}}
+
+/* sign-in steps: the identifier, then the password in its place, as Google does it */
+.auth-panel .auth-form{text-align:left;margin-top:30px}
+.auth-panel .auth-form .auth-error{margin-top:0}
+.auth-input-wrap{position:relative}
+.auth-input-wrap input{padding-right:76px !important}
+.auth-reveal{position:absolute;right:8px;top:50%;transform:translateY(-50%);height:36px;padding:0 14px;border-radius:999px;font-size:13.5px;font-weight:600;color:var(--auth-grey)}
+.auth-reveal:hover{color:#fff}
+.auth-chip{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:6px 8px 6px 18px;border:1px solid var(--auth-line);border-radius:999px;background:#0c0c0c;text-align:left}
+.auth-chip-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.auth-chip-change{flex:none;padding:8px 14px;border-radius:999px;font-size:13.5px;font-weight:600;color:var(--auth-grey);transition:background .2s,color .2s}
+.auth-chip:hover .auth-chip-change{background:#fff;color:#000}
+.auth-divider{display:flex;align-items:center;gap:14px;margin-top:26px;color:var(--auth-grey);font-size:13px}
+.auth-divider::before,.auth-divider::after{content:"";flex:1;height:1px;background:var(--auth-line)}
+.auth-text-button{color:#fff !important;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.auth-visually-hidden{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:no-preference){
+  .auth-step{animation:auth-step-in .45s var(--auth-ease) both}
+  .auth-title{animation:auth-in-up .6s var(--auth-ease) backwards}
+}
+@keyframes auth-step-in{from{opacity:0;transform:translateX(28px)}}

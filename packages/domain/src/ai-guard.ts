@@ -179,3 +179,34 @@ export function createRateLimiter(options: { limit: number; windowMs: number; ma
     },
   };
 }
+
+/**
+ * A path inside this app to send someone to after sign-in, or the fallback. Anything else
+ * (another site, a protocol-relative address) is replaced, so a crafted sign-in link cannot
+ * hand a signed-in user to someone else's page.
+ */
+export function safeInternalPath(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const path = value.trim();
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\") || path.length > 200) {
+    return fallback;
+  }
+  return path;
+}
+
+/**
+ * A workspace slug from a business name, with a random tail so two businesses of one name
+ * do not clash. Accents are folded and anything that is not a letter or digit becomes a hyphen.
+ */
+export function slugFromBusinessName(name: string, randomTail: string): string {
+  const base = name
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/g, "");
+  const tail = randomTail.toLowerCase().replace(/[^a-z0-9]/g, "") || "0";
+  return `${base || "workspace"}-${tail}`;
+}

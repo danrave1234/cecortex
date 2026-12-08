@@ -1,27 +1,52 @@
-# CeCortex Design System — Voice-First Assistant Presence
+# CeCortex Design System
 
-CeCortex is experienced first as a living voice assistant that speaks to you—not a wall of text or tables. The primary surface is a full-viewport Travertine Daylight / Evening Viewing canvas centered on **Cece's living 60fps acoustic orb**, paired with real browser speech synthesis, microphone listening, tactile incoming-call controls, and a single ephemeral spoken caption. Settings live quietly in an optional slide-over sheet.
+The homepage (`apps/web/src/components/CeCortexLandingPage.tsx` and its stylesheet) sets the
+standard. Every new screen follows it.
 
-## Visual Surfaces
+## Logo
 
-| Token | Daylight Travertine | Evening Viewing | Role |
-| --- | --- | --- | --- |
-| `--canvas` | `#F7F6F2` | `#0E1110` | Outer desk background |
-| `--surface` | `#FFFFFF` | `#151918` | Primary workspace sheet |
-| `--surface-sunken` | `#EFECE6` | `#0A0C0B` | Tracks, quiet-hours well, code/telemetry insets |
-| `--ink` | `#141817` | `#F3F1EC` | Primary headings & body copy |
-| `--ink-secondary` | `#4F5855` | `#A3ACA8` | Supporting descriptions & metadata |
-| `--ink-tertiary` | `#7D8682` | `#6C7571` | Hairline labels & timestamps |
-| `--cecortex-primary` | Tenant brand (e.g. `#184E3B`, `#132A3A`) | Tenant brand | Active workspace identity & live call handset header |
-| `--cecortex-accent` | Tenant accent (e.g. `#B88428`, `#0F766E`) | Tenant accent | Active stage pulses, meters, primary actions |
+The logo is Cece winking: her default Glyph look, a dot display behind a glass disc, with one
+eye two dots tall and the other closed. Sources are in `docs/brand/logo/`:
 
-## Motion & Micro-UX Grammar
+| File | Use |
+| --- | --- |
+| `cecortex-logo.svg` | The logo, 64 px and up. Served to pages as `/brand/cecortex-logo.svg`. |
+| `cecortex-logo-small.svg` | 16 to 48 px: fewer, larger dots. The browser tab icon. |
+| `cecortex-logo-mono.svg` | One colour: Android themed icons, print. |
+| `cecortex-app-icon.svg` | On a black square: iOS, the web manifest, apple-touch-icon. |
 
-- **Surface & workspace transitions:** Circular `document.startViewTransition` clip-path reveal originating from the exact pointer click coordinates (`520ms`, `cubic-bezier(0.22, 1, 0.36, 1)`), bypassed automatically when `prefers-reduced-motion: reduce` is active.
-- **Navigation & tab glides:** Shared-element `motion` spring (`stiffness: 380, damping: 32`) on the active indicator pill.
-- **Mobile call handset:** `AnimatePresence` spring morph (`stiffness: 290, damping: 24`) between `Ringing`, `Live Briefing`, `Declined`, and `Quiet Hours Suppressed`, paired with an organic multi-bar SVG acoustic waveform.
-- **Keyboard ergonomics:** `Ctrl+K` / `⌘K` opens the Command Palette for instant workspace switching, surface toggling, and scenario triggering.
+Next to the name it sits left of the wordmark **CE**CORTEX (Urbanist, "CE" semibold, the rest
+light) at the wordmark's cap height plus a little, with a 10 px gap.
 
-## Custom Vector Iconography
+## Colour
 
-All icons live in `apps/web/src/components/icons.tsx` on a unified `20x20` optical grid with `strokeWidth={1.75}`, `strokeLinecap="round"`, and `strokeLinejoin="round"`.
+| Token | Value | Role |
+| --- | --- | --- |
+| Canvas | `#000` | Page background |
+| Surface | `#0c0c0c` | Cards, inputs |
+| Ink | `#fff` | Text |
+| Grey | `#9a9a9a` | Supporting text |
+| Line | `rgba(255,255,255,.16)` | Hairlines, input borders |
+| Line strong | `rgba(255,255,255,.42)` | Pill borders, section rules |
+| Iris | `linear-gradient(100deg,#8ffcff,#4a6bff 45%,#8a3dff 75%,#e9dcff)` | Selected states, accents |
+| Focus | `#8ffcff` outline, 2 px, 4 px offset | Keyboard focus |
+
+## Type
+
+- Urbanist for text and headings; headings are light (300) and italic, tight tracking (−0.025em).
+- Instrument Serif italic for the first line of a heading and for anything Cece says.
+- JetBrains Mono only for code and settings values.
+
+## Components
+
+- Pill button: 48 to 52 px tall, fully rounded, 1 px strong line; fills white with black text on
+  hover. The primary action is white from the start and inverts on hover.
+- Section tag: a small striped marker before a 13.5 px label ("Sign in", "Step one").
+- Inputs: 52 px tall, 14 px radius, surface background, hairline border that turns white on focus.
+- Selected choice: a pill filled with the iris gradient and black bold text.
+
+## Motion
+
+- Elements enter by rising 28 to 52 px and fading in, with the easing `cubic-bezier(.2,.7,.2,1)`.
+- A step in a flow (sign-in identifier to password) slides in from the right.
+- Every animation is skipped when `prefers-reduced-motion: reduce` is set.

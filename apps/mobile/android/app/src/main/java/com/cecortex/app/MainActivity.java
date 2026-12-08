@@ -7,6 +7,7 @@ import android.util.Log;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import com.cecortex.app.update.AppUpdatePlugin;
 import com.cecortex.app.update.UpdateController;
 import com.getcapacitor.BridgeActivity;
@@ -21,6 +22,21 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CeceDevicePlugin.class);
         super.onCreate(savedInstanceState);
         getBridge().setWebViewClient(new RecoveringWebViewClient(this));
+        // Back steps back through the page first (it closes the top sheet there), and leaves the
+        // app only when the page has nothing left to go back to.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = getBridge().getWebView();
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
         UpdateController.get(this).checkOnLaunch(this);
     }
 

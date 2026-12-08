@@ -14,10 +14,10 @@ import {
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const access = authorizeCeceRequest(request, "memory");
+  const access = await authorizeCeceRequest(request, "memory");
   if (!access.ok) return access.response;
 
-  const workspace = await resolveWorkspace(new URL(request.url).searchParams.get("tenantId"));
+  const workspace = await resolveWorkspace(new URL(request.url).searchParams.get("tenantId"), access);
   if (!workspace) return unknownWorkspaceResponse();
 
   const facts = await listClientMemories(workspace.tenantId);
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const access = authorizeCeceRequest(request, "memory");
+  const access = await authorizeCeceRequest(request, "memory");
   if (!access.ok) return access.response;
 
   let body: { tenantId?: unknown; clientName?: unknown; fact?: unknown; category?: unknown };
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const workspace = await resolveWorkspace(body.tenantId);
+  const workspace = await resolveWorkspace(body.tenantId, access);
   if (!workspace) return unknownWorkspaceResponse();
 
   // A note typed by hand gets the same censoring as one heard by voice, so no card number or password is stored.
@@ -58,7 +58,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const access = authorizeCeceRequest(request, "memory");
+  const access = await authorizeCeceRequest(request, "memory");
   if (!access.ok) return access.response;
 
   const { searchParams } = new URL(request.url);
@@ -75,7 +75,7 @@ export async function DELETE(request: Request) {
     }
   }
 
-  const workspace = await resolveWorkspace(tenantId);
+  const workspace = await resolveWorkspace(tenantId, access);
   if (!workspace) return unknownWorkspaceResponse();
   if (!id) {
     return NextResponse.json(

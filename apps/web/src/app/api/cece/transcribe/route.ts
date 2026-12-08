@@ -45,7 +45,7 @@ function transcriptionResponse(
 const MAX_CLIP_BYTES = 6_000_000;
 
 export async function POST(request: Request) {
-  const access = authorizeCeceRequest(request, "listen");
+  const access = await authorizeCeceRequest(request, "listen");
   if (!access.ok) return access.response;
 
   let formData: FormData;

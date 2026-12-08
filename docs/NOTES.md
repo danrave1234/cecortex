@@ -209,9 +209,6 @@ Web assistant routes (`apps/web/src/app/api/cece/*`):
 
 Not done:
 
-- Sign-in for the web app. Until it exists, a caller allowed into the demo can name either demo
-  workspace. With sign-in, the workspace must come from the session and a membership check, in
-  `authorizeCeceRequest` / `resolveWorkspace`.
 - A confirmation step in the interface for actions that reach a customer. Today the rules tell
   the model when to ask first; once real customer messages feed the prompt, approval should not
   depend on the model alone.
@@ -254,3 +251,48 @@ Not done:
 - The auth verifier still falls back to the service-role key when `SUPABASE_PUBLISHABLE_KEY` is
   unset (`apps/api/src/index.ts`). Set the publishable key in every environment.
 - Existing quota rows keep their current `hard_stop_on_limit` value.
+
+## Sign-in and tenant-based app (decided 2026-12-09)
+
+- Sign-in is Supabase Auth: email or username with a password, plus Google, and Facebook when
+  listed in `NEXT_PUBLIC_AUTH_PROVIDERS`.
+- The password form works like Google's: one field for email or username, then the password
+  takes its place. The first step only checks the shape of what was typed; whether an account
+  exists is never said before the password is checked, and every failure gets the same message.
+- Usernames live in `profiles.username` (migration `20261209000300_profile_usernames.sql`). The
+  server looks a username up with the service role and signs in with its email, so the browser
+  never sees which email belongs to a username. Attempts are limited per account name (8 in 10
+  minutes) and per address (30), in one server process.
+- Creating an account asks for email, username and password (8 to 72 bytes). The reply is the
+  same whether or not the email is already registered. Same accounts the Workers API verifies and the database policies
+  use. The session lives in cookies set on the server (`apps/web/src/lib/supabase/`,
+  `apps/web/src/middleware.ts`); `/auth/callback` exchanges the provider's code.
+- Routes: `/login`, `/auth/callback`, `/auth/signout` (POST, same site only), `/app` (signed-in,
+  the user's own workspaces), `/app/setup` (first workspace), `/demo` (the two sample workspaces,
+  no account). Without Supabase settings `/app` redirects to `/demo`.
+- A workspace reaches the page and the assistant routes only through the user's active
+  memberships (`apps/web/src/lib/userWorkspaces.ts`, `resolveWorkspace` in `ceceAccess.ts`).
+  A signed-in user's memory is keyed by the workspace's database id; the demo's by its fixed
+  slugs. Real workspaces start with no notes.
+- An account can create up to three workspaces.
+- `/app` is the same console as the demo, so the testing controls (model, voice, look, voice
+  provider) are there. Changing the model or voice is still limited to a local development
+  server, because that setting is shared by the whole server, not one workspace.
+
+Not done:
+
+- The inquiries in `/app` are the sample ones, marked "Sample inquiries". Real ones need a
+  connected channel.
+- Memory for a signed-in workspace is still the local file store, not the Supabase memory tables.
+- `/mobile` still shows the demo workspaces.
+- Sign-in has not been run against a real Supabase project or a real Google account.
+- No "forgot password" flow yet.
+- The email confirmation link must be opened in the same browser that created the account
+  (the default PKCE flow keeps a code verifier in that browser's cookies).
+
+## Logo (decided 2026-12-09)
+
+- The logo is the Tall Eye wink: Cece's Glyph look winking. See `docs/DESIGN_SYSTEM.md`.
+- `docs/brand/make_logo.py` draws the SVGs; `docs/brand/export_logo.mjs` renders the favicon,
+  web manifest icons, Android launcher, adaptive, themed and splash images, and the iOS icon and
+  splash from them. Run both after changing the logo.

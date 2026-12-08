@@ -1160,3 +1160,7 @@ html[data-native-app] .home-back-pill {
     transition: none;
   }
 }
+
+/* The CeCortex logo inside the console's home link. */
+.home-logo-pill{display:inline-flex;align-items:center;gap:8px}
+.home-logo-pill img{width:18px;height:18px;flex:none;display:block}

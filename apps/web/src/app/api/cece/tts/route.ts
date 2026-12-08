@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 const PROVIDERS: readonly TtsProviderPreference[] = ["openai", "voicebox", "auto"];
 
 export async function POST(request: Request) {
-  const access = authorizeCeceRequest(request, "speech");
+  const access = await authorizeCeceRequest(request, "speech");
   if (!access.ok) return access.response;
 
   let body: { text?: unknown; voice?: unknown; provider?: unknown };

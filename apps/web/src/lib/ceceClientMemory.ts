@@ -44,7 +44,15 @@ function getMemoryFilePath(): string {
   return path.join(process.cwd(), ".cece-memory.local.json");
 }
 
+const DATABASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The notes a workspace starts with. Demo workspaces (keyed by slug) get sample notes to try
+ * her memory with; a real workspace (keyed by its database id) starts with none, so nothing
+ * she says about a real business comes from sample data.
+ */
 function buildStarterMemories(tenantId: string): ClientMemoryFact[] {
+  if (DATABASE_ID.test(tenantId)) return [];
   const now = new Date().toISOString();
   return [
     {

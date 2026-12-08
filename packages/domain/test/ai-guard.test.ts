@@ -7,7 +7,10 @@ import {
   isLoopbackUrl,
   isTenantSlug,
   safeBrowserTarget,
+  safeInternalPath,
   sanitizeChatHistory,
+  slugFromBusinessName,
+  TenantSlugSchema,
 } from "../src/index.js";
 
 describe("clampText", () => {
@@ -156,5 +159,44 @@ describe("createRateLimiter", () => {
     // "a" was dropped to make room, so it is counted from zero again; "c" is still tracked.
     expect(limiter.take("c", 3).allowed).toBe(false);
     expect(limiter.take("a", 4).allowed).toBe(true);
+  });
+});
+
+describe("safeInternalPath", () => {
+  it("keeps a path inside the app", () => {
+    expect(safeInternalPath("/app", "/home")).toBe("/app");
+    expect(safeInternalPath("/app/setup?x=1", "/home")).toBe("/app/setup?x=1");
+  });
+
+  it("replaces anything that could leave the site", () => {
+    for (const value of [
+      "https://evil.example",
+      "//evil.example",
+      "/\\evil.example",
+      "javascript:alert(1)",
+      "app",
+      "",
+      null,
+      undefined,
+      42,
+      `/${"a".repeat(300)}`,
+    ]) {
+      expect(safeInternalPath(value, "/home")).toBe("/home");
+    }
+  });
+});
+
+describe("slugFromBusinessName", () => {
+  it("makes a valid slug from an ordinary name", () => {
+    expect(slugFromBusinessName("Northwind Dental", "a1b2c3")).toBe("northwind-dental-a1b2c3");
+    expect(slugFromBusinessName("  Café Münster & Söhne  ", "ff00aa")).toBe("cafe-munster-sohne-ff00aa");
+  });
+
+  it("always produces a slug the tenant schema accepts", () => {
+    for (const name of ["", "!!!", "日本語の会社", "a", "x".repeat(200), "--Trailing--", "A & B / C"]) {
+      const slug = slugFromBusinessName(name, "9f8e7d");
+      expect(TenantSlugSchema.safeParse(slug).success, slug).toBe(true);
+    }
+    expect(slugFromBusinessName("Acme", "")).toBe("acme-0");
   });
 });

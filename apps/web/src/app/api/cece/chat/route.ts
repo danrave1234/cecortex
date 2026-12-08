@@ -636,7 +636,7 @@ function logTurnUsage(
 }
 
 export async function POST(request: Request) {
-  const access = authorizeCeceRequest(request, "chat");
+  const access = await authorizeCeceRequest(request, "chat");
   if (!access.ok) return access.response;
 
   let raw: Record<string, unknown>;
@@ -653,7 +653,7 @@ export async function POST(request: Request) {
     unknown
   >;
   // The workspace must be one this server holds. Its memory is the only memory this turn can read or write.
-  const workspace = await resolveWorkspace(rawContext.tenantId);
+  const workspace = await resolveWorkspace(rawContext.tenantId, access);
   if (!workspace) return unknownWorkspaceResponse();
   const tenantId = workspace.tenantId;
   const context = buildChatContext(rawContext, workspace);

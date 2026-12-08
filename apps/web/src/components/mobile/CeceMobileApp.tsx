@@ -146,7 +146,7 @@ export function CeceMobileApp({ workspaces }: { workspaces: WorkspaceSnapshot[] 
     if (!stage) return;
     const fit = () => {
       const { width, height } = stage.getBoundingClientRect();
-      const size = Math.round(Math.min(width * 0.64, height * 0.62, 340));
+      const size = Math.round(Math.min(width * 0.8, height * 0.68, 400));
       setLookSize(Math.max(112, size));
     };
     fit();
@@ -345,6 +345,8 @@ export function CeceMobileApp({ workspaces }: { workspaces: WorkspaceSnapshot[] 
     const text = draft.trim();
     if (!text) return;
     setDraft("");
+    // Close the keyboard: her answer, and anything she opens, should be seen in full.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     conversation.sendText(text);
   };
 
@@ -667,7 +669,11 @@ export function CeceMobileApp({ workspaces }: { workspaces: WorkspaceSnapshot[] 
               if (result === "granted") finishOnboarding(true);
             }}
           />
-          <button type="button" className="cm-btn cm-btn-quiet" onClick={() => finishOnboarding(false)}>
+          <button
+            type="button"
+            className={mic === "granted" ? "cm-btn cm-btn-primary" : "cm-btn cm-btn-quiet"}
+            onClick={() => finishOnboarding(mic === "granted")}
+          >
             {mic === "granted" ? "Continue" : "Not now, I'll type"}
           </button>
         </div>
@@ -790,7 +796,10 @@ function Sheet({
 
   useEffect(() => {
     const stack = (window.history.state as { ceceSheets?: string[] } | null)?.ceceSheets ?? [];
-    window.history.pushState({ ...(window.history.state ?? {}), ceceSheets: [...stack, id] }, "");
+    // Skipped when this sheet already owns the top entry, as when React runs the effect twice.
+    if (stack[stack.length - 1] !== id) {
+      window.history.pushState({ ...(window.history.state ?? {}), ceceSheets: [...stack, id] }, "");
+    }
     const onPop = (event: PopStateEvent) => {
       const open = (event.state as { ceceSheets?: string[] } | null)?.ceceSheets ?? [];
       if (!open.includes(id)) onCloseRef.current();

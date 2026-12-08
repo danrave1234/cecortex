@@ -144,9 +144,12 @@ const createInitialLeads = createDemoInquiries;
 export function WorkspaceFoundationConsole({
   workspaces: initialWorkspaces,
   initialView = "focus",
+  viewer,
 }: {
   workspaces: WorkspaceSnapshot[];
   initialView?: AssistantViewMode;
+  /** The signed-in user. Absent on the public demo, where the workspace's first member stands in. */
+  viewer?: { fullName: string; email: string };
 }) {
   const [workspaces, setWorkspaces] =
     useState<WorkspaceSnapshot[]>(initialWorkspaces);
@@ -245,7 +248,8 @@ export function WorkspaceFoundationConsole({
 
   const assistantName = activeWorkspace.assistant.assistantName;
   const firstName =
-    activeWorkspace.members[0]?.profile.fullName.split(" ")[0] ?? "Maria";
+    (viewer?.fullName ?? activeWorkspace.members[0]?.profile.fullName ?? "").trim().split(/\s+/)[0] ||
+    "there";
 
   const refreshConfig = useCallback(async () => {
     try {
@@ -1463,9 +1467,24 @@ export function WorkspaceFoundationConsole({
             <span>{activeWorkspace.tenant.name}</span>
           </button>
 
-          <Link href="/" className="home-back-pill">
+          <Link href="/" className="home-back-pill home-logo-pill">
+            <img src="/brand/cecortex-logo.svg" alt="" width={18} height={18} />
             Home & Pricing
           </Link>
+
+          {viewer ? (
+            <>
+              {/* The inquiries below are samples until a real channel is connected; the workspace, its members and its memory are real. */}
+              <span className="home-back-pill" title="Sample inquiries for testing. Your workspace and its memory are your own.">
+                Sample inquiries
+              </span>
+              <form action="/auth/signout" method="post">
+                <button type="submit" className="home-back-pill" title={`Signed in as ${viewer.email}`}>
+                  Sign out
+                </button>
+              </form>
+            </>
+          ) : null}
         </div>
 
         <div className="topbar-actions">

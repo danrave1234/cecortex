@@ -18,3 +18,6 @@ next-env.d.ts
 # Android signing keys live in GitHub secrets, never in the repo
 *.jks
 *.keystore
+
+# Extra Next.js build folders (NEXT_DIST_DIR)
+.next-*/

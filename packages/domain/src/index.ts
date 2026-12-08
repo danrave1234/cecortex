@@ -11,3 +11,4 @@ export * from "./heard-speech.js";
 export * from "./cece-context.js";
 export * from "./ai-guard.js";
 export * from "./tenant-memory.js";
+export * from "./sign-in.js";

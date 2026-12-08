@@ -25,7 +25,7 @@ const ALLOWED_MODELS = new Set([
 const API_KEY_SHAPE = /^[A-Za-z0-9_-]{20,256}$/;
 
 export async function GET(request: Request) {
-  const access = authorizeCeceRequest(request, "config");
+  const access = await authorizeCeceRequest(request, "config");
   if (!access.ok) return access.response;
   return describeConfig();
 }
@@ -59,7 +59,7 @@ async function describeConfig() {
 }
 
 export async function POST(request: Request) {
-  const access = authorizeCeceRequest(request, "config");
+  const access = await authorizeCeceRequest(request, "config");
   if (!access.ok) return access.response;
   // Changing the provider key or the voice service is a developer action; a deployed server takes both from its environment.
   if (!isLocalDevelopment(request)) {
