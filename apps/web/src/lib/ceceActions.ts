@@ -31,6 +31,21 @@ export type CeceClientAction =
       to?: string;
       subject: string;
       body: string;
+      /** Set by the server: save it to Gmail drafts right away, as the person chose. */
+      autoSave?: boolean;
+    }
+  | {
+      /** An email to send from the person's Gmail: on their press, or after a countdown when they chose that. */
+      type: "send_email";
+      to: string;
+      subject: string;
+      body: string;
+      /** Set by the server: sends after a ten-second countdown with Undo, without a press. */
+      auto?: boolean;
+    }
+  | {
+      /** Stops every countdown on the cards, so nothing runs on its own. */
+      type: "cancel_pending";
     }
   | {
       /** A written answer too long to say aloud, shown in a card beside her. */
@@ -56,6 +71,8 @@ export type CeceClientAction =
       location?: string;
       attendees?: string[];
       description?: string;
+      /** Set by the server: added after a ten-second countdown with Undo, without a press. */
+      auto?: boolean;
     }
   | {
       /** Made by the server: a tool she used during the turn, such as reading the calendar. */

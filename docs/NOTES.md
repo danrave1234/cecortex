@@ -487,3 +487,18 @@ Not done:
   `https://cecortex.vercel.app/api/connections/facebook/callback` as a valid OAuth redirect URI.
   While the app is unpublished, only people with a role on the app can connect. Everyone else
   needs App Review and business verification first.
+
+## Acting without a press (2026-12-10)
+
+- Each person chooses in Connections → "When Cece acts" whether Cece may send emails, add
+  calendar events and save Gmail drafts without them pressing the button (`profiles.auto_actions`,
+  all off by default).
+- Sending and adding wait ten seconds, with a countdown bar and Undo on the card. Saying "stop" or
+  "cancel" stops every countdown without calling the model. Drafts save straight away.
+- The server decides when an action runs on its own (`decideAutoActions` in the chat route).
+  It never does when the turn read outside content (an email, a Facebook Page, a linked page),
+  and an email goes out on its own only to an address that appears in the person's own message,
+  notes or client memory. Otherwise the card waits for a press.
+- Sending needs the new `gmail.send` scope, so people already connected see "Connect again".
+  Cece sends at most 25 emails per person per day (`AUTO_SEND_DAILY_LIMIT`), counted on the
+  Google connection.

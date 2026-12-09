@@ -18,6 +18,8 @@ export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.compose",
+  // Sending on its own needs its own permission; drafts and reading work without it.
+  "https://www.googleapis.com/auth/gmail.send",
 ] as const;
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -456,11 +458,8 @@ function headerValue(value: string): string {
   return /^[\x20-\x7e]*$/.test(flat) ? flat : `=?UTF-8?B?${Buffer.from(flat, "utf8").toString("base64")}?=`;
 }
 
-export async function createGmailDraft(
-  userId: string,
-  tenantId: string,
-  draft: { to?: string; subject: string; body: string },
-): Promise<{ id: string; link: string }> {
+/** The raw RFC 2822 message Gmail takes, base64url. */
+function rawMessage(draft: { to?: string; subject: string; body: string }): string {
   const to = draft.to && /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(draft.to) ? draft.to : "";
   const raw = [
     ...(to ? [`To: ${to}`] : []),
@@ -471,9 +470,59 @@ export async function createGmailDraft(
     "",
     Buffer.from(draft.body, "utf8").toString("base64"),
   ].join("\r\n");
+  return Buffer.from(raw, "utf8").toString("base64url");
+}
+
+export class SendLimitReached extends Error {
+  constructor() {
+    super("send_limit");
+  }
+}
+
+/**
+ * Sends an email from the person's Gmail. Counted per day on their connection, so a runaway
+ * conversation cannot send more than `dailyLimit` emails.
+ */
+export async function sendGmail(
+  userId: string,
+  tenantId: string,
+  email: { to: string; subject: string; body: string },
+  dailyLimit: number,
+): Promise<{ id: string; link: string }> {
+  const row = await admin()
+    .from("user_connections")
+    .select("id, metadata")
+    .eq("user_id", userId)
+    .eq("tenant_id", tenantId)
+    .eq("provider", "google")
+    .maybeSingle();
+  if (!row.data) throw new GoogleNotConnected("not_connected");
+  const metadata = ((row.data as { metadata?: Record<string, unknown> }).metadata ?? {}) as {
+    sent?: { day?: string; count?: number };
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  const sentToday = metadata.sent?.day === today ? (metadata.sent.count ?? 0) : 0;
+  if (sentToday >= dailyLimit) throw new SendLimitReached();
+
+  const sent = await googleFetch<{ id: string; threadId?: string }>(userId, tenantId, `${GMAIL}/messages/send`, {
+    method: "POST",
+    body: JSON.stringify({ raw: rawMessage(email) }),
+  });
+  await admin()
+    .from("user_connections")
+    .update({ metadata: { ...metadata, sent: { day: today, count: sentToday + 1 } } })
+    .eq("id", (row.data as { id: string }).id);
+  return { id: sent.id, link: `https://mail.google.com/mail/u/0/#sent/${sent.threadId ?? sent.id}` };
+}
+
+export async function createGmailDraft(
+  userId: string,
+  tenantId: string,
+  draft: { to?: string; subject: string; body: string },
+): Promise<{ id: string; link: string }> {
   const created = await googleFetch<{ id: string; message?: { id: string } }>(userId, tenantId, `${GMAIL}/drafts`, {
     method: "POST",
-    body: JSON.stringify({ message: { raw: Buffer.from(raw, "utf8").toString("base64url") } }),
+    body: JSON.stringify({ message: { raw: rawMessage(draft) } }),
   });
   return { id: created.id, link: `https://mail.google.com/mail/u/0/#drafts?compose=${created.message?.id ?? ""}` };
 }

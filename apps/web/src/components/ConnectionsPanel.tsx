@@ -1,6 +1,92 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+interface AutoActions {
+  sendEmail: boolean;
+  addEvent: boolean;
+  saveDraft: boolean;
+}
+
+const AUTO_CHOICES: Array<{ key: keyof AutoActions; label: string; ask: string; auto: string }> = [
+  { key: "sendEmail", label: "Sending emails", ask: "Ask me", auto: "Send with 10s undo" },
+  { key: "addEvent", label: "Adding calendar events", ask: "Ask me", auto: "Add with 10s undo" },
+  { key: "saveDraft", label: "Saving email drafts to Gmail", ask: "Ask me", auto: "Save right away" },
+];
+
+/**
+ * What the person lets Cece do without pressing a button, for when they are away from the
+ * screen. Each still shows its card, and the timed ones can be stopped with Undo or "stop".
+ */
+function AutoActionsSettings({ tenantSlug, assistantName, enabled }: { tenantSlug: string; assistantName: string; enabled: boolean }) {
+  const [value, setValue] = useState<AutoActions | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(`/api/connections/settings?tenantId=${encodeURIComponent(tenantSlug)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<{ autoActions: AutoActions }>) : null))
+      .then((data) => {
+        if (!cancelled && data) setValue(data.autoActions);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantSlug]);
+
+  const choose = async (key: keyof AutoActions, on: boolean) => {
+    if (!value) return;
+    const previous = value;
+    setValue({ ...value, [key]: on });
+    setError(null);
+    try {
+      const res = await fetch("/api/connections/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId: tenantSlug, autoActions: { [key]: on } }),
+      });
+      if (!res.ok) throw new Error();
+      setValue(((await res.json()) as { autoActions: AutoActions }).autoActions);
+    } catch {
+      setValue(previous);
+      setError("That could not be saved. Try again.");
+    }
+  };
+
+  return (
+    <div className="drawer-group connection-row">
+      <div className="connection-head">
+        <strong>When {assistantName} acts</strong>
+      </div>
+      <p className="memory-drawer-note">
+        For when you are away from the screen. Every action still shows its card. {assistantName} always asks first when
+        an email, post or page she read suggested it, or when an address did not come from you. At most 25 emails a
+        day.
+      </p>
+      {!enabled ? <span className="note-when">Connect Google first.</span> : null}
+      {AUTO_CHOICES.map((choice) => (
+        <div key={choice.key} className="auto-choice">
+          <span className="note-when">{choice.label}</span>
+          <div className="segmented">
+            {([false, true] as const).map((on) => (
+              <button
+                key={String(on)}
+                type="button"
+                disabled={!enabled || !value}
+                data-active={(value?.[choice.key] ?? false) === on}
+                onClick={() => void choose(choice.key, on)}
+              >
+                {on ? choice.auto : choice.ask}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {error ? <span className="drawer-error">{error}</span> : null}
+    </div>
+  );
+}
 
 export interface ConnectionsState {
   google: {
@@ -94,7 +180,9 @@ export function ConnectionsPanel({
           </p>
           {status?.connected && status.email ? <span className="note-when">Signed in as {status.email}</span> : null}
           {status?.connected && !status.complete && status.status === "active" ? (
-            <span className="drawer-error">Some permissions were not allowed. Connect again and tick every box.</span>
+            <span className="drawer-error">
+              Some permissions are missing (sending email is new). Connect again and tick every box.
+            </span>
           ) : null}
           {!google.available ? (
             isAdmin ? (
@@ -168,6 +256,12 @@ export function ConnectionsPanel({
         </div>
       ) : null}
       {error ? <span className="drawer-error">{error}</span> : null}
+
+      <AutoActionsSettings
+        tenantSlug={tenantSlug}
+        assistantName={assistantName}
+        enabled={Boolean(status?.connected && status.status === "active")}
+      />
     </>
   );
 }

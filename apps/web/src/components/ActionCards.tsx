@@ -17,6 +17,15 @@ export type GoogleSave = { state: "idle" | "saving" | "saved" | "failed"; link?:
 export type ActionCard = { id: string; at: number } & (
   | { kind: "draft"; draftKind: DraftKind; to?: string; subject: string; body: string; gmail?: GoogleSave }
   | {
+      /** An email to send from Gmail; `countdownUntil` is set while it counts down to sending on its own. */
+      kind: "send";
+      to: string;
+      subject: string;
+      body: string;
+      countdownUntil?: number;
+      gmail: GoogleSave;
+    }
+  | {
       kind: "event";
       title: string;
       start: string;
@@ -25,6 +34,7 @@ export type ActionCard = { id: string; at: number } & (
       location?: string;
       attendees?: string[];
       description?: string;
+      countdownUntil?: number;
       calendar: GoogleSave;
     }
   | { kind: "tool"; tool: "calendar" | "gmail" | "facebook" | "other"; label: string; detail?: string; failed?: boolean }
@@ -37,15 +47,18 @@ export type ActionCard = { id: string; at: number } & (
 
 /** Cards that hold something the user will use; the rest are a log of what she did. */
 export function isDeliverable(card: ActionCard): boolean {
-  return card.kind === "draft" || card.kind === "answer" || card.kind === "note" || card.kind === "event";
+  return card.kind === "draft" || card.kind === "answer" || card.kind === "note" || card.kind === "event" || card.kind === "send";
 }
 
-/** What the cards can ask of a connected Google account; every call follows a press on a card. */
+/** What the cards can ask of a connected Google account: on a press, or when a countdown the person allowed ends. */
 export interface GoogleCardActions {
   /** null while the connection is being checked. */
   connected: boolean | null;
   addEvent: (card: Extract<ActionCard, { kind: "event" }>) => void;
   saveDraft: (card: Extract<ActionCard, { kind: "draft" }>) => void;
+  sendEmail: (card: Extract<ActionCard, { kind: "send" }>) => void;
+  /** Stops a card's countdown; it then waits for a press like any other. */
+  cancelCountdown: (id: string) => void;
   openConnections: () => void;
 }
 
@@ -78,6 +91,8 @@ export function cardForAction(action: CeceClientAction): ActionCard | null {
       return { ...base, kind: "note", title: action.title, body: action.body, saved: !action.failed && Boolean(action.noteId) };
     case "read_page":
       return { ...base, kind: "page", url: action.url, ok: action.ok, title: action.title, reason: action.reason };
+    case "send_email":
+      return { ...base, kind: "send", to: action.to, subject: action.subject, body: action.body, gmail: { state: "idle" } };
     case "propose_event":
       return {
         ...base,
@@ -121,6 +136,8 @@ function cardLabel(card: ActionCard): string {
       return "Done";
     case "event":
       return card.calendar.state === "saved" ? "Added to Google Calendar" : "Event to add";
+    case "send":
+      return card.gmail.state === "saved" ? "Sent" : card.countdownUntil ? "Sending soon" : "Email to send";
     case "tool":
       return card.tool === "calendar"
         ? "Google Calendar"
@@ -169,6 +186,8 @@ function cardTitle(card: ActionCard): string {
       return card.label;
     case "event":
       return `${card.title} · ${eventWhen(card)}`;
+    case "send":
+      return `${card.subject || "Email"} · to ${card.to}`;
   }
 }
 
@@ -188,6 +207,8 @@ export function cardText(card: ActionCard): string {
       return card.detail ? `${card.label}: ${card.detail}` : card.label;
     case "event":
       return [card.title, eventWhen(card), card.location].filter(Boolean).join("\n");
+    case "send":
+      return card.subject ? `Subject: ${card.subject}\n\n${card.body}` : card.body;
   }
 }
 
@@ -212,6 +233,23 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+/** The bar that empties while an action counts down to running on its own, with Undo. */
+function Countdown({ until, verb, onUndo }: { until: number; verb: string; onUndo: () => void }) {
+  const [now] = useState(() => Date.now());
+  const remaining = Math.max(0, until - now);
+  return (
+    <div className="action-card-countdown" role="timer">
+      <span className="action-card-countdown-bar" style={{ animationDuration: `${remaining}ms` }} />
+      <span className="action-card-countdown-text">
+        {verb} in {Math.ceil(remaining / 1000)} seconds. Say &ldquo;stop&rdquo; or
+      </span>
+      <button type="button" className="action-card-btn action-card-btn-primary" onClick={onUndo}>
+        Undo
+      </button>
+    </div>
+  );
+}
+
 function mailtoFor(card: Extract<ActionCard, { kind: "draft" }>): string {
   return `mailto:${encodeURIComponent(card.to ?? "")}?subject=${encodeURIComponent(card.subject)}&body=${encodeURIComponent(card.body)}`;
 }
@@ -233,7 +271,33 @@ function CardButtons({
   const expandable = card.kind === "draft" || card.kind === "answer" || card.kind === "note";
   return (
     <div className="action-card-buttons">
-      {card.kind === "event" && google ? (
+      {card.kind === "send" && google ? (
+        card.countdownUntil && card.gmail.state === "idle" ? (
+          <Countdown until={card.countdownUntil} verb="Sending" onUndo={() => google.cancelCountdown(card.id)} />
+        ) : card.gmail.state === "saved" ? (
+          card.gmail.link ? (
+            <a className="action-card-btn" href={card.gmail.link} target="_blank" rel="noopener noreferrer">
+              Open in Gmail ↗
+            </a>
+          ) : null
+        ) : google.connected === false ? (
+          <button type="button" className="action-card-btn action-card-btn-primary" onClick={google.openConnections}>
+            Connect Google to send it
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="action-card-btn action-card-btn-primary"
+            disabled={card.gmail.state === "saving" || google.connected === null}
+            onClick={() => google.sendEmail(card)}
+          >
+            {card.gmail.state === "saving" ? "Sending…" : card.gmail.state === "failed" ? "Try sending again" : "Send"}
+          </button>
+        )
+      ) : null}
+      {card.kind === "event" && google && card.countdownUntil && card.calendar.state === "idle" ? (
+        <Countdown until={card.countdownUntil} verb="Adding" onUndo={() => google.cancelCountdown(card.id)} />
+      ) : card.kind === "event" && google ? (
         card.calendar.state === "saved" ? (
           card.calendar.link ? (
             <a className="action-card-btn action-card-btn-primary" href={card.calendar.link} target="_blank" rel="noopener noreferrer">
@@ -271,7 +335,7 @@ function CardButtons({
           </button>
         )
       ) : null}
-      {card.kind === "draft" || card.kind === "answer" || (card.kind === "note" && card.body) ? (
+      {card.kind === "draft" || card.kind === "answer" || (card.kind === "send" && card.gmail.state !== "saved") || (card.kind === "note" && card.body) ? (
         <CopyButton text={cardText(card)} />
       ) : null}
       {card.kind === "draft" && card.draftKind === "email" ? (
@@ -351,6 +415,28 @@ export function ActionCardContent({
           <h3 className="action-card-title">{card.ok ? card.title || hostOf(card.url) : hostOf(card.url)}</h3>
           <p className="action-card-hint">{card.ok ? hostOf(card.url) : card.reason}</p>
         </>
+      ) : card.kind === "send" ? (
+        <>
+          <dl className="action-card-facts">
+            <div>
+              <dt>To</dt>
+              <dd>{card.to}</dd>
+            </div>
+          </dl>
+          {card.subject ? <h3 className="action-card-title">{card.subject}</h3> : null}
+          <div className="action-card-body" data-full={full ? "true" : undefined}>
+            {card.body}
+          </div>
+          <p className="action-card-hint">
+            {card.gmail.state === "saved"
+              ? "Sent from your Gmail."
+              : card.gmail.state === "failed"
+                ? card.gmail.error ?? "It could not be sent."
+                : card.countdownUntil
+                  ? "You let Cece send emails on her own. Undo stops it."
+                  : "Nothing is sent until you press Send."}
+          </p>
+        </>
       ) : card.kind === "event" ? (
         <>
           <h3 className="action-card-title">{card.title}</h3>
@@ -410,16 +496,21 @@ const DONE_MOMENT_MS = 1700;
 
 /** True once the person's approval went through: the event is on the calendar, the draft is in Gmail. */
 function isDone(card: ActionCard): boolean {
-  return (card.kind === "event" && card.calendar.state === "saved") || (card.kind === "draft" && card.gmail?.state === "saved");
+  return (
+    (card.kind === "event" && card.calendar.state === "saved") ||
+    (card.kind === "draft" && card.gmail?.state === "saved") ||
+    (card.kind === "send" && card.gmail.state === "saved")
+  );
 }
 
 function doneLabel(card: ActionCard): string {
-  return card.kind === "event" ? "Added to Calendar" : card.kind === "draft" ? "Saved to Gmail drafts" : "Done";
+  return card.kind === "event" ? "Added to Calendar" : card.kind === "draft" ? "Saved to Gmail drafts" : card.kind === "send" ? "Sent" : "Done";
 }
 
 function doneLink(card: ActionCard): string | null {
   if (card.kind === "event") return card.calendar.link ?? null;
   if (card.kind === "draft") return card.gmail?.link ?? "https://mail.google.com/mail/u/0/#drafts";
+  if (card.kind === "send") return card.gmail.link ?? null;
   return null;
 }
 
@@ -428,7 +519,7 @@ function doneLink(card: ActionCard): string | null {
  * a calendar page drops in for an event, then a tick draws and the words rise into view.
  */
 function DoneMoment({ card }: { card: ActionCard }) {
-  const email = card.kind === "draft";
+  const email = card.kind === "draft" || card.kind === "send";
   return (
     <div className="done-moment" data-kind={email ? "email" : "event"} role="status">
       <svg className="done-moment-art" viewBox="0 0 64 64" aria-hidden="true">
@@ -446,7 +537,9 @@ function DoneMoment({ card }: { card: ActionCard }) {
         <circle className="done-moment-ring" cx="32" cy="32" r="22" />
         <path className="done-moment-tick" d="M22 33 L29 40 L43 25" />
       </svg>
-      <span className="done-moment-label">{email ? "Saved to your Gmail drafts" : "Added to your calendar"}</span>
+      <span className="done-moment-label">
+        {card.kind === "send" ? `Sent to ${card.to}` : email ? "Saved to your Gmail drafts" : "Added to your calendar"}
+      </span>
     </div>
   );
 }

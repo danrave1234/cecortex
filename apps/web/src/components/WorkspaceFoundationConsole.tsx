@@ -130,6 +130,9 @@ interface EphemeralBanner {
   url?: string;
 }
 
+/** How long an action the person lets run on its own waits, with Undo, before it runs. */
+const AUTO_ACTION_DELAY_MS = 10_000;
+
 const BRAND_SWATCHES: Array<{
   name: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber";
   primary: string;
@@ -520,7 +523,30 @@ export function WorkspaceFoundationConsole({
   const googleError = (code: unknown): string =>
     code === "google_expired" || code === "google_not_connected"
       ? "Google needs connecting again, in Connections."
-      : "Google could not be reached. Try again.";
+      : code === "send_limit"
+        ? "Today's limit for emails Cece sends is reached. Send it from Gmail, or try tomorrow."
+        : "Google could not be reached. Try again.";
+
+  // Countdowns for actions the person lets run on their own: one timer per card.
+  const countdownTimers = useRef(new Map<string, number>());
+  const cardsRef = useRef<ActionCard[]>([]);
+  useEffect(() => {
+    cardsRef.current = cards;
+  }, [cards]);
+  useEffect(() => {
+    const timers = countdownTimers.current;
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, []);
+
+  const cancelCountdown = useCallback(
+    (id: string) => {
+      const timer = countdownTimers.current.get(id);
+      if (timer) window.clearTimeout(timer);
+      countdownTimers.current.delete(id);
+      updateCard(id, (c) => (c.kind === "send" || c.kind === "event" ? { ...c, countdownUntil: undefined } : c));
+    },
+    [updateCard],
+  );
 
   const googleActions: GoogleCardActions = useMemo(
     () => ({
@@ -553,6 +579,24 @@ export function WorkspaceFoundationConsole({
           })
           .catch((err: unknown) => setState({ state: "failed", error: err instanceof Error ? err.message : undefined }));
       },
+      cancelCountdown,
+      sendEmail: (card) => {
+        countdownTimers.current.delete(card.id);
+        const setState = (gmail: Extract<ActionCard, { kind: "send" }>["gmail"]) =>
+          updateCard(card.id, (c) => (c.kind === "send" ? { ...c, gmail, countdownUntil: undefined } : c));
+        setState({ state: "saving" });
+        void fetch("/api/connections/google/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tenantId: activeWorkspace.tenant.slug, to: card.to, subject: card.subject, body: card.body }),
+        })
+          .then(async (res) => {
+            const data = (await res.json().catch(() => ({}))) as { sent?: { link?: string }; error?: string };
+            if (!res.ok) throw new Error(googleError(data.error));
+            setState({ state: "saved", link: data.sent?.link });
+          })
+          .catch((err: unknown) => setState({ state: "failed", error: err instanceof Error ? err.message : undefined }));
+      },
       saveDraft: (card) => {
         const setState = (gmail: NonNullable<Extract<ActionCard, { kind: "draft" }>["gmail"]>) =>
           updateCard(card.id, (c) => (c.kind === "draft" ? { ...c, gmail } : c));
@@ -570,8 +614,25 @@ export function WorkspaceFoundationConsole({
           .catch((err: unknown) => setState({ state: "failed", error: err instanceof Error ? err.message : undefined }));
       },
     }),
-    [activeWorkspace.tenant.slug, connections, updateCard],
+    [activeWorkspace.tenant.slug, cancelCountdown, connections, updateCard],
   );
+  const googleActionsRef = useRef(googleActions);
+  useEffect(() => {
+    googleActionsRef.current = googleActions;
+  }, [googleActions]);
+
+  /** Starts a card's countdown; when it ends without Undo, the action runs as if pressed. */
+  const startCountdown = useCallback((card: Extract<ActionCard, { kind: "send" | "event" }>) => {
+    const timer = window.setTimeout(() => {
+      countdownTimers.current.delete(card.id);
+      const latest = cardsRef.current.find((c) => c.id === card.id);
+      // Closed, undone or already done: nothing runs.
+      if (!latest || !("countdownUntil" in latest) || !latest.countdownUntil) return;
+      if (latest.kind === "send" && latest.gmail.state === "idle") googleActionsRef.current.sendEmail(latest);
+      if (latest.kind === "event" && latest.calendar.state === "idle") googleActionsRef.current.addEvent(latest);
+    }, AUTO_ACTION_DELAY_MS);
+    countdownTimers.current.set(card.id, timer);
+  }, []);
 
   const expandCard = useCallback((card: ActionCard) => {
     setExpandedCard(card);
@@ -872,15 +933,44 @@ export function WorkspaceFoundationConsole({
             if (action.proactiveCalls !== undefined) addActivity(action.proactiveCalls ? "Calls from me on" : "Calls from me off");
             break;
 
-          case "show_draft":
           case "show_answer":
           case "read_page":
-          case "propose_event":
           case "used_tool": {
             const card = cardForAction(action);
             if (card) addCard(card);
             break;
           }
+
+          case "show_draft": {
+            const card = cardForAction(action);
+            if (!card) break;
+            addCard(card);
+            // Saving a draft sends nothing, so when they chose it, it happens straight away.
+            if (action.autoSave && card.kind === "draft") googleActionsRef.current.saveDraft(card);
+            break;
+          }
+
+          case "send_email":
+          case "propose_event": {
+            const card = cardForAction(action);
+            if (!card || (card.kind !== "send" && card.kind !== "event")) break;
+            if (action.auto) {
+              const counting = { ...card, countdownUntil: Date.now() + AUTO_ACTION_DELAY_MS };
+              addCard(counting);
+              startCountdown(counting);
+            } else {
+              addCard(card);
+            }
+            break;
+          }
+
+          case "cancel_pending":
+            countdownTimers.current.forEach((t) => window.clearTimeout(t));
+            countdownTimers.current.clear();
+            setCards((prev) =>
+              prev.map((c) => ((c.kind === "send" || c.kind === "event") && c.countdownUntil ? { ...c, countdownUntil: undefined } : c)),
+            );
+            break;
 
           case "close_cards":
             setCards((prev) =>
@@ -930,6 +1020,7 @@ export function WorkspaceFoundationConsole({
     [
       addActivity,
       addCard,
+      startCountdown,
       applyTheme,
       saveWorkspacePatch,
       updateActiveWorkspace,

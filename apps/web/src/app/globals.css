@@ -977,6 +977,45 @@ input:focus-visible {
   cursor: pointer;
 }
 
+/* An action counting down to running on its own; the bar empties, Undo stops it. */
+.action-card-countdown {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding-top: 10px;
+}
+
+.action-card-countdown-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 100%;
+  border-radius: 3px;
+  background: var(--cecortex-accent, var(--ink));
+  transform-origin: left center;
+  animation-name: countdown-empty;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.action-card-countdown-text {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+@keyframes countdown-empty {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
 /* An approved card: the done moment plays over it, then it shrinks to one line. */
 .action-card {
   position: relative;
@@ -1159,6 +1198,12 @@ input:focus-visible {
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 14px;
+}
+
+.auto-choice {
+  display: grid;
+  gap: 6px;
+  padding-top: 6px;
 }
 
 .connection-row[aria-disabled="true"] {

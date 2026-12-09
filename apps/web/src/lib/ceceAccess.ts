@@ -247,6 +247,17 @@ export function guardActions(actions: readonly CeceClientAction[]): CeceClientAc
       case "used_tool":
         // Only the server makes these, from the tools it ran; one from the model is dropped.
         break;
+      case "send_email": {
+        // Only one plain address, and never "auto" from the model: the server decides that.
+        const to = clampText(action.to, 254);
+        const body = typeof action.body === "string" ? action.body.trim().slice(0, 8000) : "";
+        if (!/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(to) || !body) break;
+        guarded.push({ type: "send_email", to, subject: clampText(action.subject, 200), body });
+        break;
+      }
+      case "cancel_pending":
+        guarded.push({ type: "cancel_pending" });
+        break;
       case "propose_event": {
         const title = clampText(action.title, 200);
         const okTime = (v: unknown) =>

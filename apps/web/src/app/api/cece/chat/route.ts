@@ -18,6 +18,7 @@ import { facebookSetupMissing, facebookStatus } from "../../../../lib/connection
 import { FACEBOOK_TOOLS, isFacebookTool, runFacebookTool } from "../../../../lib/connections/facebookTools";
 import { GOOGLE_TOOLS, MAX_TOOL_ROUNDS, runGoogleTool, type ToolCall } from "../../../../lib/connections/googleTools";
 import { isTimeZone } from "../../../../lib/connections/routes";
+import { AutoActions, isTrustedRecipient, readAutoActions } from "../../../../lib/autoActions";
 import { readLinkedPages } from "../../../../lib/pageReader";
 import { createNote, listNotes, type WorkspaceNote } from "../../../../lib/workspaceNotes";
 import {
@@ -67,7 +68,9 @@ interface RawSchemaAction {
     | "show_answer"
     | "save_note"
     | "close_cards"
-    | "propose_event";
+    | "propose_event"
+    | "send_email"
+    | "cancel_pending";
   theme: "daylight" | "evening" | null;
   look: LookId | null;
   palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber" | null;
@@ -183,6 +186,14 @@ function normalizeSchemaActions(raw: RawSchemaAction[], timeZone = "UTC"): CeceC
         break;
       case "close_cards":
         actions.push({ type: "close_cards", which: item.closeWhich ?? "all" });
+        break;
+      case "send_email":
+        if (item.draftTo && item.draftBody) {
+          actions.push({ type: "send_email", to: item.draftTo, subject: item.draftSubject ?? "", body: item.draftBody });
+        }
+        break;
+      case "cancel_pending":
+        actions.push({ type: "cancel_pending" });
         break;
       case "propose_event":
         if (item.eventTitle && item.eventStart && item.eventEnd) {
@@ -332,6 +343,11 @@ function matchLocalIntent(
   memories: ClientMemoryFact[],
 ): CeceChatTurnResponse | null {
   const lower = message.trim().toLowerCase();
+
+  // "Stop", "cancel", "don't send": stops every countdown at once, with no model in the way.
+  if (/^(?:hey\s+cece[,\s]+)?(?:stop|cancel|wait|undo|hold on|don'?t send(?: it)?|do not send(?: it)?|cancel (?:it|that|the email|sending))[.!]?$/i.test(message.trim())) {
+    return localTurn("Stopped.", [{ type: "cancel_pending" }]);
+  }
 
   // "Close those", "clear the screen": tidying the cards beside her needs no model.
   if (
@@ -514,6 +530,8 @@ const RESPONSE_JSON_SCHEMA = {
                 "save_note",
                 "close_cards",
                 "propose_event",
+                "send_email",
+                "cancel_pending",
               ],
             },
             theme: { type: ["string", "null"], enum: ["daylight", "evening", null] },
@@ -677,6 +695,26 @@ function speakable(text: unknown): string {
   return end > TURN_LIMITS.speechChars / 3 ? cut.slice(0, end + 1) : clampText(full, TURN_LIMITS.speechChars);
 }
 
+/**
+ * Marks which actions may run without a press. Only what the person turned on, only with Google
+ * connected, never when the turn read outside content that could have asked for it, and an
+ * email only to an address that came from the person themself.
+ */
+function decideAutoActions(
+  actions: CeceClientAction[],
+  ctx: { googleOn: boolean; choice: AutoActions; readOutside: boolean; trustedText: string[] },
+): CeceClientAction[] {
+  const allowed = ctx.googleOn && !ctx.readOutside;
+  return actions.map((a) => {
+    if (a.type === "send_email") {
+      return { ...a, auto: allowed && ctx.choice.sendEmail && isTrustedRecipient(a.to, ctx.trustedText) };
+    }
+    if (a.type === "propose_event") return { ...a, auto: allowed && ctx.choice.addEvent };
+    if (a.type === "show_draft" && a.kind === "email") return { ...a, autoSave: allowed && ctx.choice.saveDraft };
+    return a;
+  });
+}
+
 /** The user's date and time with their offset, e.g. "Thursday 10 December 2026 at 09:40, Asia/Manila (UTC+08:00)". */
 function localNow(timeZone: string): string {
   const now = new Date();
@@ -770,7 +808,7 @@ export async function POST(request: Request) {
   const cfg = getCeceServerConfig();
   // The person's own time zone, so "tomorrow at three" means their tomorrow.
   const timeZone = isTimeZone(raw.timeZone) ? raw.timeZone : "Asia/Manila";
-  const [memories, allowance, settings, userRole, recentNotes, pages, google, facebook] = await Promise.all([
+  const [memories, allowance, settings, userRole, recentNotes, pages, google, facebook, autoActions] = await Promise.all([
     listClientMemories(tenantId),
     loadAssistantAllowance(workspace, access),
     readWorkspaceSettings(tenantId),
@@ -787,6 +825,8 @@ export async function POST(request: Request) {
     facebookSetupMissing().length === 0
       ? facebookStatus(access.user.userId, tenantId).catch(() => null)
       : Promise.resolve(null),
+    // What they let her do without a press.
+    readAutoActions(access.user.userId),
   ]);
   const googleOn = google?.connected === true && google.status === "active";
   const facebookOn = facebook?.connected === true && facebook.status === "active" && facebook.pages.length > 0;
@@ -856,7 +896,7 @@ export async function POST(request: Request) {
     userRole,
     businessProfile: settings.businessProfile,
     assistantPurpose: settings.assistantPurpose,
-  }, { notes: recentNotes, pages, now: localNow(timeZone), google: googleOn ? { email: google?.email ?? null } : null, facebook: facebookOn ? { pages: facebook!.pages.map((p) => p.name) } : null });
+  }, { notes: recentNotes, pages, now: localNow(timeZone), google: googleOn ? { email: google?.email ?? null, autoSend: autoActions.sendEmail, autoEvent: autoActions.addEvent } : null, facebook: facebookOn ? { pages: facebook!.pages.map((p) => p.name) } : null });
 
   // Stable prefix first so the provider's prompt cache can reuse it across turns.
   const messages = [
@@ -1049,7 +1089,14 @@ export async function POST(request: Request) {
       // open or search an address that carries its contents out.
       (a) => !(emailWasRead && a.type === "browser_action" && ["open_url", "web_search", "google_maps", "copy_clipboard"].includes(a.operation)),
     );
-    const actions = [...pageActions, ...toolCards, ...(await applyNoteActions(tenantId, userId, modelActions))];
+    const decided = decideAutoActions(modelActions, {
+      googleOn,
+      choice: autoActions,
+      // Anything read from outside this turn (email, a Page, a web page) means she asks first.
+      readOutside: emailWasRead || pages.length > 0,
+      trustedText: [message, ...memories.map((m) => m.fact), ...recentNotes.map((n) => `${n.title} ${n.body}`)],
+    });
+    const actions = [...pageActions, ...toolCards, ...(await applyNoteActions(tenantId, userId, decided))];
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "assistant_inferred");
 
     const turn: CeceChatTurnResponse = {

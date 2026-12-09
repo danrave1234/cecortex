@@ -56,9 +56,11 @@ export default function PrivacyPage() {
       <p>
         If you connect your Google account in Connections, Cece can read your Google Calendar events and your Gmail
         messages when you ask her about your schedule or email, add a calendar event when you press Add on its card,
-        and save an email draft to Gmail when you press the button on the draft. She never sends email or deletes
-        anything. We ask Google for these permissions: view and edit events on your calendars, read your email, and
-        manage drafts.
+        save an email draft to Gmail, and send an email you asked for when you press Send. If you turn it on in
+        Connections, she can send emails, add events or save drafts without the press, after a ten-second countdown
+        you can stop; she never does that for something suggested by an email or page she read. She never deletes
+        anything. We ask Google for these permissions: view and edit events on your calendars, read your email,
+        manage drafts, and send email.
       </p>
       <ul>
         <li>
