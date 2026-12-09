@@ -411,3 +411,15 @@ Not done:
 - Customers see where credits go in the Credits drawer (click the credits pill): balance, this
   month by kind (replies, premium voice, listening, "Hey Cece" checks, streaming), recent activity
   and top-ups (`/api/cece/usage`). "Hey Cece" checks are labelled `web_wake` in usage_ledger.
+
+## Decision pending: OpenAI data sharing and the privacy policy (noted 2026-12-10)
+
+- The OpenAI organization is enrolled in complimentary daily tokens, with "Share inputs and
+  outputs with OpenAI" enabled for all projects. Chat models cost $0.00 so far (Dec 3-9: $0.14
+  total, all of it the old OpenAI voice and transcription).
+- In exchange OpenAI may use that traffic, including customers' conversations with Cece, to
+  improve and train its models. `/privacy` currently says providers process data only to provide
+  their service, which is not accurate while sharing is on.
+- To decide later: (a) keep sharing and say so in `/privacy` and at sign-up, or (b) move customer
+  traffic to a project that does not share (customer replies then billed normally) and keep the
+  free tokens for testing.
