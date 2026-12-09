@@ -1,0 +1,85 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { LEGAL_CONTACT, LegalPage } from "../../components/legal/LegalPage";
+
+export const metadata: Metadata = { title: "Privacy policy | CeCortex" };
+
+/** What CeCortex collects, why, who processes it, and how to have it deleted. */
+export default function PrivacyPage() {
+  return (
+    <LegalPage title="Privacy policy">
+      <p>
+        CeCortex runs Cece, a voice assistant for businesses. This page explains what we collect when you use
+        cecortex.vercel.app, what we use it for, and the choices you have.
+      </p>
+
+      <h2>What we collect</h2>
+      <ul>
+        <li>
+          <b>Your account:</b> your name, email address and, if you choose one, a username. If you sign in with Google
+          or Facebook, we receive your name and email address from them. Passwords are stored only as a secure hash by
+          our sign-in provider.
+        </li>
+        <li>
+          <b>Your workspace:</b> your business name, what you tell us your business does, what you use Cece for, your
+          role, and your settings such as her name, voice and look.
+        </li>
+        <li>
+          <b>What you say to Cece:</b> the text of your requests and her replies, and the notes she saves when you ask
+          her to remember something.
+        </li>
+        <li>
+          <b>Your voice:</b> when you talk to Cece, short recordings of your speech are sent for transcription. We do
+          not keep the recordings; we keep only the text.
+        </li>
+        <li>
+          <b>Usage:</b> how many replies, seconds of listening and characters of speech your workspace has used, so we
+          can apply your plan&apos;s limits and see what the service costs.
+        </li>
+      </ul>
+
+      <h2>How we use it</h2>
+      <p>
+        To run Cece for your business: to answer you, remember what you ask her to, speak her replies, keep your
+        workspace private to its members, apply your plan, and keep the service secure. We do not sell your
+        information, and we do not use it for advertising.
+      </p>
+
+      <h2>Who processes it for us</h2>
+      <ul>
+        <li>Supabase stores accounts, workspaces, notes and usage, in Singapore.</li>
+        <li>Vercel hosts the website and the server code that runs Cece.</li>
+        <li>OpenAI writes Cece&apos;s replies, and may transcribe speech and speak replies.</li>
+        <li>ElevenLabs may transcribe speech and speak replies, depending on your voice and listening settings.</li>
+        <li>Google and Facebook, only if you choose to sign in with them.</li>
+      </ul>
+      <p>These providers process the information only to provide their service to us.</p>
+
+      <h2>Cookies and storage</h2>
+      <p>
+        We use cookies only to keep you signed in. Your browser also remembers a few display choices, such as Cece&apos;s
+        look on the homepage. We use no advertising or tracking cookies.
+      </p>
+
+      <h2>How long we keep it</h2>
+      <p>
+        For as long as your account exists. You can ask Cece to forget any note at any time. When you delete your
+        account, we delete your account, workspace and notes; usage records may be kept for up to 12 months for
+        billing and security.
+      </p>
+
+      <h2>Your choices</h2>
+      <p>
+        You can see and change your notes and settings in the app. To get a copy of your data, correct it, or delete
+        your account, email <a href={`mailto:${LEGAL_CONTACT}`}>{LEGAL_CONTACT}</a> or follow the steps on the{" "}
+        <Link href="/data-deletion">data deletion page</Link>. We answer within 30 days.
+      </p>
+
+      <h2>Children</h2>
+      <p>CeCortex is for businesses and is not meant for anyone under 18.</p>
+
+      <h2>Changes</h2>
+      <p>If we change this policy, we update the date above and, for important changes, tell account holders by email.</p>
+    </LegalPage>
+  );
+}

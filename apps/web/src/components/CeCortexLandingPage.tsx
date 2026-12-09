@@ -865,7 +865,7 @@ export function CeCortexLandingPage() {
           </div>
         </section>
         <footer className="ccx-solid ccx-foot">
-          <div className="ccx-wrap"><span>CeCortex</span><a href={MAIL}>danravekeh123@gmail.com</a></div>
+          <div className="ccx-wrap"><span>CeCortex</span><span className="ccx-foot-links"><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><a href={MAIL}>danravekeh123@gmail.com</a></span></div>
           <span className="ccx-wordmark" aria-hidden="true" data-in="up">CECORTEX</span>
         </footer>
       </main>

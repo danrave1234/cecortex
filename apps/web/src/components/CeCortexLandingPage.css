@@ -363,3 +363,5 @@
   .ccx-lane [aria-hidden]{display:none}
   .ccx-panel{transition:none}
 }
+
+.ccx-foot-links{display:inline-flex;gap:18px;flex-wrap:wrap}

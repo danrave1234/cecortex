@@ -355,6 +355,9 @@ export function SignInPanel({
           </>
         )}
       </p>
+      <p className="auth-fine">
+        By continuing you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy policy</a>.
+      </p>
     </div>
   );
 }
