@@ -96,7 +96,7 @@ None of this was done from here. Each step needs your own accounts.
 
 ### 1. Database
 
-Apply `supabase/migrations/20261210000500_cece_calls.sql` to the Supabase project. It adds
+Apply `supabase/migrations/20261210000600_cece_calls.sql` to the Supabase project. It adds
 `push_devices` and `cece_calls`, readable only by the service role.
 
 ### 2. Firebase (Android ringing)
