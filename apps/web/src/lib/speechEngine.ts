@@ -1084,6 +1084,7 @@ class CeceSpeechController {
             const uploadClip = async (): Promise<string> => {
               const fd = new FormData();
               fd.append("file", encode16kWavBlob(downsampleTo16kPcm(capturedChunks, ctx.sampleRate)), "wake.wav");
+              fd.append("purpose", "wake");
               const res = await fetch("/api/cece/transcribe", {
                 method: "POST",
                 body: this.withWorkspace(fd),

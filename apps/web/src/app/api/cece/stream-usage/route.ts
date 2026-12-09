@@ -1,4 +1,4 @@
-import { SERVER_LISTENING_USD_MICROS_PER_SECOND } from "@cecortex/domain";
+import { STREAMING_LISTENING_USD_MICROS_PER_SECOND } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import { recordAssistantUsage } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, resolveWorkspace, unknownWorkspaceResponse } from "../../../../lib/ceceAccess";
@@ -34,8 +34,7 @@ export async function POST(request: Request) {
     provider: "elevenlabs",
     model: "scribe_v2_realtime",
     quantity: seconds,
-    // The same rough per-second estimate as other listening, until ElevenLabs' realtime rate is confirmed.
-    estimatedCostUsdMicros: seconds * SERVER_LISTENING_USD_MICROS_PER_SECOND,
+    estimatedCostUsdMicros: seconds * STREAMING_LISTENING_USD_MICROS_PER_SECOND,
     source: "web_voice",
   });
   return NextResponse.json({ recorded: seconds });

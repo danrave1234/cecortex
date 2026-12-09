@@ -99,6 +99,15 @@ type WorkspaceSettingsPatch = {
   listeningEngine?: "standard" | "streaming";
 };
 
+interface UsageView {
+  balance: number | null;
+  granted: number | null;
+  unlimited: boolean;
+  thisMonth: Array<{ kind: string; label: string; credits: number }>;
+  recent: Array<{ at: string; label: string; detail: string; credits: number }>;
+  topUps: Array<{ at: string; credits: number; reason: string }>;
+}
+
 interface EphemeralBanner {
   id: number;
   label: string;
@@ -159,11 +168,14 @@ export function WorkspaceFoundationConsole({
   const [workspaces, setWorkspaces] =
     useState<WorkspaceSnapshot[]>(initialWorkspaces);
   const [creditsLeft, setCreditsLeft] = useState<number | null>(credits?.balance ?? null);
+  // Where the credits went, read when the usage drawer opens.
+  const [usageView, setUsageView] = useState<UsageView | null>(null);
+  const [usageError, setUsageError] = useState<string | null>(null);
   const [surface, setSurface] = useState<SurfaceMode>("evening");
   const [muted, setMuted] = useState(false);
 
   const [activeDrawer, setActiveDrawer] = useState<
-    "none" | "settings" | "voice" | "memory" | "draft"
+    "none" | "settings" | "voice" | "memory" | "draft" | "usage"
   >("none");
   // The last draft Cece wrote: shown beside her, never sent by her.
   const [draft, setDraft] = useState<{ to?: string; subject: string; body: string } | null>(null);
@@ -516,6 +528,29 @@ export function WorkspaceFoundationConsole({
     },
     [assistantName],
   );
+
+  useEffect(() => {
+    if (activeDrawer !== "usage") return;
+    let cancelled = false;
+    setUsageError(null);
+    void fetch(`/api/cece/usage?tenantId=${encodeURIComponent(activeWorkspace.tenant.slug)}`, { cache: "no-store" })
+      .then(async (res) => {
+        const data = (await res.json()) as UsageView & { error?: string };
+        if (cancelled) return;
+        if (!res.ok) {
+          setUsageError(data.error ?? "Usage could not be read.");
+          return;
+        }
+        setUsageView(data);
+        if (typeof data.balance === "number") setCreditsLeft(data.balance);
+      })
+      .catch(() => {
+        if (!cancelled) setUsageError("Usage could not be read.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDrawer, activeWorkspace.tenant.slug]);
 
   const saveWorkspacePatch = useCallback(
     async (patch: WorkspaceSettingsPatch) => {
@@ -1202,13 +1237,15 @@ export function WorkspaceFoundationConsole({
           {viewer ? (
             <>
               {creditsLeft !== null ? (
-                <span
+                <button
+                  type="button"
                   className="home-back-pill trial-pill"
-                  data-low={creditsLeft <= 5 ? "true" : undefined}
-                  title="One credit is one peso of usage: replies, the ElevenLabs voice and listening. Free voices, settings and notes use none."
+                  data-low={creditsLeft <= 5 && !viewer.isAdmin ? "true" : undefined}
+                  title="See where your credits go"
+                  onClick={() => setActiveDrawer("usage")}
                 >
                   Credits · ₱{Math.max(0, creditsLeft).toFixed(2)} left
-                </span>
+                </button>
               ) : null}
               {viewer.isAdmin ? (
                 <Link href="/admin" className="home-back-pill admin-switch-pill" title="Switch to the admin dashboard">
@@ -1398,6 +1435,8 @@ export function WorkspaceFoundationConsole({
               aria-label={
                 activeDrawer === "draft"
                   ? "Draft"
+                  : activeDrawer === "usage"
+                  ? "Credits and usage"
                   : activeDrawer === "voice"
                   ? "Voice settings"
                   : activeDrawer === "memory"
@@ -1414,6 +1453,8 @@ export function WorkspaceFoundationConsole({
                 <strong>
                   {activeDrawer === "draft"
                     ? "Draft"
+                    : activeDrawer === "usage"
+                    ? "Credits"
                     : activeDrawer === "voice"
                     ? workspaceSettings?.canChangeModel
                       ? "Voice & AI"
@@ -1433,7 +1474,85 @@ export function WorkspaceFoundationConsole({
               </div>
 
               <div className="drawer-body">
-                {activeDrawer === "draft" && draft ? (
+                {activeDrawer === "usage" ? (
+                  <div className="usage-view">
+                    {usageError ? <span className="drawer-error">{usageError}</span> : null}
+                    {!usageView && !usageError ? <p className="memory-drawer-note">Loading…</p> : null}
+                    {usageView ? (
+                      <>
+                        <div className="usage-balance">
+                          <span className="drawer-label">Credits left</span>
+                          <strong>₱{Math.max(0, usageView.balance ?? 0).toFixed(2)}</strong>
+                          <small>
+                            {usageView.unlimited
+                              ? "Admin account: no limit, usage is still counted."
+                              : `One credit is one peso of usage. ${usageView.granted ?? 0} granted so far.`}
+                          </small>
+                        </div>
+
+                        <div className="drawer-group">
+                          <span className="drawer-label">This month</span>
+                          {usageView.thisMonth.length === 0 ? (
+                            <p className="memory-drawer-note">Nothing used yet this month.</p>
+                          ) : (
+                            <ul className="usage-list">
+                              {usageView.thisMonth.map((row) => (
+                                <li key={row.kind}>
+                                  <span>{row.label}</span>
+                                  <b>₱{row.credits.toFixed(2)}</b>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          <p className="memory-drawer-note">
+                            Free voices, notes and settings use no credits. Listening for &ldquo;Hey Cece&rdquo; uses a
+                            little each time it hears speech; turn it off when you don&apos;t need it.
+                          </p>
+                        </div>
+
+                        <div className="drawer-group">
+                          <span className="drawer-label">Recent activity</span>
+                          <ul className="usage-list usage-recent">
+                            {usageView.recent.map((row, index) => (
+                              <li key={`${row.at}-${index}`}>
+                                <span>
+                                  {row.label}
+                                  <small>
+                                    {new Date(row.at).toLocaleString("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                                    {" · "}
+                                    {row.detail}
+                                  </small>
+                                </span>
+                                <b>₱{row.credits.toFixed(2)}</b>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className="drawer-group">
+                          <span className="drawer-label">Credits added</span>
+                          <ul className="usage-list">
+                            {usageView.topUps.map((row, index) => (
+                              <li key={`${row.at}-${index}`}>
+                                <span>
+                                  {row.reason || "Top-up"}
+                                  <small>{new Date(row.at).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}</small>
+                                </span>
+                                <b>{row.credits > 0 ? "+" : ""}{row.credits.toFixed(2)}</b>
+                              </li>
+                            ))}
+                          </ul>
+                          <a
+                            className="drawer-primary-btn draft-open"
+                            href={`mailto:danravekeh123@gmail.com?subject=${encodeURIComponent(`Add CeCortex credits to ${activeWorkspace.tenant.name}`)}`}
+                          >
+                            Request more credits
+                          </a>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                ) : activeDrawer === "draft" && draft ? (
                   <div className="draft-preview">
                     {draft.to ? (
                       <div className="draft-field">

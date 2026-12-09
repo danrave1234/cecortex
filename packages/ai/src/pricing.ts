@@ -6,11 +6,13 @@ interface TokenPricePer1M {
 }
 
 const MODEL_PRICING: Record<string, TokenPricePer1M> = {
-  // OpenAI models (USD per 1M tokens)
-  "gpt-5.4-mini": { inputUsd: 0.4, outputUsd: 1.6 },
-  "gpt-5.4": { inputUsd: 2.0, outputUsd: 8.0 },
-  "gpt-5.5": { inputUsd: 2.5, outputUsd: 10.0 },
-  "gpt-5.5-pro": { inputUsd: 10.0, outputUsd: 40.0 },
+  // OpenAI models (USD per 1M tokens), standard tier, from OpenAI's model pages (checked
+  // 2026-12-10). Customers' credits are charged from these, so they must not be below list price.
+  "gpt-5.4-mini": { inputUsd: 0.75, outputUsd: 4.5 },
+  "gpt-5.4": { inputUsd: 2.5, outputUsd: 15.0 },
+  "gpt-5.5": { inputUsd: 5.0, outputUsd: 30.0 },
+  // Sources disagree on GPT-5.5 Pro ($30/$180 most often, $60/$480 once); check before offering it.
+  "gpt-5.5-pro": { inputUsd: 30.0, outputUsd: 180.0 },
   "gpt-4.1-mini": { inputUsd: 0.4, outputUsd: 1.6 },
   "gpt-4.1": { inputUsd: 2.0, outputUsd: 8.0 },
   "gpt-4o-mini": { inputUsd: 0.15, outputUsd: 0.6 },

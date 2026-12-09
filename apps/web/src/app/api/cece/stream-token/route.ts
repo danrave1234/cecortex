@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { SERVER_LISTENING_USD_MICROS_PER_SECOND } from "@cecortex/domain";
+import { STREAMING_LISTENING_USD_MICROS_PER_SECOND } from "@cecortex/domain";
 import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, resolveWorkspace, unknownWorkspaceResponse } from "../../../../lib/ceceAccess";
 import { getCeceServerConfig } from "../../../../lib/ceceServerConfig";
@@ -64,7 +64,7 @@ export async function POST(request: Request) {
       provider: "elevenlabs",
       model: "scribe_v2_realtime",
       quantity: STREAM_PREPAID_SECONDS,
-      estimatedCostUsdMicros: STREAM_PREPAID_SECONDS * SERVER_LISTENING_USD_MICROS_PER_SECOND,
+      estimatedCostUsdMicros: STREAM_PREPAID_SECONDS * STREAMING_LISTENING_USD_MICROS_PER_SECOND,
       source: "web_voice",
     });
     return NextResponse.json(

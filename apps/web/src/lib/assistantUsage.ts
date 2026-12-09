@@ -111,7 +111,7 @@ export interface AssistantUsageEntry {
   inputTokens?: number;
   outputTokens?: number;
   estimatedCostUsdMicros: number;
-  source: "web_chat" | "web_voice" | "web_listening";
+  source: "web_chat" | "web_voice" | "web_listening" | "web_wake";
 }
 
 /**

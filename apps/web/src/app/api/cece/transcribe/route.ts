@@ -118,7 +118,8 @@ export async function POST(request: Request) {
         model: "gpt-4o-mini-transcribe",
         quantity: clipSeconds,
         estimatedCostUsdMicros: clipSeconds * SERVER_LISTENING_USD_MICROS_PER_SECOND,
-        source: "web_listening",
+        // "Hey Cece" checks are listening too, labelled so a customer can see what used credits.
+        source: formData.get("purpose") === "wake" ? "web_wake" : "web_listening",
       });
       return result;
     }

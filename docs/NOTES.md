@@ -345,7 +345,7 @@ Not done:
   - ElevenLabs Flash: 805 to 4,396 ms in the first run, 372 to 563 ms in the second.
   - OpenAI gpt-4o-mini-tts: 1,409 to 2,453 ms, then 1,649 to 2,214 ms.
   - Edge neural: 838 to 1,304 ms when it worked; 3 of 8 requests failed.
-- List prices per 1,000 characters: OpenAI about $0.017, ElevenLabs Flash $0.04 (its API price page, 2026-12-09), Edge free.
+- List prices per 1,000 characters: OpenAI about $0.017, ElevenLabs Flash $0.05 (its API price page, 2026-12-10), Edge free.
 - The trial uses Edge, so a failed Edge request means a silent reply; worth retrying or adding a
   second free engine before real users rely on it.
 
@@ -404,3 +404,10 @@ Not done:
 - Online payment is not connected. PayMongo needs a registered business (DTI + BIR) after 30
   days; a merchant of record (Paddle, Lemon Squeezy) can pay out to an individual.
 - `tenant_quotas.plan_tier` and the trial columns are no longer used by the web app.
+- Prices corrected 2026-12-10 from the providers' pages: GPT-5.4 Mini $0.75 / $4.50 per 1M tokens
+  (was $0.40 / $1.60), GPT-5.4 $2.50 / $15, GPT-5.5 $5 / $30, GPT-5.5 Pro $30 / $180 (sources
+  disagree), ElevenLabs Flash $0.05 per 1,000 characters, ElevenLabs realtime listening about
+  $0.22 an hour. Re-check them whenever providers change prices: credits are billed from them.
+- Customers see where credits go in the Credits drawer (click the credits pill): balance, this
+  month by kind (replies, premium voice, listening, "Hey Cece" checks, streaming), recent activity
+  and top-ups (`/api/cece/usage`). "Hey Cece" checks are labelled `web_wake` in usage_ledger.

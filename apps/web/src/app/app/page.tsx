@@ -43,7 +43,7 @@ export default async function LiveAssistantPage() {
     <WorkspaceFoundationConsole
       workspaces={workspaces}
       viewer={{ fullName: user.fullName, email: user.email, isAdmin: isAdminUser(user) }}
-      credits={usage && !admin ? { balance: usage.credits.balance } : undefined}
+      credits={usage ? { balance: usage.credits.balance } : undefined}
     />
   );
 }
