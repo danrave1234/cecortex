@@ -1,5 +1,7 @@
 # CeCortex — Simple Implementation Plan
 
+> **Historical.** Written for the first edition, which modelled a real-estate business with sample workspaces. CeCortex is now for any business and has no sample data; see `README.md` and `docs/NOTES.md` for how it works today.
+
 ## 1. Product goal
 
 Build Cece, a cloud-based personal AI assistant for real estate agents and brokerages.

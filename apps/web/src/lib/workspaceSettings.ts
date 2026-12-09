@@ -36,6 +36,13 @@ export const LISTENING_ENGINES = ["standard", "streaming"] as const;
 
 /** Longest one streamed session may run: a request is far shorter, and this caps what one token can cost. */
 export const STREAM_SESSION_MAX_SECONDS = 90;
+
+/**
+ * Listening charged when a stream token is issued, before any audio is sent. A short request is
+ * covered by it, and a browser that never reports its usage still pays for every session it opens;
+ * the report only adds time beyond this.
+ */
+export const STREAM_PREPAID_SECONDS = 10;
 export type ListeningEngine = (typeof LISTENING_ENGINES)[number];
 
 export function isListeningEngine(value: unknown): value is ListeningEngine {

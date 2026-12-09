@@ -1,24 +1,19 @@
-/** The id of one inquiry in the workspace's list, as the inquiry's source gave it. */
-export type BuyerId = string;
-
 import type { LookId } from "./ceceLooks";
 
 export type CeceClientAction =
   | { type: "switch_theme"; theme: "daylight" | "evening" }
   | { type: "set_look"; look: LookId }
-  | { type: "switch_view"; view: "focus" | "mobile" }
-  | { type: "switch_workspace"; query?: string }
   | {
       type: "set_palette";
       palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber";
     }
-  | { type: "set_drawer"; drawer: "settings" | "openai" | "memory" | "none" }
+  | { type: "set_drawer"; drawer: "settings" | "voice" | "memory" | "none" }
   | {
       type: "memory_action";
       operation: "remember" | "forget" | "open_drawer";
       clientName?: string;
       fact?: string;
-      category?: "preference" | "budget" | "property" | "timeline" | "note";
+      category?: "preference" | "budget" | "product" | "timeline" | "note";
     }
   | {
       type: "update_pref";
@@ -27,17 +22,7 @@ export type CeceClientAction =
       urgency?: "urgent" | "important";
       muted?: boolean;
       voice?: string;
-      ttsProvider?: "openai" | "elevenlabs" | "voicebox" | "auto";
-    }
-  | {
-      type: "call_action";
-      operation: "answer" | "decline" | "ring";
-      buyerId?: BuyerId;
-    }
-  | {
-      type: "lead_action";
-      operation: "approve" | "hold" | "show" | "hide";
-      buyerId?: BuyerId;
+      ttsProvider?: "openai" | "elevenlabs";
     }
   | {
       /** A draft email or message shown to the user in a side panel. She never sends it. */
@@ -88,8 +73,10 @@ export interface CeceAppContextPayload {
   assistantName: string;
   workspaceName: string;
   surface: "daylight" | "evening";
-  viewMode: "focus" | "mobile";
+  /** Always "focus": the app has one responsive layout. Kept for the prompt's app-state line. */
+  viewMode: "focus";
   orbState: string;
+  /** Always empty until a channel delivers real inquiries; the prompt's inquiries block then says "none". */
   activeLeadId: string;
   leads: Array<{
     id: string;

@@ -12,15 +12,12 @@ import {
 } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  evaluateProactiveCallDecision,
   isUnintelligibleSpeech,
   redactSensitive,
   safeBrowserTarget,
   toBrandingCssVariables,
-  type CallMinUrgency,
 } from "@cecortex/domain";
 import type {
-  BuyerId,
   CeceChatTurnResponse,
   CeceClientAction,
   CeceMemoryItem,
@@ -43,7 +40,6 @@ import {
 import { ceceSpeech, type WakeWatchStatus } from "../lib/speechEngine";
 import { runRadialViewTransition, type SurfaceMode } from "../lib/viewTransition";
 import { normalizeCeceTranscript, parseWakeUtterance } from "../lib/wakeWord";
-import type { CeceInquiry } from "../lib/ceceInquiries";
 import { AppUpdateSettings } from "./AppUpdateSettings";
 import { CeceLook, type AgentState, type CeceLookCue } from "./CeceLook";
 import { LiveWaveform } from "./elevenlabs-ui/live-waveform";
@@ -51,13 +47,9 @@ import { ShimmeringText } from "./elevenlabs-ui/shimmering-text";
 import {
   CheckIcon,
   CloseIcon,
-  DesktopWindowIcon,
   LedgerIcon,
   MicIcon,
-  MobilePhoneIcon,
   OpenAiSparkIcon,
-  PhoneAnswerIcon,
-  PhoneDeclineIcon,
   PhoneRingIcon,
   QuietMoonIcon,
   SlidersIcon,
@@ -66,26 +58,19 @@ import {
   VolumeOnIcon,
 } from "./icons";
 
-export type AssistantViewMode = "focus" | "mobile";
 type TtsProviderPref = "openai" | "elevenlabs" | "voicebox" | "auto";
 
-type BuyerLead = CeceInquiry;
-
+/** What GET /api/cece/config returns: the server's default voice and model, and which services it can reach. */
 interface CeceConfigState {
   hasOpenAiKey: boolean;
-  maskedKey: string | null;
   model: string;
   ttsProvider: TtsProviderPref;
-  activeVoiceProvider: string;
   voice: string;
   elevenlabs?: {
-    configured: boolean;
     voices: Array<{ id: string; name: string; description: string }>;
   };
   voicebox: {
-    url: string;
     reachable: boolean;
-    profiles: Array<{ id: string; name: string; engine?: string; kind?: "profile" | "preset" }>;
   };
 }
 
@@ -117,8 +102,6 @@ interface EphemeralBanner {
   id: number;
   label: string;
   url?: string;
-  kind: "action" | "lead" | "connect";
-  leadId?: BuyerId;
 }
 
 const BRAND_SWATCHES: Array<{
@@ -170,29 +153,24 @@ const CONVERSATION_MEMORY_MESSAGES = 24;
 
 export function WorkspaceFoundationConsole({
   workspaces: initialWorkspaces,
-  initialView = "focus",
   viewer,
   plan,
 }: {
   workspaces: WorkspaceSnapshot[];
-  initialView?: AssistantViewMode;
-  /** The workspace's plan and replies left, for signed-in users; absent on the demo. */
+  /** The workspace's plan and replies left; absent for admins, who have no limits. */
   plan?: { trial: boolean; repliesLeft: number | null; repliesLimit: number | null };
   /** The signed-in user. */
   viewer?: { fullName: string; email: string; isAdmin?: boolean };
 }) {
+  // One workspace per account, so the first is the one on screen.
   const [workspaces, setWorkspaces] =
     useState<WorkspaceSnapshot[]>(initialWorkspaces);
-  const [activeId, setActiveId] = useState<string>(
-    initialWorkspaces[0]?.tenant.id ?? "",
-  );
-  const [viewMode, setViewMode] = useState<AssistantViewMode>(initialView);
   const [repliesLeft, setRepliesLeft] = useState<number | null>(plan?.repliesLeft ?? null);
   const [surface, setSurface] = useState<SurfaceMode>("evening");
   const [muted, setMuted] = useState(false);
 
   const [activeDrawer, setActiveDrawer] = useState<
-    "none" | "settings" | "openai" | "memory" | "draft"
+    "none" | "settings" | "voice" | "memory" | "draft"
   >("none");
   // The last draft Cece wrote: shown beside her, never sent by her.
   const [draft, setDraft] = useState<{ to?: string; subject: string; body: string } | null>(null);
@@ -204,10 +182,6 @@ export function WorkspaceFoundationConsole({
   const [newMemoryFact, setNewMemoryFact] = useState("");
   const [savingMemory, setSavingMemory] = useState(false);
 
-  // Inquiries arrive from a connected channel. Until one is connected nothing is waiting, and
-  // there is never sample data: Cece would read it as real customers.
-  const [leads, setLeads] = useState<BuyerLead[]>([]);
-  const [activeLeadId, setActiveLeadId] = useState<BuyerId>("");
   const [workspaceSettings, setWorkspaceSettings] = useState<WorkspaceSettingsState | null>(null);
   const listeningEngine = workspaceSettings?.settings.listeningEngine ?? "standard";
   useEffect(() => {
@@ -250,10 +224,7 @@ export function WorkspaceFoundationConsole({
   const stateRef = useRef({
     agentState,
     inConversation,
-    leads,
-    activeLeadId,
     surface,
-    viewMode,
     muted,
     history,
     ceceConfig,
@@ -261,24 +232,13 @@ export function WorkspaceFoundationConsole({
   stateRef.current = {
     agentState,
     inConversation,
-    leads,
-    activeLeadId,
     surface,
-    viewMode,
     muted,
     history,
     ceceConfig,
   };
 
-  const activeWorkspace = useMemo(
-    () => workspaces.find((w) => w.tenant.id === activeId) ?? workspaces[0]!,
-    [workspaces, activeId],
-  );
-
-  const activeLead = useMemo(
-    (): BuyerLead | undefined => leads.find((l) => l.id === activeLeadId) ?? leads[0],
-    [leads, activeLeadId],
-  );
+  const activeWorkspace = workspaces[0]!;
 
   const assistantName = activeWorkspace.assistant.assistantName;
   const firstName =
@@ -465,32 +425,6 @@ export function WorkspaceFoundationConsole({
     [],
   );
 
-  const cycleWorkspace = useCallback(
-    (originX?: number, originY?: number, targetQuery?: string) => {
-      let next = workspaces.find(
-        (w) =>
-          targetQuery &&
-          w.tenant.name.toLowerCase().includes(targetQuery.toLowerCase()),
-      );
-      if (!next) {
-        const idx = workspaces.findIndex(
-          (w) => w.tenant.id === activeWorkspace.tenant.id,
-        );
-        next = workspaces[(idx + 1) % workspaces.length];
-      }
-      if (!next) return;
-      const chosen = next;
-      runRadialViewTransition(
-        () => {
-          setActiveId(chosen.tenant.id);
-        },
-        originX,
-        originY,
-      );
-    },
-    [activeWorkspace.tenant.id, workspaces],
-  );
-
   // Her look is a personal choice, kept on this device under the key the landing page also uses.
   useEffect(() => {
     try {
@@ -629,27 +563,14 @@ export function WorkspaceFoundationConsole({
           case "switch_theme":
             applyTheme(action.theme);
             showBanner({
-              kind: "action",
-              label:
+                            label:
                 action.theme === "evening" ? "Evening surface" : "Daylight surface",
             });
             break;
 
-          case "switch_view":
-            setViewMode(action.view);
-            showBanner({
-              kind: "action",
-              label: action.view === "mobile" ? "Mobile view" : "Focus view",
-            });
-            break;
-
-          case "switch_workspace":
-            cycleWorkspace(undefined, undefined, action.query);
-            break;
-
           case "set_look":
             chooseLook(action.look);
-            showBanner({ kind: "action", label: `Look: ${lookById(action.look).name}` });
+            showBanner({ label: `Look: ${lookById(action.look).name}` });
             break;
 
           case "set_palette": {
@@ -663,7 +584,7 @@ export function WorkspaceFoundationConsole({
                   accentColor: sw.accent,
                 },
               }));
-              showBanner({ kind: "action", label: `Tone: ${sw.name}` });
+              showBanner({ label: `Tone: ${sw.name}` });
             }
             break;
           }
@@ -677,13 +598,11 @@ export function WorkspaceFoundationConsole({
               setActiveDrawer("memory");
             } else if (action.operation === "remember") {
               showBanner({
-                kind: "action",
-                label: `Remembered · ${action.clientName || "Client"}`,
+                                label: `Remembered · ${action.clientName || "Client"}`,
               });
             } else if (action.operation === "forget") {
               showBanner({
-                kind: "action",
-                label: `Updated memory · ${action.clientName || "Client"}`,
+                                label: `Updated memory · ${action.clientName || "Client"}`,
               });
             }
             break;
@@ -719,71 +638,6 @@ export function WorkspaceFoundationConsole({
             setActiveDrawer("draft");
             break;
 
-          case "call_action": {
-            const targetId = action.buyerId ?? stateRef.current.activeLeadId;
-            setActiveLeadId(targetId);
-            if (action.operation === "ring") {
-              const target =
-                stateRef.current.leads.find((l) => l.id === targetId) ??
-                stateRef.current.leads[0];
-              // Nothing to ring about: never stage a call from a customer who does not exist.
-              if (!target) break;
-              ceceSpeech.playRingChime(stateRef.current.muted);
-              setAgentState("ringing");
-              setStatusCue("Incoming call");
-              setCaption(`${target.property} · ${target.buyerName}`);
-            } else if (action.operation === "answer") {
-              ceceSpeech.playConnectChime(stateRef.current.muted);
-              showBanner(
-                { kind: "lead", label: "Active inquiry", leadId: targetId },
-                0,
-              );
-            } else if (action.operation === "decline") {
-              setAgentState(null);
-              setEphemeral(null);
-            }
-            break;
-          }
-
-          case "lead_action": {
-            const targetId = action.buyerId ?? stateRef.current.activeLeadId;
-            setActiveLeadId(targetId);
-            const targetLead = stateRef.current.leads.find(
-              (l) => l.id === targetId,
-            );
-            if (action.operation === "approve") {
-              ceceSpeech.playDoneChime(stateRef.current.muted);
-              cueMood("done", 1800);
-              setLeads((prev) =>
-                prev.map((l) =>
-                  l.id === targetId ? { ...l, status: "approved" } : l,
-                ),
-              );
-              showBanner({
-                kind: "action",
-                label: `Sent to ${targetLead?.buyerName ?? "buyer"}`,
-              });
-            } else if (action.operation === "hold") {
-              setLeads((prev) =>
-                prev.map((l) =>
-                  l.id === targetId ? { ...l, status: "held" } : l,
-                ),
-              );
-              showBanner({
-                kind: "action",
-                label: `Held ${targetLead?.buyerName ?? "inquiry"}`,
-              });
-            } else if (action.operation === "show") {
-              showBanner(
-                { kind: "lead", label: "Buyer inquiry", leadId: targetId },
-                0,
-              );
-            } else if (action.operation === "hide") {
-              setEphemeral(null);
-            }
-            break;
-          }
-
           case "browser_action": {
             // The server already checks the address; checking again here keeps a bad one from ever reaching window.open.
             const target =
@@ -792,8 +646,7 @@ export function WorkspaceFoundationConsole({
               const win = window.open(target, "_blank", "noopener,noreferrer");
               showBanner(
                 {
-                  kind: "action",
-                  label: win
+                                    label: win
                     ? `Opened ${target.replace(/^https?:\/\//, "")}`
                     : `Open ${target.replace(/^https?:\/\//, "")}`,
                   url: target,
@@ -805,8 +658,7 @@ export function WorkspaceFoundationConsole({
               const win = window.open(url, "_blank", "noopener,noreferrer");
               showBanner(
                 {
-                  kind: "action",
-                  label: win ? `Searching: ${target}` : `Open Google: ${target}`,
+                                    label: win ? `Searching: ${target}` : `Open Google: ${target}`,
                   url,
                 },
                 win ? 6000 : 14000,
@@ -816,21 +668,20 @@ export function WorkspaceFoundationConsole({
               const win = window.open(url, "_blank", "noopener,noreferrer");
               showBanner(
                 {
-                  kind: "action",
-                  label: win ? `Google Maps: ${target}` : `Open Maps: ${target}`,
+                                    label: win ? `Google Maps: ${target}` : `Open Maps: ${target}`,
                   url,
                 },
                 win ? 6000 : 14000,
               );
             } else if (action.operation === "copy_clipboard" && target) {
               void navigator.clipboard?.writeText(target).catch(() => {});
-              showBanner({ kind: "action", label: "Copied to clipboard" });
+              showBanner({ label: "Copied to clipboard" });
             } else if (action.operation === "fullscreen") {
               void document.documentElement.requestFullscreen?.().catch(() => {});
-              showBanner({ kind: "action", label: "Fullscreen active" });
+              showBanner({ label: "Fullscreen active" });
             } else if (action.operation === "exit_fullscreen") {
               void document.exitFullscreen?.().catch(() => {});
-              showBanner({ kind: "action", label: "Exited fullscreen" });
+              showBanner({ label: "Exited fullscreen" });
             } else if (action.operation === "reload") {
               window.setTimeout(() => window.location.reload(), 900);
             }
@@ -841,7 +692,6 @@ export function WorkspaceFoundationConsole({
     },
     [
       applyTheme,
-      cycleWorkspace,
       saveWorkspacePatch,
       showBanner,
       updateActiveWorkspace,
@@ -909,7 +759,7 @@ export function WorkspaceFoundationConsole({
         cueMood("alert", 1600);
         setStatusCue("Mic off");
         setCaption("That sounded private, so I stopped listening.");
-        showBanner({ kind: "action", label: "Nothing was sent or saved" }, 8000);
+        showBanner({ label: "Nothing was sent or saved" }, 8000);
         return;
       }
       const commandText = scan.redacted;
@@ -949,16 +799,7 @@ export function WorkspaceFoundationConsole({
               assistantName,
               workspaceName: activeWorkspace.tenant.name,
               surface: stateRef.current.surface,
-              viewMode: stateRef.current.viewMode,
               orbState: stateRef.current.agentState ?? "idle",
-              activeLeadId: stateRef.current.leads.length > 0 ? stateRef.current.activeLeadId : "",
-              leads: stateRef.current.leads.map((l) => ({
-                id: l.id,
-                buyerName: l.buyerName,
-                property: l.property,
-                shortTag: l.shortTag,
-                status: l.status,
-              })),
               preferences: {
                 proactiveCallsEnabled:
                   activeWorkspace.preferences.proactiveCallsEnabled,
@@ -989,15 +830,6 @@ export function WorkspaceFoundationConsole({
           { role: "user", content: commandText },
           { role: "assistant", content: turn.spokenReply },
         ]);
-
-        const isRingOnly = turn.actions.some(
-          (a) => a.type === "call_action" && a.operation === "ring",
-        );
-
-        if (isRingOnly) {
-          executeActions(turn.actions);
-          return;
-        }
 
         // Sync script reveal + app/theme actions to the exact millisecond audio begins!
         speakLine(turn.spokenReply, {
@@ -1073,13 +905,9 @@ export function WorkspaceFoundationConsole({
         setAgentState(null);
         setStatusCue(`Say "Hey Cece"`);
         if (reason === "needs_stt_provider") {
-          setCaption("Connect OpenAI (or open in Chrome) for live mic");
-          showBanner(
-            { kind: "connect", label: "Connect OpenAI for live mic" },
-            12000,
-          );
+          setCaption(`Live listening isn't available in this browser. Type to ${assistantName} instead.`);
         } else if (reason === "listening_limit") {
-          setCaption("Today's voice listening is used up. Type to Cece instead.");
+          setCaption(`Today's voice listening is used up. Type to ${assistantName} instead.`);
         } else if (reason === "mic_denied") {
           setCaption("Allow microphone access");
         } else {
@@ -1091,7 +919,7 @@ export function WorkspaceFoundationConsole({
       },
     });
     listenStopRef.current = session.stop;
-  }, [showBanner]);
+  }, [assistantName]);
 
   startCommandListeningRef.current = startCommandListening;
 
@@ -1173,18 +1001,6 @@ export function WorkspaceFoundationConsole({
   const handleOrbOrMicTap = useCallback(() => {
     ceceSpeech.unlockAudio();
 
-    if (agentState === "ringing" && activeLead) {
-      setInConversation(true);
-      executeActions([
-        { type: "call_action", operation: "answer", buyerId: activeLead.id },
-      ]);
-      speakLine(activeLead.spokenBrief, {
-        nextIdleCaption: `${activeLead.primaryActionLabel}?`,
-        forceListenAfter: true,
-      });
-      return;
-    }
-
     if (agentState === "listening") {
       listenStopRef.current?.();
       return;
@@ -1193,32 +1009,7 @@ export function WorkspaceFoundationConsole({
     setInConversation(true);
     ceceSpeech.playWakeChime(muted);
     startCommandListening();
-  }, [activeLead, agentState, executeActions, muted, speakLine, startCommandListening]);
-
-  const handleDeclineCall = useCallback(() => {
-    ceceSpeech.stop();
-    if (activeLead) {
-      executeActions([
-        { type: "call_action", operation: "decline", buyerId: activeLead.id },
-      ]);
-    } else {
-      setAgentState(null);
-    }
-    setStatusCue(`Say "Hey Cece"`);
-    setCaption("Saved for when you're ready");
-  }, [activeLead, executeActions]);
-
-  const handleRingIncomingCall = useCallback(() => {
-    ceceSpeech.unlockAudio();
-    const nextWaiting = leads.find((l) => l.status !== "approved") ?? leads[0];
-    if (!nextWaiting) {
-      setCaption("No inquiries yet. A call rings when one comes in.");
-      return;
-    }
-    executeActions([
-      { type: "call_action", operation: "ring", buyerId: nextWaiting.id },
-    ]);
-  }, [executeActions, leads]);
+  }, [agentState, muted, startCommandListening]);
 
   const handleWhisperSubmit = useCallback(
     (e: FormEvent) => {
@@ -1254,10 +1045,7 @@ export function WorkspaceFoundationConsole({
           if (Array.isArray(data.facts)) setMemories(data.facts);
           setNewMemoryClient("");
           setNewMemoryFact("");
-          showBanner({
-            kind: "action",
-            label: `Saved memory · ${newMemoryClient.trim() || "Client"}`,
-          });
+          showBanner({ label: `Saved memory · ${newMemoryClient.trim() || "Client"}` });
         }
       } finally {
         setSavingMemory(false);
@@ -1299,13 +1087,8 @@ export function WorkspaceFoundationConsole({
     return `${formatModelShort(chosen?.chatModel ?? ceceConfig?.model ?? "")} · ${voiceLabel}`;
   }, [ceceConfig, workspaceSettings]);
 
-  const ephemeralLead =
-    ephemeral?.kind === "lead"
-      ? leads.find((l) => l.id === ephemeral.leadId) ?? activeLead ?? null
-      : null;
-
-  const renderCoreAssistant = (compactMobile: boolean) => (
-    <div className="cece-core" data-mobile={compactMobile}>
+  const renderCoreAssistant = () => (
+    <div className="cece-core">
       <div className="cece-cue-row" aria-live="polite">
         <ShimmeringText
           text={statusCue}
@@ -1326,14 +1109,8 @@ export function WorkspaceFoundationConsole({
           getLevel={getVoiceLevel}
           cue={lookCue}
           greet
-          size={compactMobile ? 252 : 340}
-          ariaLabel={
-            agentState === "ringing"
-              ? `Answer call from ${assistantName}`
-              : agentState === "listening"
-                ? "Stop listening"
-                : `Talk to ${assistantName}`
-          }
+          size={340}
+          ariaLabel={agentState === "listening" ? "Stop listening" : `Talk to ${assistantName}`}
           onClick={handleOrbOrMicTap}
         />
       </div>
@@ -1356,7 +1133,7 @@ export function WorkspaceFoundationConsole({
       <div className="cece-waveform-slot">
         <LiveWaveform
           active={agentState === "talking" || agentState === "listening"}
-          processing={agentState === "thinking" || agentState === "ringing"}
+          processing={agentState === "thinking"}
           getFrequencyData={() =>
             ceceSpeech.getOutputFrequencyData() ?? ceceSpeech.getInputFrequencyData()
           }
@@ -1370,104 +1147,10 @@ export function WorkspaceFoundationConsole({
         />
       </div>
 
-      {/* Ephemeral Call Controls OR Contextual Action / Lead Pill */}
+      {/* What she just did, such as a page she opened */}
       <div className="cece-ephemeral-slot">
         <AnimatePresence mode="wait">
-          {agentState === "ringing" && activeLead ? (
-            <motion.div
-              key="ringing-dock"
-              className="cece-call-dock"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 6 }}
-              transition={{ type: "spring", stiffness: 360, damping: 28 }}
-            >
-              <div className="cece-caller-chip">
-                <strong>{activeLead.property}</strong>
-                <span className="dot-sep" aria-hidden="true" />
-                <span>{activeLead.buyerName}</span>
-              </div>
-              <div className="call-button-pair">
-                <button
-                  type="button"
-                  className="round-action round-decline"
-                  onClick={handleDeclineCall}
-                  aria-label="Decline call"
-                >
-                  <PhoneDeclineIcon size={21} />
-                </button>
-                <button
-                  type="button"
-                  className="round-action round-answer"
-                  onClick={handleOrbOrMicTap}
-                  aria-label="Answer call"
-                >
-                  <PhoneAnswerIcon size={21} />
-                </button>
-              </div>
-            </motion.div>
-          ) : ephemeralLead && compactMobile ? (
-            <motion.div
-              key={`lead-${ephemeralLead.id}`}
-              className="ephemeral-lead-pill"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 6 }}
-              transition={{ type: "spring", stiffness: 380, damping: 30 }}
-            >
-              <div className="ephemeral-lead-info">
-                <strong>{ephemeralLead.buyerName}</strong>
-                <span>
-                  {ephemeralLead.property} · {ephemeralLead.shortTag}
-                </span>
-              </div>
-              <div className="ephemeral-lead-actions">
-                {ephemeralLead.status === "approved" ? (
-                  <span className="sent-pill">
-                    <CheckIcon size={14} />
-                    <span>Sent</span>
-                  </span>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="whisper-chip whisper-chip-primary"
-                      onClick={() =>
-                        void sendToCeceBrain(`Approve ${ephemeralLead.buyerName}`, false, true)
-                      }
-                    >
-                      {ephemeralLead.primaryActionLabel}
-                    </button>
-                    <button
-                      type="button"
-                      className="whisper-chip"
-                      onClick={() =>
-                        void sendToCeceBrain(`Hold ${ephemeralLead.buyerName}`, false, true)
-                      }
-                    >
-                      Hold
-                    </button>
-                  </>
-                )}
-              </div>
-            </motion.div>
-          ) : ephemeral?.kind === "connect" ? (
-            <motion.div
-              key={`connect-${ephemeral.id}`}
-              className="ephemeral-action-pill"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 4 }}
-            >
-              <button
-                type="button"
-                className="whisper-chip whisper-chip-primary"
-                onClick={() => setActiveDrawer("openai")}
-              >
-                {ephemeral.label}
-              </button>
-            </motion.div>
-          ) : ephemeral && ephemeral.kind !== "lead" ? (
+          {ephemeral ? (
             <motion.div
               key={`action-${ephemeral.id}`}
               className="ephemeral-action-pill"
@@ -1500,18 +1183,13 @@ export function WorkspaceFoundationConsole({
       {/* Whisper-Minimal Floating Top Bar */}
       <header className="voice-topbar">
         <div className="topbar-left">
-          <button
-            type="button"
-            className="tenant-pill"
-            onClick={(e) => cycleWorkspace(e.clientX, e.clientY)}
-            title="Switch workspace"
-          >
+          <span className="tenant-pill">
             <span
               className="tenant-dot"
               style={{ background: activeWorkspace.branding.primaryColor }}
             />
             <span>{activeWorkspace.tenant.name}</span>
-          </button>
+          </span>
 
           <Link href="/" className="home-back-pill home-logo-pill">
             <img src="/brand/cecortex-logo.svg" alt="" width={18} height={18} />
@@ -1524,7 +1202,7 @@ export function WorkspaceFoundationConsole({
                 <span
                   className="home-back-pill trial-pill"
                   data-low={repliesLeft <= 5 ? "true" : undefined}
-                  title="Replies written by the AI model on the free trial. Settings, notes and the rundown do not use them."
+                  title="Replies written by the AI model on the free trial. Settings and notes do not use them."
                 >
                   Free trial · {repliesLeft} of {plan.repliesLimit ?? "?"} replies left
                 </span>
@@ -1548,7 +1226,7 @@ export function WorkspaceFoundationConsole({
             type="button"
             className="memory-pill"
             onClick={() => setActiveDrawer("memory")}
-            title="Inspect or edit Cece's persistent client memory"
+            title={`Inspect or edit ${assistantName}'s saved client notes`}
           >
             <LedgerIcon size={14} />
             <span>Memory ({memories.length})</span>
@@ -1591,31 +1269,11 @@ export function WorkspaceFoundationConsole({
             type="button"
             className="engine-pill"
             data-connected={Boolean(ceceConfig?.hasOpenAiKey)}
-            onClick={() => setActiveDrawer("openai")}
+            onClick={() => setActiveDrawer("voice")}
             title="Voice settings"
           >
             <OpenAiSparkIcon size={14} />
             <span>{activeProviderBadge}</span>
-          </button>
-
-          <button
-            type="button"
-            className="circle-icon-btn view-toggle-btn"
-            aria-label={
-              viewMode === "focus"
-                ? "Preview mobile frame"
-                : "Return to full focus view"
-            }
-            title={viewMode === "focus" ? "Mobile preview" : "Focus view"}
-            onClick={() =>
-              setViewMode((v) => (v === "focus" ? "mobile" : "focus"))
-            }
-          >
-            {viewMode === "focus" ? (
-              <MobilePhoneIcon size={16} />
-            ) : (
-              <DesktopWindowIcon size={16} />
-            )}
           </button>
 
           <button
@@ -1662,130 +1320,7 @@ export function WorkspaceFoundationConsole({
 
       {/* Main Center-Stage Cece Experience */}
       <main className="cece-main">
-        {viewMode === "mobile" ? (
-          <section className="mobile-chassis" aria-label="Cece Mobile">
-            <div className="mobile-status-bar">
-              <span className="mobile-clock">9:41</span>
-              <span className="mobile-speaker-pill" aria-hidden="true" />
-              <span className="mobile-sys-icons" aria-hidden="true">
-                <svg width="16" height="11" viewBox="0 0 16 11" fill="none">
-                  <rect x="0.5" y="7" width="2.4" height="3.5" rx="0.8" fill="currentColor" />
-                  <rect x="4.3" y="4.8" width="2.4" height="5.7" rx="0.8" fill="currentColor" />
-                  <rect x="8.1" y="2.6" width="2.4" height="7.9" rx="0.8" fill="currentColor" />
-                  <rect x="11.9" y="0.6" width="2.4" height="9.9" rx="0.8" fill="currentColor" opacity="0.35" />
-                </svg>
-                <svg width="22" height="11" viewBox="0 0 22 11" fill="none">
-                  <rect x="0.75" y="0.75" width="17.5" height="9.5" rx="2.6" stroke="currentColor" strokeWidth="1.2" opacity="0.65" />
-                  <rect x="2.5" y="2.5" width="12.5" height="6" rx="1.4" fill="currentColor" />
-                  <path d="M20 3.7v3.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity="0.5" />
-                </svg>
-              </span>
-            </div>
-
-            {renderCoreAssistant(true)}
-
-            <div className="mobile-home-bar" aria-hidden="true" />
-          </section>
-        ) : (
-          <div className="focus-stage">
-            <AnimatePresence>
-              {ephemeralLead && (
-                <motion.aside
-                  key={`inquiry-${ephemeralLead.id}`}
-                  className="show-panel show-panel-left"
-                  aria-label="Inquiry"
-                  initial={{ opacity: 0, x: -24 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -16 }}
-                  transition={{ type: "spring", stiffness: 300, damping: 30 }}
-                >
-                  <span className="show-panel-label">Inquiry</span>
-                  <h2 className="show-panel-title">{ephemeralLead.buyerName}</h2>
-                  <dl className="show-panel-facts">
-                    <div>
-                      <dt>About</dt>
-                      <dd>{ephemeralLead.property}</dd>
-                    </div>
-                    <div>
-                      <dt>Details</dt>
-                      <dd>{ephemeralLead.shortTag}</dd>
-                    </div>
-                    <div>
-                      <dt>Status</dt>
-                      <dd>
-                        {ephemeralLead.status === "approved"
-                          ? "Reply sent"
-                          : ephemeralLead.status === "held"
-                            ? "On hold"
-                            : "Waiting on you"}
-                      </dd>
-                    </div>
-                  </dl>
-                </motion.aside>
-              )}
-            </AnimatePresence>
-
-            {renderCoreAssistant(false)}
-
-            <AnimatePresence>
-              {ephemeralLead && (
-                <motion.aside
-                  key={`draft-${ephemeralLead.id}`}
-                  className="show-panel show-panel-right"
-                  aria-label="Draft reply"
-                  initial={{ opacity: 0, x: 24 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 16 }}
-                  transition={{ type: "spring", stiffness: 300, damping: 30 }}
-                >
-                  <span className="show-panel-label">
-                    {ephemeralLead.status === "approved" ? "Sent" : "Draft reply"}
-                  </span>
-                  <dl className="show-panel-facts">
-                    <div>
-                      <dt>To</dt>
-                      <dd>{ephemeralLead.buyerName}</dd>
-                    </div>
-                    <div>
-                      <dt>Subject</dt>
-                      <dd>{ephemeralLead.draftSubject}</dd>
-                    </div>
-                  </dl>
-                  <p className="show-panel-body">{ephemeralLead.draftReply}</p>
-                  <div className="ephemeral-lead-actions">
-                    {ephemeralLead.status === "approved" ? (
-                      <span className="sent-pill">
-                        <CheckIcon size={14} />
-                        <span>Sent</span>
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="whisper-chip whisper-chip-primary"
-                          onClick={() =>
-                            void sendToCeceBrain(`Approve ${ephemeralLead.buyerName}`, false, true)
-                          }
-                        >
-                          {ephemeralLead.primaryActionLabel}
-                        </button>
-                        <button
-                          type="button"
-                          className="whisper-chip"
-                          onClick={() =>
-                            void sendToCeceBrain(`Hold ${ephemeralLead.buyerName}`, false, true)
-                          }
-                        >
-                          Hold
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </motion.aside>
-              )}
-            </AnimatePresence>
-          </div>
-        )}
+        <div className="focus-stage">{renderCoreAssistant()}</div>
       </main>
 
       {/* Minimal Floating Conversation Bar */}
@@ -1809,14 +1344,14 @@ export function WorkspaceFoundationConsole({
             value={whisperInput}
             onChange={(e) => setWhisperInput(e.target.value)}
             placeholder='Say "Hey Cece" or type a message…'
-            aria-label="Talk or send message to Cece"
+            aria-label={`Talk or send a message to ${assistantName}`}
           />
 
           {whisperInput.trim().length > 0 ? (
             <button
               type="submit"
               className="conv-send-btn"
-              aria-label="Send message to Cece"
+              aria-label={`Send message to ${assistantName}`}
             >
               Send
             </button>
@@ -1834,8 +1369,8 @@ export function WorkspaceFoundationConsole({
               type="button"
               className="conv-ring-btn"
               disabled
-              aria-label="Calls from Cece: coming soon"
-              title="Coming soon: Cece calls you when a connected channel brings in something urgent"
+              aria-label={`Calls from ${assistantName}: coming soon`}
+              title={`Coming soon: ${assistantName} calls you when a connected channel brings in something urgent`}
             >
               <PhoneRingIcon size={16} />
             </button>
@@ -1860,7 +1395,7 @@ export function WorkspaceFoundationConsole({
               aria-label={
                 activeDrawer === "draft"
                   ? "Draft"
-                  : activeDrawer === "openai"
+                  : activeDrawer === "voice"
                   ? "Voice settings"
                   : activeDrawer === "memory"
                     ? "Client memory"
@@ -1876,7 +1411,7 @@ export function WorkspaceFoundationConsole({
                 <strong>
                   {activeDrawer === "draft"
                     ? "Draft"
-                    : activeDrawer === "openai"
+                    : activeDrawer === "voice"
                     ? workspaceSettings?.canChangeModel
                       ? "Voice & AI"
                       : "Voice"
@@ -1935,7 +1470,7 @@ ${draft.body}` : draft.body;
                       </a>
                     </div>
                   </div>
-                ) : activeDrawer === "openai" ? (
+                ) : activeDrawer === "voice" ? (
                   <>
                     <div className="drawer-group">
                       <span className="drawer-label">Voice</span>
@@ -1981,7 +1516,7 @@ ${draft.body}` : draft.body;
                       </div>
                       <p className="memory-drawer-note">
                         Your choice is saved for this workspace. When a plan&apos;s voice allowance is used up,
-                        Cece speaks with the free standard voice.
+                        {" "}{assistantName} speaks with the free standard voice.
                       </p>
                     </div>
 
@@ -2001,7 +1536,7 @@ ${draft.body}` : draft.body;
                       </div>
                       <p className="memory-drawer-note">
                         {listeningEngine === "streaming"
-                          ? "Your words are sent to ElevenLabs while you talk, so Cece has them the moment you stop. If streaming fails, she uses Standard."
+                          ? `Your words are sent to ElevenLabs while you talk, so ${assistantName} has them the moment you stop. If streaming fails, she uses Standard.`
                           : "A short clip is sent after you stop talking. Choose Streaming for faster replies."}
                       </p>
                     </div>
@@ -2047,7 +1582,7 @@ ${draft.body}` : draft.body;
                             businessProfile: String(form.get("businessProfile") ?? ""),
                             assistantPurpose: String(form.get("assistantPurpose") ?? ""),
                           }).then((ok) => {
-                            if (ok) showBanner({ kind: "action", label: "Saved. Cece knows your business now." });
+                            if (ok) showBanner({ label: `Saved. ${assistantName} knows your business now.` });
                           });
                         }}
                       >
@@ -2073,7 +1608,7 @@ ${draft.body}` : draft.body;
                           rows={3}
                           maxLength={2000}
                           defaultValue={workspaceSettings.settings.assistantPurpose}
-                          placeholder="What you use Cece for."
+                          placeholder={`What you use ${assistantName} for.`}
                         />
                         <button type="submit" className="drawer-primary-btn">
                           Save
@@ -2090,7 +1625,7 @@ ${draft.body}` : draft.body;
                         onClick={() => {
                           setActiveDrawer("none");
                           speakLine(
-                            `Hi ${firstName}, I'm Cece. Just say Hey Cece whenever you need me.`,
+                            `Hi ${firstName}, I'm ${assistantName}. Just say Hey Cece whenever you need me.`,
                             { nextIdleCaption: `Say "Hey Cece"` },
                           );
                         }}
@@ -2102,7 +1637,7 @@ ${draft.body}` : draft.body;
                 ) : activeDrawer === "memory" ? (
                   <>
                     <p className="memory-drawer-note">
-                      Private to {activeWorkspace.tenant.name}. Cece remembers
+                      Private to {activeWorkspace.tenant.name}. {assistantName} remembers
                       these client details automatically across conversations.
                     </p>
 
@@ -2116,14 +1651,14 @@ ${draft.body}` : draft.body;
                         className="drawer-input"
                         value={newMemoryClient}
                         onChange={(e) => setNewMemoryClient(e.target.value)}
-                        placeholder="Client name (e.g. Sofia Tan)"
+                        placeholder="Client name"
                       />
                       <input
                         type="text"
                         className="drawer-input"
                         value={newMemoryFact}
                         onChange={(e) => setNewMemoryFact(e.target.value)}
-                        placeholder="Budget, preferred area, parking, viewing time…"
+                        placeholder="A preference, deadline or note…"
                       />
                       <button
                         type="submit"
@@ -2140,7 +1675,7 @@ ${draft.body}` : draft.body;
                       </span>
                       {memories.length === 0 ? (
                         <p className="memory-drawer-note">
-                          No client notes saved yet. Tell Cece &ldquo;Remember
+                          No client notes saved yet. Tell {assistantName} &ldquo;Remember
                           that…&rdquo; or add one above.
                         </p>
                       ) : (

@@ -191,6 +191,9 @@ export function safeInternalPath(value: unknown, fallback: string): string {
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\") || path.length > 200) {
     return fallback;
   }
+  // URL parsers drop tabs and line breaks, so "/\t/evil.example" would become "//evil.example".
+  // Any control or space character is refused; percent-encoded ones stay inside the path.
+  if (/[\u0000-\u001F\u007F\s]/.test(path)) return fallback;
   return path;
 }
 

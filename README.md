@@ -40,10 +40,11 @@ Web app routes:
 | --- | --- |
 | `/` | Homepage |
 | `/login` | Sign in with email or username and password, Google, or Facebook |
-| `/app` | Cece for the signed-in user's own workspace (`/app/setup` on first visit) |
-| `/mobile` | The phone screen the Android and iOS apps open |
+| `/app` | Cece for the signed-in user's own workspace (`/app/setup` on first visit); the phone apps open it too |
+| `/admin` | Admin dashboard: accounts, plans, usage and costs, the voice lab (admins only) |
+| `/privacy`, `/terms`, `/data-deletion` | Privacy policy, terms of service and data deletion instructions |
 
-Sign-in needs a Supabase project: set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SERVICE_ROLE_KEY` (see `.env.example`). Without them `/app` opens the demo.
+Sign-in needs a Supabase project: set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and, in production, `SITE_URL` (see `.env.example`). Without the first two, `/app` sends visitors to the homepage.
 
 The mobile apps are a Capacitor shell in `apps/mobile`; see its README.
 

@@ -4,6 +4,8 @@ export interface SessionUser {
   userId: string;
   email: string;
   fullName: string;
+  /** False until the address has been confirmed, by its email link or by a provider such as Google. */
+  emailConfirmed: boolean;
 }
 
 /**
@@ -26,5 +28,6 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     userId: data.user.id,
     email,
     fullName: (named ?? email.split("@")[0] ?? "").trim().slice(0, 120),
+    emailConfirmed: Boolean(data.user.email_confirmed_at),
   };
 }

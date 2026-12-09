@@ -3,6 +3,7 @@ import { Instrument_Serif, JetBrains_Mono, Urbanist } from "next/font/google";
 import type { ReactNode } from "react";
 import "./globals.css";
 import { NativeAppFlag } from "../components/NativeAppFlag";
+import { siteUrl } from "../lib/siteUrl";
 
 // The same pairing as the homepage: Urbanist for text, Instrument Serif italic for what Cece says.
 const urbanist = Urbanist({
@@ -26,6 +27,13 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl()),
+  openGraph: {
+    title: "Cece, your business voice assistant",
+    description: "A voice assistant that learns your business and answers from what you tell her.",
+    siteName: "CeCortex",
+    type: "website",
+  },
   title: "Cece, your business voice assistant | CeCortex",
   description:
     "Cece is a personal AI assistant for any business. She learns what yours does, keeps working in the cloud, and brings important things to your attention.",

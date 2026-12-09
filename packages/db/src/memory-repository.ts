@@ -153,7 +153,7 @@ export class MemoryFoundationRepository implements FoundationRepository {
 
     const branding: TenantBranding = {
       tenantId,
-      productName: input.productName ?? "CeCortex Realty",
+      productName: input.productName ?? "CeCortex",
       logoUrl: null,
       faviconUrl: null,
       primaryColor: "#0F172A",

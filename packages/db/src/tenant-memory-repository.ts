@@ -265,7 +265,7 @@ function toChunk({ embedding: _embedding, embeddingModel: _model, ...chunk }: St
 }
 
 /**
- * In-process store for tests and the local demo. Data is held per tenant partition, so a
+ * In-process store for tests. Data is held per tenant partition, so a
  * method can only ever see the partition of the context it was given.
  */
 export class InMemoryTenantMemoryRepository implements TenantMemoryRepository {

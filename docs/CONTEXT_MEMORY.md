@@ -202,8 +202,8 @@ dropped first), and the per-turn retrieval budget does not grow.
 Measured on 2026-12-09 with the first slice (section 8). The script built the old prompt from
 a saved copy of the previous `cecePersona.ts` and the new prompt from
 `packages/domain/src/cece-context.ts`. Tokens are estimated at 4 characters per token, as in
-`estimateTokensFromText` in `packages/ai/src/pricing.ts`. The case is the demo workspace with
-3 inquiries and the question "What does Hannah need before the tour?". The JSON schema
+`estimateTokensFromText` in `packages/ai/src/pricing.ts`. The case was the sample workspace of the first
+edition (since removed), with 3 inquiries and a question about one customer. The JSON schema
 (640 tokens) is included on both sides. History is left out because it is the same on both
 sides: 24 messages, about 430 tokens.
 
@@ -269,7 +269,7 @@ Second slice, storage (after the owner chose Supabase pgvector and Workers AI on
   `factExpiry`, and `chunkDocumentPages` (page-bounded chunks with overlap).
 - `packages/db/src/tenant-memory-repository.ts`: the `TenantMemoryRepository` interface,
   `planFactWrite` (the equilibrium rule shared by every store), and an in-memory
-  implementation for tests and the demo.
+  implementation for tests.
 - `packages/db/src/supabase-tenant-memory-repository.ts`: the Supabase implementation. It has
   a `user` mode (JWT, RLS, the tenant from the JWT) and a `service` mode (service role, every
   query filtered by the context's tenant).

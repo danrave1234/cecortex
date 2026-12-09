@@ -30,10 +30,5 @@
   },
   "triggers": {
     "crons": ["*/15 * * * *"]
-  },
-  "vars": {
-    "ENVIRONMENT": "development",
-    "OPENAI_MAIN_MODEL": "gpt-4.1-mini",
-    "OPENAI_REASONING_MODEL": "gpt-4.1"
   }
 }

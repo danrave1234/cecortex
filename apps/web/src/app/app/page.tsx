@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { Paywall } from "../../components/auth/Paywall";
 import { WorkspaceFoundationConsole } from "../../components/WorkspaceFoundationConsole";
-import { isAdminEmail } from "../../lib/admin/access";
+import { isAdminUser } from "../../lib/admin/access";
 import { readWorkspaceUsage } from "../../lib/assistantUsage";
 import { getSessionUser } from "../../lib/session";
 import { getSupabasePublicConfig } from "../../lib/supabase/config";
@@ -24,12 +24,12 @@ export default async function LiveAssistantPage() {
 
   const usage = await readWorkspaceUsage(workspace.tenant.id);
   // Admins are never limited, so they never see the paywall or a trial counter.
-  const admin = isAdminEmail(user.email);
+  const admin = isAdminUser(user);
   if (usage?.allowance.locked && !admin) {
     return (
       <Paywall
         email={user.email}
-        isAdmin={isAdminEmail(user.email)}
+        isAdmin={isAdminUser(user)}
         summary={{
           workspaceName: workspace.tenant.name,
           assistantName: workspace.assistant.assistantName,
@@ -43,8 +43,7 @@ export default async function LiveAssistantPage() {
   return (
     <WorkspaceFoundationConsole
       workspaces={workspaces}
-      initialView="focus"
-      viewer={{ fullName: user.fullName, email: user.email, isAdmin: isAdminEmail(user.email) }}
+      viewer={{ fullName: user.fullName, email: user.email, isAdmin: isAdminUser(user) }}
       plan={
         usage && !admin
           ? {

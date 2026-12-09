@@ -4,7 +4,7 @@ import {
   SERVER_LISTENING_USD_MICROS_PER_SECOND,
 } from "@cecortex/domain";
 import { NextResponse } from "next/server";
-import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
+import { loadAssistantAllowance, recordUsageAfterResponse, trialEndedResponse } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, resolveWorkspace } from "../../../../lib/ceceAccess";
 import {
   getCeceServerConfig,
@@ -24,21 +24,10 @@ const SPEECH_LANGUAGE = "en";
 // A short hint of words it should expect, so the wake phrase is spelled the way the app matches it.
 const SPEECH_HINT = "Hey Cece. Cece, what's waiting? Approve, hold, remember.";
 
-function transcriptionResponse(
-  rawText: string,
-  provider: string,
-  stats?: { peak: number; rms: number },
-) {
+function transcriptionResponse(rawText: string, provider: string) {
   const normalized = normalizeCeceTranscript(rawText);
   // Text in another script means the recogniser mis-heard English; it is dropped, not passed on.
   const filtered = isWhisperSilenceHallucination(normalized) || isUnintelligibleSpeech(normalized);
-  // What was said is never logged: a server log outlives the conversation and is read by other people.
-  console.log("[cece-stt]", {
-    peak: Number((stats?.peak ?? 0).toFixed(3)),
-    rms: Number((stats?.rms ?? 0).toFixed(4)),
-    heardChars: rawText.length,
-    filtered,
-  });
   return NextResponse.json(
     filtered
       ? { text: "", provider: "silence-filtered" }
@@ -47,7 +36,7 @@ function transcriptionResponse(
 }
 
 /** About three minutes of 16 kHz mono speech; a listen is capped at 45 seconds, so anything larger is not ours. */
-const MAX_CLIP_BYTES = 6_000_000;
+const MAX_CLIP_BYTES = 4_000_000;
 
 export async function POST(request: Request) {
   const access = await authorizeCeceRequest(request, "listen");
@@ -67,12 +56,10 @@ export async function POST(request: Request) {
   if (file instanceof Blob && file.size > MAX_CLIP_BYTES) {
     return NextResponse.json({ error: "Audio clip is too large." }, { status: 413 });
   }
-  let wavStats: { peak: number; rms: number } | undefined;
   let clipSeconds = 0;
   if (file instanceof Blob) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const { isWav, peak, rms, durationSec } = analyzeWav16Pcm(bytes);
-    wavStats = { peak, rms };
     clipSeconds = isWav ? Math.max(1, Math.ceil(durationSec)) : estimateClipSeconds(file.size, null);
     if (isWav && (peak < 0.012 || rms < 0.0025)) {
       return NextResponse.json({ text: "", provider: "vad-silence-gate" });
@@ -113,16 +100,19 @@ export async function POST(request: Request) {
         body: oaiForm,
         signal: AbortSignal.timeout(10000),
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        console.error("[transcribe] OpenAI refused", { model, status: res.status });
+        return null;
+      }
       const data = (await res.json()) as { text?: string };
-      return transcriptionResponse(data.text ?? "", `openai-${model}`, wavStats);
+      return transcriptionResponse(data.text ?? "", `openai-${model}`);
     };
 
     const result =
       (await attemptOpenAi("gpt-4o-mini-transcribe").catch(() => null)) ??
       (await attemptOpenAi("whisper-1").catch(() => null));
     if (result) {
-      void recordAssistantUsage(workspace, access.user?.userId ?? null, {
+      recordUsageAfterResponse(workspace, access.user?.userId ?? null, {
         category: "stt_seconds",
         provider: "openai",
         model: "gpt-4o-mini-transcribe",
@@ -149,14 +139,10 @@ export async function POST(request: Request) {
       });
       if (res.ok) {
         const data = (await res.json()) as { text?: string; transcript?: string };
-        return transcriptionResponse(
-          data.text ?? data.transcript ?? "",
-          "voicebox-whisper",
-          wavStats,
-        );
+        return transcriptionResponse(data.text ?? data.transcript ?? "", "voicebox-whisper");
       }
-    } catch {
-      // ignore
+    } catch (error) {
+      console.error("[transcribe] Voicebox failed", error instanceof Error ? error.name : error);
     }
   }
 
@@ -175,7 +161,7 @@ export async function POST(request: Request) {
     {
       error: "needs_stt_provider",
       message:
-        "Connect your OpenAI key (or start Voicebox / open localhost:3033 in Chrome) for live microphone transcription.",
+        "Voice transcription is not available right now. Type to Cece, or try again in a moment.",
     },
     { status: 422 },
   );

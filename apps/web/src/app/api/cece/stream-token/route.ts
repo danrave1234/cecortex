@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
-import { loadAssistantAllowance, trialEndedResponse } from "../../../../lib/assistantUsage";
+import { SERVER_LISTENING_USD_MICROS_PER_SECOND } from "@cecortex/domain";
+import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, resolveWorkspace, unknownWorkspaceResponse } from "../../../../lib/ceceAccess";
 import { getCeceServerConfig } from "../../../../lib/ceceServerConfig";
-import { readWorkspaceSettings, STREAM_SESSION_MAX_SECONDS } from "../../../../lib/workspaceSettings";
+import {
+  readWorkspaceSettings,
+  STREAM_PREPAID_SECONDS,
+  STREAM_SESSION_MAX_SECONDS,
+} from "../../../../lib/workspaceSettings";
 
 export const runtime = "nodejs";
 
@@ -32,7 +37,8 @@ export async function POST(request: Request) {
   if (settings.listeningEngine !== "streaming") {
     return NextResponse.json({ error: "streaming_off" }, { status: 409 });
   }
-  if (!allowance.serverListening) {
+  const secondsLeft = allowance.serverListeningSecondsLeft;
+  if (!allowance.serverListening || (secondsLeft !== null && secondsLeft < STREAM_PREPAID_SECONDS)) {
     return NextResponse.json({ error: "listening_limit" }, { status: 429 });
   }
 
@@ -52,6 +58,15 @@ export async function POST(request: Request) {
     if (typeof data.token !== "string" || !data.token) {
       return NextResponse.json({ error: "streaming_unavailable" }, { status: 503 });
     }
+    // Charged before the token leaves the server; /api/cece/stream-usage adds any time beyond it.
+    await recordAssistantUsage(workspace, access.user.userId, {
+      category: "stt_seconds",
+      provider: "elevenlabs",
+      model: "scribe_v2_realtime",
+      quantity: STREAM_PREPAID_SECONDS,
+      estimatedCostUsdMicros: STREAM_PREPAID_SECONDS * SERVER_LISTENING_USD_MICROS_PER_SECOND,
+      source: "web_voice",
+    });
     return NextResponse.json(
       { token: data.token, maxSeconds: STREAM_SESSION_MAX_SECONDS },
       { headers: { "Cache-Control": "no-store" } },

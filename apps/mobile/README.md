@@ -1,7 +1,7 @@
 # CeCortex mobile app
 
 A native Android and iOS shell (Capacitor 8) around the Cece web app. The app loads the
-hosted web app's `/mobile` page, so the UI and the server API always ship together. The
+hosted web app's `/app` page (its phone layout), so the UI and the server API always ship together. The
 native layer adds the microphone permission and, on Android, an in-app updater.
 
 | Platform | Status |
@@ -54,7 +54,7 @@ One-time setup:
      (PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("cecortex-release.jks"))`)
    - secrets `CECORTEX_ANDROID_KEYSTORE_PASSWORD`, `CECORTEX_ANDROID_KEY_ALIAS`, `CECORTEX_ANDROID_KEY_PASSWORD`
    - variable `CECORTEX_APP_URL`: the public https address of the web app's mobile page,
-     for example `https://app.example.com/mobile`
+     for example `https://cecortex.vercel.app/app`
 
 Each release: push a tag `android-v<major>.<minor>.<patch>`, for example
 `git tag -a android-v0.2.0 -m "Faster wake word" && git push origin android-v0.2.0`. The
@@ -74,14 +74,14 @@ pnpm --filter @cecortex/mobile sync:android      # copy config into the Android 
 pnpm --filter @cecortex/mobile open:android      # open in Android Studio and run
 ```
 
-Without `CECORTEX_APP_URL` the app loads `http://localhost:3210/mobile`. Through
+Without `CECORTEX_APP_URL` the app loads `http://localhost:3210/app`. Through
 `adb reverse` that is this machine's dev server, and because it is localhost the microphone
 works and the API accepts the requests as local development. Run `adb reverse` again after
 the emulator or phone reconnects. Release builds refuse plain http.
 
 ## The phone screen
 
-The app opens `/mobile`, which redirects to the signed-in app at `/app` (its phone layout).
+The app opens `/app`, the signed-in app (its phone layout).
 The earlier phone-only screen ran on sample data and was removed on 2026-12-09; a phone screen
 for real workspaces is still to be built.
 

@@ -96,14 +96,19 @@ export async function signInWithPasswordAction(
   redirect(next);
 }
 
-/** The address of this site as the visitor reached it, for links sent by email. */
+/**
+ * This site's address for links sent by email. SITE_URL is the public address; the request's
+ * own Host header is only used without it (local development), since a client can set it.
+ */
 async function siteOrigin(): Promise<string> {
+  const configured = process.env.SITE_URL?.trim().replace(/\/+$/, "");
+  if (configured && /^https?:\/\/[^/\s]+$/.test(configured)) return configured;
   const list = await headers();
   return `${list.get("x-forwarded-proto") ?? "http"}://${list.get("host") ?? "localhost"}`;
 }
 
 const RESET_SENT =
-  "If that account exists, a link to choose a new password is on its way. Open it on this device; it works once.";
+  "If that account exists, a link to choose a new password is on its way. It works once.";
 
 /**
  * Sends a password reset link. The reply is the same whether or not the account exists, so

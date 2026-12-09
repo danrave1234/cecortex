@@ -144,10 +144,6 @@ input:focus-visible {
   transition: border-color 160ms ease;
 }
 
-.tenant-pill:hover {
-  border-color: var(--line-strong);
-}
-
 .tenant-dot {
   width: 8px;
   height: 8px;
@@ -257,11 +253,6 @@ input:focus-visible {
   padding: 8px 0;
 }
 
-.cece-core[data-mobile="true"] {
-  flex: 1;
-  gap: 10px;
-}
-
 .cece-cue-row {
   min-height: 22px;
   display: flex;
@@ -325,10 +316,6 @@ input:focus-visible {
   color: var(--ink);
 }
 
-.cece-core[data-mobile="true"] .cece-caption {
-  font-size: 21px;
-}
-
 /* ElevenLabs LiveWaveform Slot */
 .cece-waveform-slot {
   width: min(260px, 76%);
@@ -347,112 +334,13 @@ input:focus-visible {
   height: 100%;
 }
 
-/* Ephemeral Contextual Call / Lead / Browser Action Slot */
+/* What she just did, such as a page she opened */
 .cece-ephemeral-slot {
   min-height: 76px;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.cece-call-dock {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-}
-
-.cece-caller-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  font-size: 13px;
-}
-
-.dot-sep {
-  width: 3px;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--line-strong);
-}
-
-.call-button-pair {
-  display: flex;
-  align-items: center;
-  gap: 32px;
-}
-
-.round-action {
-  width: 56px;
-  height: 56px;
-  border-radius: 999px;
-  border: none;
-  display: grid;
-  place-items: center;
-  transition: transform 160ms ease, box-shadow 180ms ease;
-}
-
-.round-action:hover {
-  transform: translateY(-1px);
-}
-
-.round-action:active {
-  transform: scale(0.95);
-}
-
-.round-answer {
-  background: #15803d;
-  color: #ffffff;
-  box-shadow: 0 14px 30px -10px rgba(21, 128, 61, 0.55);
-}
-
-.round-decline {
-  background: var(--surface-sunken);
-  color: var(--ink-secondary);
-  border: 1px solid var(--line);
-}
-
-.ephemeral-lead-pill {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
-  border-radius: 18px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  box-shadow: var(--shadow-dock);
-  max-width: 460px;
-  width: 100%;
-}
-
-.ephemeral-lead-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.ephemeral-lead-info strong {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.ephemeral-lead-info span {
-  font-size: 12.5px;
-  color: var(--ink-secondary);
-}
-
-.ephemeral-lead-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
 }
 
 .ephemeral-action-pill {
@@ -473,18 +361,6 @@ input:focus-visible {
 
 .ephemeral-link:hover {
   text-decoration: underline;
-}
-
-.sent-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 11px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #15803d;
-  background: color-mix(in srgb, #15803d 12%, transparent);
 }
 
 .whisper-chip {
@@ -508,57 +384,6 @@ input:focus-visible {
   background: var(--ink);
   border-color: var(--ink);
   color: var(--canvas);
-}
-
-/* Optional Mobile Handset Frame */
-.mobile-chassis {
-  width: 364px;
-  height: 670px;
-  border-radius: 44px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  box-shadow: var(--shadow-device);
-  padding: 14px 20px 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  overflow: hidden;
-}
-
-.mobile-status-bar {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  padding: 2px 4px 6px;
-}
-
-.mobile-clock {
-  font-family: var(--font-mono), monospace;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.mobile-speaker-pill {
-  width: 76px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--ink);
-  opacity: 0.92;
-}
-
-.mobile-sys-icons {
-  justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.mobile-home-bar {
-  align-self: center;
-  width: 112px;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--line-strong);
 }
 
 /* Minimal Floating Conversation Bar */
@@ -692,15 +517,6 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 18px;
-}
-
-.drawer-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 14px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
 }
 
 .drawer-group {
@@ -931,7 +747,7 @@ input:focus-visible {
   gap: 12px;
 }
 
-/* What she shows (an inquiry, a drafted reply) sits either side of her, never over her. */
+/* She sits in the middle column, leaving room either side on wide screens. */
 .focus-stage {
   width: 100%;
   max-width: 1240px;
@@ -946,90 +762,15 @@ input:focus-visible {
   grid-column: 2;
 }
 
-.show-panel {
-  width: min(320px, 100%);
-  padding: 22px;
-  border-radius: 20px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  display: grid;
-  gap: 14px;
-  text-align: left;
-}
-
-.show-panel-left {
-  grid-column: 1;
-  justify-self: end;
-}
-
-.show-panel-right {
-  grid-column: 3;
-  justify-self: start;
-}
-
-.show-panel-label {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-tertiary);
-}
-
-.show-panel-title {
-  margin: 0;
-  font-family: var(--font-serif), Georgia, serif;
-  font-style: italic;
-  font-weight: 400;
-  font-size: 30px;
-  line-height: 1.1;
-}
-
-.show-panel-facts {
-  margin: 0;
-  display: grid;
-}
-
-.show-panel-facts div {
-  display: grid;
-  grid-template-columns: 5em 1fr;
-  gap: 10px;
-  padding: 8px 0;
-  border-top: 1px solid var(--line);
-  font-size: 14px;
-}
-
-.show-panel-facts dt {
-  color: var(--ink-tertiary);
-}
-
-.show-panel-facts dd {
-  margin: 0;
-  color: var(--ink);
-}
-
-.show-panel-body {
-  margin: 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-  font-size: 14.5px;
-  line-height: 1.55;
-  color: var(--ink-secondary);
-  white-space: pre-line;
-}
-
 @media (max-width: 1080px) {
   .focus-stage {
     grid-template-columns: 1fr;
     justify-items: center;
   }
 
-  .focus-stage > .cece-core,
-  .show-panel-left,
-  .show-panel-right {
+  .focus-stage > .cece-core {
     grid-column: 1;
     justify-self: center;
-  }
-
-  .focus-stage > .cece-core {
-    order: -1;
   }
 }
 
@@ -1089,20 +830,6 @@ input:focus-visible {
     text-overflow: ellipsis;
   }
 
-  .mobile-chassis {
-    width: 100%;
-    height: auto;
-    border-radius: 26px;
-    border-color: var(--line);
-    box-shadow: none;
-    padding: 10px 12px;
-  }
-
-  .mobile-status-bar,
-  .mobile-home-bar {
-    display: none;
-  }
-
   /* Phone header, two rows: workspace and the round buttons, then the pills. The pills and
      round buttons are pulled out of .topbar-actions so they can sit on different rows. */
   .voice-topbar {
@@ -1141,11 +868,6 @@ input:focus-visible {
   .engine-pill > span {
     display: none;
   }
-
-  /* A phone always gets the phone layout, so the switch to preview it does nothing. */
-  .view-toggle-btn {
-    display: none;
-  }
 }
 
 /* Inside the Android and iOS apps the marketing site is not a destination. */
@@ -1159,7 +881,6 @@ html[data-native-app] .home-back-pill {
 
 @media (prefers-reduced-motion: reduce) {
   .orb-button,
-  .round-action,
   .tenant-pill,
   .conv-mic-btn {
     transition: none;

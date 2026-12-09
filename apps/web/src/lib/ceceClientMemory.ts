@@ -9,12 +9,12 @@ import { createAdminClient } from "./supabase/server";
 export type ClientMemoryCategory =
   | "preference"
   | "budget"
-  | "property"
+  | "product"
   | "timeline"
   | "note";
 
-/** Who worded the fact: the user directly, the model from what the user said, or an import. */
-export type ClientMemorySource = "user_said" | "assistant_inferred" | "seed";
+/** Who worded the fact: the user directly, or the model from what the user said. */
+export type ClientMemorySource = "user_said" | "assistant_inferred";
 
 export interface ClientMemoryFact {
   id: string;
@@ -52,12 +52,14 @@ function normalizeCategory(category?: string | null): ClientMemoryCategory {
   if (
     category === "preference" ||
     category === "budget" ||
-    category === "property" ||
+    category === "product" ||
     category === "timeline" ||
     category === "note"
   ) {
     return category;
   }
+  // Older notes were filed under "property", from when the app only served real estate.
+  if (category === "property") return "product";
   return "note";
 }
 
@@ -69,7 +71,8 @@ function fromMemoryFact(row: MemoryFact): ClientMemoryFact {
     fact: row.fact,
     category: normalizeCategory(row.category),
     updatedAt: row.updatedAt,
-    source: row.source === "assistant_inferred" || row.source === "seed" ? row.source : "user_said",
+    // Rows from older imports may say "seed"; anything not worded by the model counts as the user's own.
+    source: row.source === "assistant_inferred" ? "assistant_inferred" : "user_said",
     confirmations: row.confirmations,
     lastConfirmedAt: row.lastConfirmedAt,
   };

@@ -5,11 +5,9 @@ import {
   sanitizeChatHistory,
   selectRelevantFacts,
   TURN_LIMITS,
-  type ChatHistoryTurn,
 } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import type {
-  BuyerId,
   CeceAppContextPayload,
   CeceChatTurnResponse,
   CeceClientAction,
@@ -17,7 +15,7 @@ import type {
 import {
   chatCostUsdMicros,
   loadAssistantAllowance,
-  recordAssistantUsage,
+  recordUsageAfterResponse,
   trialEndedResponse,
 } from "../../../../lib/assistantUsage";
 import {
@@ -51,32 +49,23 @@ export const runtime = "nodejs";
 interface RawSchemaAction {
   type:
     | "switch_theme"
-    | "switch_view"
-    | "switch_workspace"
     | "set_palette"
     | "set_look"
     | "set_drawer"
     | "update_pref"
-    | "call_action"
-    | "lead_action"
     | "browser_action"
     | "memory_action"
     | "show_draft";
   theme: "daylight" | "evening" | null;
   look: LookId | null;
-  view: "focus" | "mobile" | null;
-  query: string | null;
   palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber" | null;
-  drawer: "settings" | "openai" | "memory" | "none" | null;
+  drawer: "settings" | "voice" | "memory" | "none" | null;
   proactiveCalls: boolean | null;
   quietHours: boolean | null;
   urgency: "urgent" | "important" | null;
   muted: boolean | null;
   voice: string | null;
-  ttsProvider: "openai" | "elevenlabs" | "voicebox" | "auto" | null;
-  callOp: "answer" | "decline" | "ring" | null;
-  leadOp: "approve" | "hold" | "show" | "hide" | null;
-  buyerId: BuyerId | null;
+  ttsProvider: "openai" | "elevenlabs" | null;
   browserOp:
     | "open_url"
     | "web_search"
@@ -104,15 +93,6 @@ function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
       case "switch_theme":
         if (item.theme) actions.push({ type: "switch_theme", theme: item.theme });
         break;
-      case "switch_view":
-        if (item.view) actions.push({ type: "switch_view", view: item.view });
-        break;
-      case "switch_workspace":
-        actions.push({
-          type: "switch_workspace",
-          query: item.query ?? undefined,
-        });
-        break;
       case "set_palette":
         if (item.palette) {
           actions.push({ type: "set_palette", palette: item.palette });
@@ -136,24 +116,6 @@ function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
           voice: item.voice ?? undefined,
           ttsProvider: item.ttsProvider ?? undefined,
         });
-        break;
-      case "call_action":
-        if (item.callOp) {
-          actions.push({
-            type: "call_action",
-            operation: item.callOp,
-            buyerId: item.buyerId ?? undefined,
-          });
-        }
-        break;
-      case "lead_action":
-        if (item.leadOp) {
-          actions.push({
-            type: "lead_action",
-            operation: item.leadOp,
-            buyerId: item.buyerId ?? undefined,
-          });
-        }
         break;
       case "browser_action":
         if (item.browserOp) {
@@ -222,17 +184,6 @@ function extractCompletedSpokenReply(partialJson: string): string | null {
   return null;
 }
 
-/**
- * The inquiry a request is about: the one whose customer's first name it mentions, else the
- * one on screen. Undefined when the workspace has none, so no action can name a made-up one.
- */
-function detectBuyer(lower: string, context: CeceAppContextPayload): BuyerId | undefined {
-  const words = new Set(lower.split(/[^\p{L}\p{N}']+/u).filter(Boolean));
-  const named = context.leads.find((lead) => words.has(firstNameOf(lead.buyerName).toLowerCase()));
-  if (named) return named.id;
-  return context.leads.find((lead) => lead.id === context.activeLeadId)?.id ?? context.leads[0]?.id;
-}
-
 function resolveKnownSiteUrl(rawTarget: string): string | null {
   const cleaned = rawTarget.trim().toLowerCase();
   const shortcuts: Record<string, string> = {
@@ -243,11 +194,10 @@ function resolveKnownSiteUrl(rawTarget: string): string | null {
     "google calendar": "https://calendar.google.com",
     maps: "https://www.google.com/maps",
     "google maps": "https://www.google.com/maps",
-    github: "https://github.com/danrave1234/cecortex",
+    github: "https://github.com",
     facebook: "https://www.facebook.com",
     messenger: "https://www.messenger.com",
     chatgpt: "https://chatgpt.com",
-    voicebox: "https://voicebox.sh",
     elevenlabs: "https://ui.elevenlabs.io",
     home: "/",
     website: "/",
@@ -281,16 +231,10 @@ function localTurn(
 
 const firstNameOf = (fullName: string): string => fullName.split(" ")[0] ?? fullName;
 
-/** "Carlo", "Carlo and Hannah", "Carlo, Hannah and Marco": a list the way it is said aloud. */
-function spokenList(items: string[]): string {
-  if (items.length <= 1) return items[0] ?? "";
-  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-}
-
 /** Said when a paid plan has used today's replies; the rules still answer what they can. */
 function allowanceTurn(): CeceChatTurnResponse {
   return localTurn(
-    "That's today's replies used. I can still change settings, take notes and run through what's waiting.",
+    "That's today's replies used. I can still change settings and take notes.",
   );
 }
 
@@ -302,17 +246,16 @@ function runLocalFallback(
   message: string,
   context: CeceAppContextPayload,
   memories: ClientMemoryFact[],
-  history: readonly ChatHistoryTurn[] = [],
 ): CeceChatTurnResponse {
   return (
-    matchLocalIntent(message, context, memories, history) ??
+    matchLocalIntent(message, context, memories) ??
     localTurn("I didn't catch that. Would you say it again?")
   );
 }
 
 /**
  * True when a request is simple enough to answer from the rules below without a model:
- * a handful of words and nothing that changes its meaning ("don't send it", "approve it but ...").
+ * a handful of words and nothing that changes its meaning ("don't open it", "dark mode but ...").
  * Skipping the model saves its cost and about a second of waiting on every such turn.
  */
 function isPlainRequest(message: string): boolean {
@@ -325,15 +268,8 @@ function matchLocalIntent(
   message: string,
   context: CeceAppContextPayload,
   memories: ClientMemoryFact[],
-  history: readonly ChatHistoryTurn[] = [],
 ): CeceChatTurnResponse | null {
   const lower = message.trim().toLowerCase();
-  const buyer = detectBuyer(lower, context);
-  const buyerObj = context.leads.find((l) => l.id === buyer) ?? context.leads[0];
-  const waiting = context.leads.filter((l) => l.status !== "approved");
-  const lastReply = [...history].reverse().find((turn) => turn.role === "assistant")?.content ?? "";
-  const offeredRundown = /\brun through them\b/i.test(lastReply);
-  const saidYes = /^(?:yes|yeah|yep|sure|ok|okay|please|go ahead)\b/.test(lower);
 
   const rememberMatch = message.match(/\bremember(?:\s+that)?\s+(.+)$/i);
   if (rememberMatch?.[1]) {
@@ -364,15 +300,9 @@ function matchLocalIntent(
     );
   }
 
-  // A rundown of what is waiting, asked for outright or as a yes to her own offer.
-  if (
-    /\b(rundown|run me through|catch me up|brief me|what'?s waiting|who'?s waiting|what do i have|any (?:new )?inquiries)\b/.test(lower) ||
-    (offeredRundown && saidYes)
-  ) {
-    if (waiting.length === 0) return localTurn("Nothing is waiting on you right now.");
-    const items = waiting.map((l) => `${firstNameOf(l.buyerName)} about ${l.property}`);
-    const count = waiting.length === 1 ? "One is" : `${waiting.length} are`;
-    return localTurn(`${count} waiting: ${spokenList(items)}. Where shall we begin?`);
+  // No channel delivers inquiries yet, so nothing is ever waiting.
+  if (/\b(rundown|run me through|catch me up|brief me|what'?s waiting|who'?s waiting|what do i have|any (?:new )?inquiries)\b/.test(lower)) {
+    return localTurn("Nothing is waiting on you right now.");
   }
 
   if (
@@ -381,16 +311,12 @@ function matchLocalIntent(
     ) ||
     /\b(can you hear me|are you listening)\b/.test(lower)
   ) {
-    return localTurn(
-      waiting.length > 0
-        ? `At your service, ${context.firstName}. ${waiting.length} ${waiting.length === 1 ? "inquiry is" : "inquiries are"} waiting. Shall I run through them?`
-        : `At your service, ${context.firstName}.`,
-    );
+    return localTurn(`At your service, ${context.firstName}.`);
   }
 
   if (/\b(who are you|what can you do|what do you do|help me)\b/.test(lower)) {
     return localTurn(
-      `I'm ${context.assistantName}. I keep track of what's waiting, remember your customers, and handle what you approve.`,
+      `I'm ${context.assistantName}. I remember your customers, draft your messages and run the app for you.`,
     );
   }
 
@@ -403,12 +329,6 @@ function matchLocalIntent(
   }
   if (/\b(light mode|daylight|lights on|bright mode|light theme)\b/.test(lower)) {
     return localTurn("Daylight, as you wish.", [{ type: "switch_theme", theme: "daylight" }]);
-  }
-  if (/\b(mobile view|phone view|show mobile|switch to mobile)\b/.test(lower)) {
-    return localTurn("The phone view.", [{ type: "switch_view", view: "mobile" }]);
-  }
-  if (/\b(focus mode|web view|desktop view|hide mobile)\b/.test(lower)) {
-    return localTurn("The desk view.", [{ type: "switch_view", view: "focus" }]);
   }
 
   // "Change your look to halo", "use the visor look".
@@ -436,24 +356,6 @@ function matchLocalIntent(
         ? { type: "browser_action", operation: "open_url", target: url }
         : { type: "browser_action", operation: "web_search", target: rawSite },
     ]);
-  }
-
-  if (/\b(hold|not now|later|wait on|park)\b/.test(lower) && buyerObj) {
-    return localTurn(`Very good. ${firstNameOf(buyerObj.buyerName)} is on hold.`, [
-      { type: "lead_action", operation: "hold", buyerId: buyer },
-    ]);
-  }
-
-  // Approving reaches a customer, so a bare "yes" only counts as an answer to her own question.
-  // "Don't send it" contains "send". With no model to read the sentence, a negation means leave it alone.
-  const negated = /\b(?:not|don'?t|never|shouldn'?t|wait)\b/.test(lower);
-  const askedToApprove = !negated && /\b(approve|send|confirm|lock|book|go ahead)\b/.test(lower);
-  const answeredHerQuestion = saidYes && lastReply.trim().endsWith("?") && !offeredRundown;
-  if ((askedToApprove || answeredHerQuestion) && buyerObj) {
-    return localTurn(
-      `Done. ${firstNameOf(buyerObj.buyerName)} has the confirmation.`,
-      [{ type: "lead_action", operation: "approve", buyerId: buyer }],
-    );
   }
 
   return null;
@@ -486,8 +388,6 @@ const RESPONSE_JSON_SCHEMA = {
             "type",
             "theme",
             "look",
-            "view",
-            "query",
             "palette",
             "drawer",
             "proactiveCalls",
@@ -496,9 +396,6 @@ const RESPONSE_JSON_SCHEMA = {
             "muted",
             "voice",
             "ttsProvider",
-            "callOp",
-            "leadOp",
-            "buyerId",
             "browserOp",
             "target",
             "memoryOp",
@@ -514,14 +411,10 @@ const RESPONSE_JSON_SCHEMA = {
               type: "string",
               enum: [
                 "switch_theme",
-                "switch_view",
-                "switch_workspace",
                 "set_palette",
                 "set_look",
                 "set_drawer",
                 "update_pref",
-                "call_action",
-                "lead_action",
                 "browser_action",
                 "memory_action",
                 "show_draft",
@@ -529,15 +422,13 @@ const RESPONSE_JSON_SCHEMA = {
             },
             theme: { type: ["string", "null"], enum: ["daylight", "evening", null] },
             look: { type: ["string", "null"], enum: [...LOOK_IDS, null] },
-            view: { type: ["string", "null"], enum: ["focus", "mobile", null] },
-            query: { type: ["string", "null"] },
             palette: {
               type: ["string", "null"],
               enum: ["Green and gold", "Navy and teal", "Ink and bronze", "Wine and amber", null],
             },
             drawer: {
               type: ["string", "null"],
-              enum: ["settings", "openai", "memory", "none", null],
+              enum: ["settings", "voice", "memory", "none", null],
             },
             proactiveCalls: { type: ["boolean", "null"] },
             quietHours: { type: ["boolean", "null"] },
@@ -549,19 +440,7 @@ const RESPONSE_JSON_SCHEMA = {
             voice: { type: ["string", "null"] },
             ttsProvider: {
               type: ["string", "null"],
-              enum: ["openai", "elevenlabs", "voicebox", "auto", null],
-            },
-            callOp: {
-              type: ["string", "null"],
-              enum: ["answer", "decline", "ring", null],
-            },
-            leadOp: {
-              type: ["string", "null"],
-              enum: ["approve", "hold", "show", "hide", null],
-            },
-            buyerId: {
-              // An id from the inquiries block; any other id is dropped by guardActions.
-              type: ["string", "null"],
+              enum: ["openai", "elevenlabs", null],
             },
             browserOp: {
               type: ["string", "null"],
@@ -585,7 +464,7 @@ const RESPONSE_JSON_SCHEMA = {
             memoryFact: { type: ["string", "null"] },
             memoryCategory: {
               type: ["string", "null"],
-              enum: ["preference", "budget", "property", "timeline", "note", null],
+              enum: ["preference", "budget", "product", "timeline", "note", null],
             },
             draftTo: { type: ["string", "null"] },
             draftSubject: { type: ["string", "null"] },
@@ -742,7 +621,7 @@ export async function POST(request: Request) {
 
   /** Charges a paid spoken reply to the workspace. */
   const chargeVoice = (clip: SynthesizedClip, text: string) => {
-    void recordAssistantUsage(workspace, userId, {
+    recordUsageAfterResponse(workspace, userId, {
       category: "tts_characters",
       provider: clip.provider,
       quantity: text.length,
@@ -753,7 +632,7 @@ export async function POST(request: Request) {
 
   /** Answers from the rules, with the same action checks as a model turn. */
   const replyLocally = async (turn: CeceChatTurnResponse) => {
-    const actions = guardActions(turn.actions, context);
+    const actions = guardActions(turn.actions);
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "user_said");
     return NextResponse.json(
       await attachAudio(
@@ -769,22 +648,18 @@ export async function POST(request: Request) {
 
   // Rules first: a plain request that a rule answers never reaches the model.
   const quick = cfg.openAiApiKey && isPlainRequest(message)
-    ? matchLocalIntent(message, context, memories, history)
+    ? matchLocalIntent(message, context, memories)
     : null;
   if (!cfg.openAiApiKey || quick) {
-    return replyLocally(quick ?? runLocalFallback(message, context, memories, history));
+    return replyLocally(quick ?? runLocalFallback(message, context, memories));
   }
   // Past the workspace's allowance only the rules answer; they cost nothing.
   if (!allowance.modelReplies) {
-    return replyLocally(matchLocalIntent(message, context, memories, history) ?? allowanceTurn());
+    return replyLocally(matchLocalIntent(message, context, memories) ?? allowanceTurn());
   }
 
   // Only the facts this message needs are sent; the rest stay in memory (docs/CONTEXT_MEMORY.md section 5).
-  const activeLead = context.leads.find((l) => l.id === context.activeLeadId);
-  const selectedFacts = selectRelevantFacts(memories, {
-    query: message,
-    focusNames: activeLead ? [activeLead.buyerName] : [],
-  });
+  const selectedFacts = selectRelevantFacts(memories, { query: message });
   const prompt = buildCecePrompt(context, selectedFacts, {
     userFullName: access.user.fullName,
     userRole,
@@ -831,7 +706,7 @@ export async function POST(request: Request) {
     if (!res.ok || !res.body) {
       const errDetail = await res.text().catch(() => "");
       console.error("[cece-chat] OpenAI HTTP", res.status, errDetail.slice(0, 300));
-      return replyLocally(runLocalFallback(message, context, memories, history));
+      return replyLocally(runLocalFallback(message, context, memories));
     }
 
     const reader = res.body.getReader();
@@ -888,7 +763,7 @@ export async function POST(request: Request) {
     // Counted whether or not the reply parses: the provider has already charged for it.
     const inputTokens = reportedUsage?.prompt_tokens ?? 0;
     const outputTokens = reportedUsage?.completion_tokens ?? 0;
-    void recordAssistantUsage(workspace, userId, {
+    recordUsageAfterResponse(workspace, userId, {
       category: "ai_tokens",
       provider: "openai",
       model: chatModel,
@@ -900,7 +775,7 @@ export async function POST(request: Request) {
     });
 
     if (!fullJson.trim()) {
-      return replyLocally(runLocalFallback(message, context, memories, history));
+      return replyLocally(runLocalFallback(message, context, memories));
     }
 
     const parsed = JSON.parse(fullJson) as {
@@ -913,12 +788,8 @@ export async function POST(request: Request) {
     const endConversation = parsed.endConversation === true;
     const actions = guardActions(
       normalizeSchemaActions(Array.isArray(parsed.actions) ? (parsed.actions as RawSchemaAction[]) : []),
-      context,
     );
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "assistant_inferred");
-    const isRingOnly = actions.some(
-      (a) => a.type === "call_action" && a.operation === "ring",
-    );
 
     const turn: CeceChatTurnResponse = {
       spokenReply,
@@ -931,20 +802,22 @@ export async function POST(request: Request) {
       repliesLeft: allowance.modelRepliesLeft === null ? null : Math.max(0, allowance.modelRepliesLeft - 1),
     };
 
-    const matchingPending =
-      !isRingOnly && startedTtsForText === spokenReply ? pendingTts : null;
+    const matchingPending = startedTtsForText === spokenReply ? pendingTts : null;
 
     return NextResponse.json(
       await attachAudio(
         turn,
-        includeAudio && !isRingOnly,
+        includeAudio,
         matchingPending,
         allowance.paidVoice,
         chargeVoice,
         speech,
       ),
     );
-  } catch {
-    return replyLocally(runLocalFallback(message, context, memories, history));
+  } catch (error) {
+    // The model call, its streaming or its JSON failed: she answers from the rules instead, and
+    // the cause is logged (never the user's words).
+    console.error("[chat] model turn failed", error instanceof Error ? `${error.name}: ${error.message.slice(0, 160)}` : error);
+    return replyLocally(runLocalFallback(message, context, memories));
   }
 }

@@ -25,7 +25,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Every admin change to a workspace is written to that workspace's audit log. */
 async function audit(tenantId: string, actorUserId: string, action: string, summary: string, metadata: object) {
   const admin = createAdminClient();
-  await admin?.from("audit_logs").insert({
+  const result = await admin?.from("audit_logs").insert({
     tenant_id: tenantId,
     actor_type: "user",
     actor_user_id: actorUserId,
@@ -36,6 +36,8 @@ async function audit(tenantId: string, actorUserId: string, action: string, summ
     summary: summary.slice(0, 500),
     metadata: { ...metadata, via: "admin_dashboard" },
   });
+  // The change itself has happened; a missing audit entry is logged rather than undoing it.
+  if (result?.error) console.error("[admin] audit entry not written", { tenantId, action, error: result.error.message });
 }
 
 /** Moves a workspace to another plan. Moving off the trial lifts the paywall at once. */
@@ -140,28 +142,40 @@ export async function createAccountAction(_previous: AdminFormState, form: FormD
   if (error || !data.user) {
     return { error: error?.code === "email_exists" ? "An account with that email already exists." : "The account could not be created." };
   }
-  if (username) await admin.from("profiles").update({ username }).eq("id", data.user.id);
+  const problems: string[] = [];
+  if (username) {
+    const { error: usernameError } = await admin.from("profiles").update({ username }).eq("id", data.user.id);
+    if (usernameError) problems.push("the username was not saved");
+  }
 
-  const person = { userId: data.user.id, email, fullName: fullName || username || email.split("@")[0]! };
-  if (role) await saveUserRole(person.userId, role).catch(() => undefined);
+  const person = { userId: data.user.id, email, fullName: fullName || username || email.split("@")[0]!, emailConfirmed: true };
+  if (role) await saveUserRole(person.userId, role).catch(() => problems.push("their role was not saved"));
+  const unsaved = problems.length > 0 ? ` Note: ${problems.join(" and ")}.` : "";
   if (!businessName) {
     revalidatePath("/admin");
-    return { error: null, notice: `Account created for ${email}. They set up their workspace on first sign-in.` };
+    return { error: null, notice: `Account created for ${email}. They set up their workspace on first sign-in.${unsaved}` };
   }
 
   try {
     const tenantId = await createUserWorkspace(person, {
       name: businessName,
       assistantName: "Cece",
-      tenantType: "independent_agent",
+      // The stored type names predate the product being for every business: one person, or a team.
+      tenantType: plan === "brokerage" || plan === "enterprise" ? "brokerage" : "independent_agent",
       timezone: "Asia/Manila",
       businessProfile,
       assistantPurpose,
     });
-    await admin
+    const { error: quotaError } = await admin
       .from("tenant_quotas")
       .update({ plan_tier: plan as PlanTier, trial_model_replies: trialReplies, updated_by: actor.userId })
       .eq("tenant_id", tenantId);
+    if (quotaError) {
+      revalidatePath("/admin");
+      return {
+        error: `Account and workspace created for ${email}, but the plan was not set. Set it in the table below.${unsaved}`,
+      };
+    }
     await audit(tenantId, actor.userId, "account.created", `Account and workspace created from the admin dashboard on the ${plan} plan`, {
       plan,
       trialModelReplies: trialReplies,
@@ -173,5 +187,5 @@ export async function createAccountAction(_previous: AdminFormState, form: FormD
   }
 
   revalidatePath("/admin");
-  return { error: null, notice: `Account and workspace created for ${email} on the ${plan} plan. They can sign in now.` };
+  return { error: null, notice: `Account and workspace created for ${email} on the ${plan} plan. They can sign in now.${unsaved}` };
 }

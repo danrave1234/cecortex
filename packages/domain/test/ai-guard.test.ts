@@ -163,6 +163,12 @@ describe("createRateLimiter", () => {
 });
 
 describe("safeInternalPath", () => {
+  it("refuses paths that URL parsing would turn into another site", () => {
+    for (const value of ["/\t/evil.example", "/\n/evil.example", "/\r//evil.example", "/ /evil.example", "/\u0000/x"]) {
+      expect(safeInternalPath(value, "/home")).toBe("/home");
+    }
+  });
+
   it("keeps a path inside the app", () => {
     expect(safeInternalPath("/app", "/home")).toBe("/app");
     expect(safeInternalPath("/app/setup?x=1", "/home")).toBe("/app/setup?x=1");

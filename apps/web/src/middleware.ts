@@ -31,5 +31,7 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   // Pages and API routes that depend on who is signed in; static files and the public homepage are skipped.
-  matcher: ["/app/:path*", "/login", "/auth/:path*", "/api/cece/:path*", "/mobile/:path*"],
+  // Every page and route that reads the session, so a refreshed sign-in is saved in cookies;
+  // server components cannot write them, and a lost refresh signs the user out.
+  matcher: ["/app/:path*", "/admin/:path*", "/login/:path*", "/auth/:path*", "/api/cece/:path*", "/api/admin/:path*"],
 };

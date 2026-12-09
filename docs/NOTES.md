@@ -5,7 +5,7 @@ Decisions and deferred items from design sessions. This is not a spec. Move an i
 
 ## Positioning (decided 2026-12-09)
 
-- CeCortex is for every business. It is not a real estate product. Real estate is the first demo.
+- CeCortex is for every business. It is not a real estate product, and it has no sample data.
 - That is the reason the platform is tenant-based: each client is a tenant with its own data,
   memory, settings and branding.
 - Onboarding a new tenant should collect data about that business: what it does, what it sells,
@@ -120,8 +120,8 @@ actions she can take in `apps/web/src/lib/ceceActions.ts`.
 - Fixed: after a server-transcribed listen ended, the "Hey Cece" watcher was never resumed
   (`startStreamingWavListen` in `apps/web/src/lib/speechEngine.ts`), so the wake phrase stopped
   working after the first exchange.
-- What she shows (an inquiry, a drafted reply) appears in panels left and right of her on wide
-  screens, and stays as a small pill in the phone view. The draft texts are demo copy.
+- Drafts she writes (emails, messages) open in a side panel with Copy and Open in email app;
+  she never sends them. Inquiry panels were removed with the sample data and return with channels.
 
 ## Speed, cost and English (2026-12-09)
 
@@ -318,8 +318,8 @@ Not done:
   `ASSISTANT_PLAN_LIMITS` in `packages/domain/src/assistant-limits.ts`) and never lock.
 - The app shows "Free trial · N of 30 replies left"; settings, notes and the rundown do not use replies.
 - Usage is read from `usage_ledger` before each paid call and recorded after it
-  (`apps/web/src/lib/assistantUsage.ts`). Anything unreadable allows nothing paid. The demo uses
-  paid services only on the developer's own machine. One workspace per account.
+  (`apps/web/src/lib/assistantUsage.ts`). Anything unreadable allows nothing paid. Admins (ADMIN_EMAILS,
+  confirmed address) have no limits; their use is still recorded. One workspace per account.
 - There is no online payment yet: the paywall's plan buttons start an email, and an admin moves
   the workspace to a paid plan in `/admin`.
 - Two requests at the same moment can both pass the check, so a trial can end one reply late.

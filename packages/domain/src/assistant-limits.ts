@@ -109,7 +109,7 @@ export const UNLIMITED_ALLOWANCE: AssistantAllowance = {
   limited: [],
 };
 
-/** Nothing paid, but not locked: the public demo, and any workspace whose usage cannot be read. */
+/** Nothing paid, but not locked: a request without a workspace, or one whose usage cannot be read. */
 export const FREE_ONLY_ALLOWANCE: AssistantAllowance = {
   locked: false,
   modelReplies: false,

@@ -53,6 +53,8 @@ export interface MemberWorkspace {
   slug: string;
   name: string;
   assistantName: string;
+  /** The user's role in it: owner, admin, manager, agent or viewer. */
+  role: string;
 }
 
 /**
@@ -66,7 +68,7 @@ export async function findMemberWorkspace(userId: string, requested: unknown): P
 
   const { data, error } = await client
     .from("tenant_memberships")
-    .select("tenants(id, slug, name, status, tenant_assistant_settings(assistant_name))")
+    .select("role, tenants(id, slug, name, status, tenant_assistant_settings(assistant_name))")
     .eq("user_id", userId)
     .eq("status", "active");
   if (error) throw new Error("Could not read workspace memberships.");
@@ -95,6 +97,7 @@ export async function findMemberWorkspace(userId: string, requested: unknown): P
       slug: tenant.slug,
       name: tenant.name,
       assistantName: settings?.assistant_name?.trim() || "Cece",
+      role: String(row.role ?? ""),
     };
   }
   return null;

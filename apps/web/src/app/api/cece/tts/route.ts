@@ -1,6 +1,6 @@
 import { clampText, TURN_LIMITS } from "@cecortex/domain";
 import { NextResponse } from "next/server";
-import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
+import { loadAssistantAllowance, recordUsageAfterResponse, trialEndedResponse } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, resolveWorkspace } from "../../../../lib/ceceAccess";
 import { getCeceServerConfig } from "../../../../lib/ceceServerConfig";
 import { isPaidFreshClip, paidVoiceCostMicros, synthesizeCeceSpeech } from "../../../../lib/ceceTtsServer";
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     allowPaid: allowance.paidVoice,
   });
   if (clip && isPaidFreshClip(clip)) {
-    void recordAssistantUsage(workspace, access.user?.userId ?? null, {
+    recordUsageAfterResponse(workspace, access.user?.userId ?? null, {
       category: "tts_characters",
       provider: clip.provider,
       quantity: text.length,

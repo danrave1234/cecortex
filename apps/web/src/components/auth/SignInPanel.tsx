@@ -39,6 +39,7 @@ const ERROR_TEXT: Record<string, string> = {
   callback: "The sign-in could not be completed. Please try again.",
   cancelled: "Sign-in was cancelled.",
   reset: "That reset link has expired or was already used. Ask for a new one.",
+  link: "That email link has expired or was already used. Sign in, or ask for a new one.",
 };
 
 const INITIAL: PasswordFormState = { error: null };

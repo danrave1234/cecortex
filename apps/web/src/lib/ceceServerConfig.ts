@@ -1,9 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
-
 export type TtsProviderPreference = "openai" | "elevenlabs" | "voicebox" | "auto";
-
-export const TTS_PROVIDER_PREFERENCES: readonly TtsProviderPreference[] = ["openai", "elevenlabs", "voicebox", "auto"];
 
 /** ElevenLabs' "Sarah", a premade voice every account has; used until another is chosen. */
 export const ELEVENLABS_DEFAULT_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
@@ -28,112 +23,45 @@ export interface CeceRuntimeConfig {
   openAiModel: string;
   voiceboxUrl: string;
   ttsProvider: TtsProviderPreference;
-  /** True when someone picked the voice engine (in settings or CECE_TTS_PROVIDER), not the built-in default. */
+  /** True when CECE_TTS_PROVIDER names the voice engine, rather than the built-in default applying. */
   ttsProviderChosen: boolean;
   voice: string;
 }
 
-const globalStore = globalThis as unknown as {
-  __ceceRuntimeConfig?: Partial<CeceRuntimeConfig>;
-};
-
-function getOverrides(): Partial<CeceRuntimeConfig> {
-  if (!globalStore.__ceceRuntimeConfig) {
-    globalStore.__ceceRuntimeConfig = {};
-  }
-  return globalStore.__ceceRuntimeConfig;
-}
-
+/** Read from the environment on every call; nothing at runtime can change it. */
 export function getCeceServerConfig(): CeceRuntimeConfig {
-  const overrides = getOverrides();
-  const rawKey = (overrides.openAiApiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
+  const rawKey = (process.env.OPENAI_API_KEY ?? "").trim();
   const openAiApiKey =
     rawKey && !rawKey.includes("replace_me") ? rawKey : "";
 
   const envProvider = process.env.CECE_TTS_PROVIDER;
   const normalizedProvider: TtsProviderPreference =
-    overrides.ttsProvider ??
-    (envProvider === "voicebox" || envProvider === "auto" || envProvider === "elevenlabs"
+    envProvider === "voicebox" || envProvider === "auto" || envProvider === "elevenlabs"
       ? envProvider
-      : "openai");
+      : "openai";
 
   return {
     openAiApiKey,
     elevenLabsApiKey: (process.env.ELEVENLABS_API_KEY ?? "").trim(),
-    openAiModel:
-      (
-        overrides.openAiModel ??
-        process.env.OPENAI_MAIN_MODEL ??
-        "gpt-5.4-mini"
-      ).trim(),
-    voiceboxUrl: (
-      overrides.voiceboxUrl ??
-      process.env.VOICEBOX_URL ??
-      "http://127.0.0.1:17493"
-    ).replace(/\/+$/, ""),
+    openAiModel: (process.env.OPENAI_MAIN_MODEL ?? "gpt-5.4-mini").trim(),
+    voiceboxUrl: (process.env.VOICEBOX_URL ?? "http://127.0.0.1:17493").replace(/\/+$/, ""),
     ttsProvider: normalizedProvider,
     ttsProviderChosen:
-      overrides.ttsProvider !== undefined ||
       envProvider === "openai" ||
       envProvider === "voicebox" ||
       envProvider === "auto" ||
       envProvider === "elevenlabs",
-    voice: (overrides.voice ?? process.env.CECE_VOICE ?? "marin").trim(),
+    voice: (process.env.CECE_VOICE ?? "marin").trim(),
   };
-}
-
-export function updateCeceServerConfig(
-  patch: Partial<CeceRuntimeConfig>,
-): CeceRuntimeConfig {
-  const overrides = getOverrides();
-  if (patch.openAiApiKey !== undefined) {
-    overrides.openAiApiKey = patch.openAiApiKey.trim();
-  }
-  if (patch.openAiModel !== undefined) {
-    overrides.openAiModel = patch.openAiModel.trim();
-  }
-  if (patch.voiceboxUrl !== undefined) {
-    overrides.voiceboxUrl = patch.voiceboxUrl.trim().replace(/\/+$/, "");
-  }
-  if (patch.ttsProvider !== undefined) {
-    overrides.ttsProvider = patch.ttsProvider;
-  }
-  if (patch.voice !== undefined) {
-    overrides.voice = patch.voice.trim();
-  }
-  return getCeceServerConfig();
-}
-
-export function maskApiKey(key: string): string | null {
-  if (!key || key.length < 10) return null;
-  // Only the tail: enough to tell two keys apart, nothing that narrows a guess at the rest.
-  return `…${key.slice(-4)}`;
-}
-
-export async function persistEnvLocalKey(
-  name: string,
-  value: string,
-): Promise<void> {
-  const envPath = path.join(process.cwd(), ".env.local");
-  let existing = "";
-  try {
-    existing = await readFile(envPath, "utf8");
-  } catch {
-    existing = "";
-  }
-  const lines = existing
-    .split(/\r?\n/)
-    .filter((line) => line.length > 0 && !line.startsWith(`${name}=`));
-  if (value.trim()) {
-    lines.push(`${name}=${value.trim()}`);
-  }
-  await writeFile(envPath, `${lines.join("\n")}\n`, "utf8");
 }
 
 export async function probeVoicebox(voiceboxUrl: string): Promise<{
   reachable: boolean;
   profiles: VoiceboxProfile[];
 }> {
+  // Voicebox runs on a developer's own machine. A deployed server without VOICEBOX_URL would
+  // only spend up to 0.8 s on every request finding out it is not there.
+  if (process.env.NODE_ENV === "production" && !process.env.VOICEBOX_URL) return { reachable: false, profiles: [] };
   try {
     // Voicebox's OpenAI-style voice list: saved profiles first, then every engine's built-in voices.
     const res = await fetch(`${voiceboxUrl}/v1/audio/voices`, {

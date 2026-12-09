@@ -10,7 +10,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
  * as localhost the page counts as a secure context, so the microphone works, and the API
  * treats it as the developer's own machine.
  */
-const DEV_URL = "http://localhost:3210/mobile";
+const DEV_URL = "http://localhost:3210/app";
 const appUrl = (process.env.CECORTEX_APP_URL ?? "").trim() || DEV_URL;
 
 if (process.env.CECORTEX_RELEASE === "1" && !appUrl.startsWith("https://")) {

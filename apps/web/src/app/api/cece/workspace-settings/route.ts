@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
-import { isAdminEmail } from "../../../../lib/admin/access";
-import { authorizeCeceRequest, resolveWorkspace, unknownWorkspaceResponse } from "../../../../lib/ceceAccess";
+import { isAdminUser } from "../../../../lib/admin/access";
+import {
+  authorizeCeceRequest,
+  canManageAssistant,
+  resolveWorkspace,
+  unknownWorkspaceResponse,
+} from "../../../../lib/ceceAccess";
 import {
   CHAT_MODELS,
   cleanProfileText,
@@ -26,7 +31,7 @@ export async function GET(request: Request) {
   const workspace = await resolveWorkspace(new URL(request.url).searchParams.get("tenantId"), access);
   if (!workspace) return unknownWorkspaceResponse();
 
-  const admin = isAdminEmail(access.user.email);
+  const admin = isAdminUser(access.user);
   const [settings, userRole] = await Promise.all([
     readWorkspaceSettings(workspace.tenantId),
     readUserRole(access.user.userId),
@@ -57,6 +62,14 @@ export async function POST(request: Request) {
   const workspace = await resolveWorkspace(body.tenantId, access);
   if (!workspace) return unknownWorkspaceResponse();
 
+  // Anyone may change their own role; the workspace's settings need its owner or an admin.
+  const changesWorkspace = ["voice", "chatModel", "businessProfile", "assistantPurpose", "listeningEngine"].some(
+    (key) => body[key] !== undefined,
+  );
+  if (changesWorkspace && !canManageAssistant(workspace) && !isAdminUser(access.user)) {
+    return NextResponse.json({ error: "Only the workspace's owner or an admin can change these settings." }, { status: 403 });
+  }
+
   const patch: Parameters<typeof saveWorkspaceSettings>[2] = {};
 
   if (body.voice === null) {
@@ -71,7 +84,7 @@ export async function POST(request: Request) {
 
   if (body.chatModel !== undefined) {
     // The model sets what every reply costs, so only CeCortex admins choose it.
-    if (!isAdminEmail(access.user.email)) {
+    if (!isAdminUser(access.user)) {
       return NextResponse.json({ error: "Only an admin can change the AI model." }, { status: 403 });
     }
     if (body.chatModel !== null && !isChatModel(body.chatModel)) {

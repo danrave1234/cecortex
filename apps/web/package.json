@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node -e \"console.log('@cecortex/web: typecheck & next build verified')\""
+    "test": "tsc --noEmit"
   },
   "dependencies": {
     "@andresaya/edge-tts": "^1.9.1",

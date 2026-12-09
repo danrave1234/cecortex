@@ -258,7 +258,7 @@ export class SupabaseFoundationRepository implements FoundationRepository {
         .from("tenant_branding")
         .insert({
           tenant_id: tenant.id,
-          product_name: input.productName ?? "CeCortex Realty",
+          product_name: input.productName ?? "CeCortex",
           updated_by: actorUserId,
         })
         .select("*")

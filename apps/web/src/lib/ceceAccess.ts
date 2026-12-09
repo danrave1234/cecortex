@@ -31,7 +31,8 @@ const ROUTE_LIMITS: Record<CeceRouteKind, { perMinute: number; maxBodyBytes: num
   chat: { perMinute: 30, maxBodyBytes: 64_000 },
   speech: { perMinute: 60, maxBodyBytes: 8_000 },
   // The wake watcher sends a short clip each time it hears a voice, so listening needs more room.
-  listen: { perMinute: 120, maxBodyBytes: 6_000_000 },
+  // Under Vercel's 4.5 MB request limit, which would otherwise refuse the clip itself.
+  listen: { perMinute: 120, maxBodyBytes: 4_000_000 },
   memory: { perMinute: 60, maxBodyBytes: 8_000 },
   config: { perMinute: 30, maxBodyBytes: 8_000 },
 };
@@ -99,6 +100,8 @@ export interface CeceWorkspaceIdentity {
   tenantId: string;
   workspaceName: string;
   assistantName: string;
+  /** The caller's role in the workspace. */
+  role: string;
 }
 
 /**
@@ -113,8 +116,13 @@ export async function resolveWorkspace(
 
   const member = await findMemberWorkspace(access.user.userId, requested);
   return member
-    ? { tenantId: member.tenantId, workspaceName: member.name, assistantName: member.assistantName }
+    ? { tenantId: member.tenantId, workspaceName: member.name, assistantName: member.assistantName, role: member.role }
     : null;
+}
+
+/** Roles that may change a workspace's assistant, as the database's assistant:manage permission allows. */
+export function canManageAssistant(workspace: CeceWorkspaceIdentity): boolean {
+  return workspace.role === "owner" || workspace.role === "admin";
 }
 
 export function unknownWorkspaceResponse(): NextResponse {
@@ -123,30 +131,16 @@ export function unknownWorkspaceResponse(): NextResponse {
 
 /**
  * Rebuilds the app context from a request into a known shape. Every string is cut to a
- * length, the list of inquiries is capped, and the workspace and assistant names come from
- * the server's own record so a caller cannot rename the assistant or the business it serves.
+ * length, and the workspace and assistant names come from the server's own record so a caller
+ * cannot rename the assistant or the business it serves. No channel delivers inquiries yet, so
+ * the list is always empty whatever the caller sends: a page cannot put made-up ones in front
+ * of the model.
  */
 export function buildChatContext(raw: unknown, workspace: CeceWorkspaceIdentity): CeceAppContextPayload {
   const input = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const prefs = (typeof input.preferences === "object" && input.preferences !== null
     ? input.preferences
     : {}) as Record<string, unknown>;
-  const rawLeads = Array.isArray(input.leads) ? input.leads.slice(0, TURN_LIMITS.inquiries) : [];
-
-  const leads: CeceAppContextPayload["leads"] = [];
-  for (const item of rawLeads) {
-    if (typeof item !== "object" || item === null) continue;
-    const lead = item as Record<string, unknown>;
-    const id = clampText(lead.id, 40);
-    if (!id) continue;
-    leads.push({
-      id,
-      buyerName: clampText(lead.buyerName, TURN_LIMITS.nameChars),
-      property: clampText(lead.property, 80),
-      shortTag: clampText(lead.shortTag, 40),
-      status: clampText(lead.status, 20),
-    });
-  }
 
   return {
     tenantId: workspace.tenantId,
@@ -154,10 +148,10 @@ export function buildChatContext(raw: unknown, workspace: CeceWorkspaceIdentity)
     assistantName: workspace.assistantName,
     workspaceName: workspace.workspaceName,
     surface: input.surface === "daylight" ? "daylight" : "evening",
-    viewMode: input.viewMode === "mobile" ? "mobile" : "focus",
+    viewMode: "focus",
     orbState: clampText(input.orbState, 20),
-    activeLeadId: clampText(input.activeLeadId, 40),
-    leads,
+    activeLeadId: "",
+    leads: [],
     preferences: {
       proactiveCallsEnabled: prefs.proactiveCallsEnabled === true,
       quietHoursEnabled: prefs.quietHoursEnabled === true,
@@ -181,22 +175,14 @@ const MIN_FORGET_QUERY_CHARS = 3;
 
 /**
  * Checks each action before it is carried out or sent to the app. The model's output is not
- * trusted: text a customer wrote can steer it, so an action is dropped when it names an
- * inquiry that is not on screen, opens anything but a web page, or would wipe notes wholesale.
+ * trusted: text a customer wrote can steer it, so an action is dropped when it opens anything
+ * but a web page or would wipe notes wholesale.
  */
-export function guardActions(
-  actions: readonly CeceClientAction[],
-  context: CeceAppContextPayload,
-): CeceClientAction[] {
-  const inquiryIds = new Set(context.leads.map((l) => l.id));
+export function guardActions(actions: readonly CeceClientAction[]): CeceClientAction[] {
   const guarded: CeceClientAction[] = [];
 
   for (const action of actions) {
     switch (action.type) {
-      case "lead_action":
-      case "call_action":
-        if (action.buyerId === undefined || inquiryIds.has(action.buyerId)) guarded.push(action);
-        break;
       case "browser_action": {
         if (action.operation === "open_url") {
           const target = safeBrowserTarget(action.target);
@@ -228,9 +214,6 @@ export function guardActions(
       }
       case "update_pref":
         guarded.push({ ...action, voice: isVoiceName(action.voice) ? action.voice.trim() : undefined });
-        break;
-      case "switch_workspace":
-        guarded.push({ type: "switch_workspace", query: clampText(action.query, 80) || undefined });
         break;
       case "show_draft": {
         // Shown to the user only; nothing is sent. The address is kept only if it looks like one.

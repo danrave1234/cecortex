@@ -9,8 +9,8 @@ import {
   type AssistantPlanLimits,
   type PlanTier,
 } from "@cecortex/domain";
-import { NextResponse } from "next/server";
-import { isAdminEmail } from "./admin/access";
+import { after, NextResponse } from "next/server";
+import { isAdminUser } from "./admin/access";
 import type { CeceAccess, CeceWorkspaceIdentity } from "./ceceAccess";
 import { createAdminClient } from "./supabase/server";
 
@@ -74,15 +74,9 @@ export async function readWorkspaceUsage(tenantId: string): Promise<WorkspaceUsa
     .eq("tenant_id", tenantId)
     .eq("category", "ai_tokens")
     .eq("metadata->>source", "web_chat");
-  let listening = admin
-    .from("usage_ledger")
-    .select("category, quantity")
-    .eq("tenant_id", tenantId)
-    .in("category", ["stt_seconds", "tts_characters"]);
-  if (since) {
-    replies = replies.gte("occurred_at", since);
-    listening = listening.gte("occurred_at", since);
-  }
+  // Summed in the database: summing rows here stopped at the API's 1,000-row page.
+  const listening = admin.rpc("usage_totals", { p_tenant_id: tenantId, p_since: since });
+  if (since) replies = replies.gte("occurred_at", since);
   const [repliesRes, listeningRes] = await Promise.all([replies, listening]);
   if (repliesRes.error || listeningRes.error) {
     console.error("[usage] could not read usage", {
@@ -93,8 +87,8 @@ export async function readWorkspaceUsage(tenantId: string): Promise<WorkspaceUsa
     return null;
   }
 
-  const sumOf = (category: string) =>
-    (listeningRes.data ?? []).filter((row) => row.category === category).reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
+  const totals = (listeningRes.data ?? []) as Array<{ category: string; total: number | string }>;
+  const sumOf = (category: string) => Number(totals.find((row) => row.category === category)?.total ?? 0) || 0;
   const usedNow = {
     modelReplies: repliesRes.count ?? 0,
     serverListeningSeconds: sumOf("stt_seconds"),
@@ -114,7 +108,7 @@ export async function loadAssistantAllowance(
 ): Promise<AssistantAllowance> {
   // CeCortex admins run the service: no trial, paywall or daily limit applies to them. Their
   // use is still recorded in the workspace's ledger, so its cost stays visible.
-  if (isAdminEmail(access.user.email)) return UNLIMITED_ALLOWANCE;
+  if (isAdminUser(access.user)) return UNLIMITED_ALLOWANCE;
   if (!isMemberWorkspace(workspace)) {
     return access.localDevelopment ? UNLIMITED_ALLOWANCE : FREE_ONLY_ALLOWANCE;
   }
@@ -144,6 +138,19 @@ export interface AssistantUsageEntry {
  * Adds a paid call to the workspace's usage. A failed write is
  * logged rather than shown: the reply has already been paid for, and failing it would not undo that.
  */
+/**
+ * Records usage once the response has gone out, without making the user wait for the write.
+ * `after` keeps a serverless function alive until it finishes; a bare promise could be cut off
+ * when the response ends, leaving usage unrecorded and limits leaking.
+ */
+export function recordUsageAfterResponse(
+  workspace: CeceWorkspaceIdentity | null,
+  userId: string | null,
+  entry: AssistantUsageEntry,
+): void {
+  after(() => recordAssistantUsage(workspace, userId, entry));
+}
+
 export async function recordAssistantUsage(
   workspace: CeceWorkspaceIdentity | null,
   userId: string | null,

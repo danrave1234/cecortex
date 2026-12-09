@@ -42,7 +42,8 @@ export default async function VoiceLabPage() {
   const missing = [
     cfg.openAiApiKey ? null : "OpenAI (no OPENAI_API_KEY)",
     cfg.elevenLabsApiKey ? (eleven.length ? null : "ElevenLabs (key set, but its voices could not be listed)") : "ElevenLabs (no ELEVENLABS_API_KEY)",
-    voicebox.reachable ? null : "Voicebox (the app is not running on this machine)",
+    // Voicebox only exists on a developer's machine; a deployed server never has it.
+    voicebox.reachable || process.env.NODE_ENV === "production" ? null : "Voicebox (the app is not running on this machine)",
   ].filter((m): m is string => m !== null);
 
   return (

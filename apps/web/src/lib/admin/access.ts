@@ -20,10 +20,17 @@ export function isAdminEmail(email: string | null | undefined): boolean {
   return Boolean(email) && adminEmails().has(email!.toLowerCase());
 }
 
+/**
+ * True for a CeCortex admin: a listed email that has been confirmed. Without the confirmation
+ * check, anyone could sign up with an admin's address and be treated as one before confirming.
+ */
+export function isAdminUser(user: Pick<SessionUser, "email" | "emailConfirmed"> | null | undefined): boolean {
+  return Boolean(user?.emailConfirmed) && isAdminEmail(user?.email);
+}
+
 export async function getAdmin(): Promise<SessionUser | null> {
   const user = await getSessionUser();
-  if (!user || !user.email) return null;
-  return isAdminEmail(user.email) ? user : null;
+  return isAdminUser(user) ? user : null;
 }
 
 export async function requireAdmin(): Promise<SessionUser> {

@@ -6,7 +6,7 @@
 # Needs these repository settings (Settings > Secrets and variables > Actions):
 #   secrets: CECORTEX_ANDROID_KEYSTORE_BASE64, CECORTEX_ANDROID_KEYSTORE_PASSWORD,
 #            CECORTEX_ANDROID_KEY_ALIAS, CECORTEX_ANDROID_KEY_PASSWORD
-#   variable: CECORTEX_APP_URL (the public https address of the web app, e.g. https://app.example.com/mobile)
+#   variable: CECORTEX_APP_URL (the public https address of the web app, e.g. https://cecortex.vercel.app/app)
 name: Mobile release (Android)
 
 on:

@@ -34,11 +34,11 @@ const TriageJsonSchema = z.object({
   urgency: EventUrgencySchema.catch("important"),
   confidence: z.number().min(0).max(1).catch(0.75),
   propertyHint: z.string().nullable().catch(null),
-  summary: z.string().min(1).catch("Incoming real estate event"),
+  summary: z.string().min(1).catch("Incoming message"),
 });
 
 const InquiryAnalysisJsonSchema = z.object({
-  intent: z.string().min(1).catch("property_inquiry"),
+  intent: z.string().min(1).catch("inquiry"),
   urgency: EventUrgencySchema.catch("important"),
   summary: z.string().min(1).catch("Customer inquiry received."),
   extractedQuestions: z.array(z.string()).catch([]),
@@ -71,7 +71,8 @@ function extractJsonObject(raw: string): Record<string, unknown> {
 function heuristicTriage(normalized: NormalizedCloudEvent): TriageOutput {
   const text = (normalized.text ?? "").toLowerCase();
   const isUrgent =
-    /\b(cash|viewing|tomorrow|today|urgent|offer|reserve|available|price|hm|how much)\b/.test(
+    // Words that mean someone wants an answer soon, in any business.
+    /\b(urgent|asap|today|tomorrow|now|tonight|book|booking|appointment|available|price|cost|order|refund|cancel|hm|how much)\b/.test(
       text,
     );
   const isSpam = /\b(crypto|airdrop|earn \$|click link|forex)\b/.test(text);
@@ -96,7 +97,7 @@ function heuristicTriage(normalized: NormalizedCloudEvent): TriageOutput {
     confidence: 0.7,
     needsMainAiAnalysis: true,
     propertyHint: normalized.referralPostId,
-    summary: normalized.text?.slice(0, 160) ?? "Incoming real estate inquiry.",
+    summary: normalized.text?.slice(0, 160) ?? "Incoming message.",
     usage: null,
     providerUsed: "deterministic",
     modelUsed: "heuristic-v1",
@@ -144,7 +145,7 @@ export class HybridModelRouter {
       {
         role: "system",
         content:
-          "You are Cece's fast real-estate event classifier. Return ONLY a JSON object with keys: classification ('high_intent_inquiry'|'general_inquiry'|'appointment_change'|'time_sensitive_issue'|'routine_engagement'|'spam_or_noise'), urgency ('urgent'|'important'|'digest'), confidence (0..1), propertyHint (string or null), summary (concise 1 sentence).",
+          "You are Cece's fast classifier for messages a business receives. Return ONLY a JSON object with keys: classification ('high_intent_inquiry'|'general_inquiry'|'appointment_change'|'time_sensitive_issue'|'routine_engagement'|'spam_or_noise'), urgency ('urgent'|'important'|'digest'), confidence (0..1), propertyHint (the product, service or listing the message is about, or null), summary (concise 1 sentence).",
       },
       {
         role: "user",
@@ -240,7 +241,7 @@ export class HybridModelRouter {
     const messages: ChatMessage[] = [
       {
         role: "system",
-        content: `You are ${input.assistantName}, a real-estate AI assistant (${input.communicationStyle}). Analyze the incoming customer inquiry conservatively—never invent property prices or availability. Return ONLY JSON with keys: intent (string), urgency ('urgent'|'important'|'digest'), summary (concise 1-2 sentences), extractedQuestions (string[]), matchedPropertyRef (string or null), suggestedReplyDraft (polite draft for agent approval).`,
+        content: `You are ${input.assistantName}, an AI assistant for a business (${input.communicationStyle}). Analyze the incoming customer inquiry conservatively: never invent prices, availability or details the business has not given. Return ONLY JSON with keys: intent (string), urgency ('urgent'|'important'|'digest'), summary (concise 1-2 sentences), extractedQuestions (string[]), matchedPropertyRef (the product or service it refers to, or null), suggestedReplyDraft (polite draft for the business to approve).`,
       },
       {
         role: "user",

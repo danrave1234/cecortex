@@ -16,14 +16,26 @@ export async function GET(request: Request) {
     NextResponse.redirect(new URL(`/login?error=${reason}&next=${encodeURIComponent(next)}`, url.origin));
 
   // The provider reports a refusal ("access_denied") in the address instead of sending a code.
-  if (url.searchParams.get("error")) return failed("cancelled");
+  const providerError = url.searchParams.get("error");
+  if (providerError) {
+    const description = url.searchParams.get("error_description") ?? "";
+    // A refusal is the user's choice; anything else (such as a Facebook account without an
+    // email address) is worth seeing in the logs.
+    if (providerError !== "access_denied") {
+      console.error("[auth] provider sign-in failed", { error: providerError, description: description.slice(0, 200) });
+    }
+    return failed(providerError === "access_denied" ? "cancelled" : "callback");
+  }
   if (!code) return failed("callback");
 
   const client = await createSessionClient();
   if (!client) return failed("callback");
 
   const { error } = await client.auth.exchangeCodeForSession(code);
-  if (error) return failed("callback");
+  if (error) {
+    console.error("[auth] code exchange failed", { status: error.status, code: error.code });
+    return failed("callback");
+  }
 
   return NextResponse.redirect(new URL(next, url.origin));
 }
