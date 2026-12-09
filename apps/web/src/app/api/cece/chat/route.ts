@@ -900,7 +900,11 @@ export async function POST(request: Request) {
     // answers is the reply. The last round offers no tools, so a turn always ends.
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const body: Record<string, unknown> = { ...openAiBody, messages: conversation };
-      if (googleOn && round < MAX_TOOL_ROUNDS) body.tools = GOOGLE_TOOLS;
+      if (googleOn && round < MAX_TOOL_ROUNDS) {
+        body.tools = GOOGLE_TOOLS;
+        // Chat Completions refuses function tools together with a reasoning effort on GPT-5 models.
+        if (isReasoningModel) body.reasoning_effort = "none";
+      }
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
