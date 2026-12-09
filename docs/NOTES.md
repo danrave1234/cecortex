@@ -502,3 +502,32 @@ Not done:
 - Sending needs the new `gmail.send` scope, so people already connected see "Connect again".
   Cece sends at most 25 emails per person per day (`AUTO_SEND_DAILY_LIMIT`), counted on the
   Google connection.
+
+## Planned: move to cecortex.com (noted 2026-12-10)
+
+The owner plans to buy `cecortex.com`. Everything currently points at `cecortex.vercel.app`.
+When the domain is bought, change these together, keep `cecortex.vercel.app` redirecting to it,
+and test each sign-in and connection afterwards:
+
+1. **Vercel:** add `cecortex.com`, with `www` redirecting to it, and set
+   `SITE_URL=https://cecortex.com`. `apps/web/src/lib/siteUrl.ts` falls back to the old address only
+   when `SITE_URL` is unset. Update the wording on `/privacy`, which names `cecortex.vercel.app`.
+2. **Supabase Auth:** set the Site URL to `https://cecortex.com` and add `https://cecortex.com/**`
+   to the redirect URLs. When custom SMTP is set up, send from an `@cecortex.com` address (still
+   pending, see above).
+3. **Google Cloud (project `cecortex`):**
+   - Add `cecortex.com` to the consent screen's authorized domains, and update its home page,
+     privacy and terms links.
+   - Add `https://cecortex.com/api/connections/google/callback` to the "CeCortex connections"
+     client.
+   - The sign-in client uses Supabase's callback, which does not change.
+4. **Meta:**
+   - In both apps ("CeCortex" for sign-in, "CeCortex Pages" for Pages), update the app domains,
+     site URL, and the privacy, terms and data-deletion links.
+   - In CeCortex Pages, add `https://cecortex.com/api/connections/facebook/callback` to Facebook
+     Login for Business → Valid OAuth Redirect URIs.
+   - Sign-in still goes through Supabase's callback.
+5. **Phone app:** release builds take the site address at build time (`apps/mobile/capacitor.config.ts`).
+   Rebuild with the new address. Installed apps keep loading the old address, which then redirects.
+6. **Cloudflare Worker:** if calls are merged, set `CECORTEX_WEB_URL` to the new address.
+7. **Email:** CeCortex's own contact address (`LEGAL_CONTACT`) can then move to `@cecortex.com`.
