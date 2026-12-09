@@ -93,12 +93,15 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  /* When both groups do not fit on one line the right group drops below, instead of sliding over the left. */
+  flex-wrap: wrap;
+  gap: 10px 12px;
 }
 
 .topbar-left {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
 }
@@ -158,6 +161,8 @@ input:focus-visible {
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
+  /* Stays on the right, also when it has dropped to its own line. */
+  margin-left: auto;
 }
 
 .wake-pill,
@@ -1168,3 +1173,6 @@ html[data-native-app] .home-back-pill {
 /* Replies left on the free trial; turns to the iris colours when few are left. */
 .trial-pill{font-variant-numeric:tabular-nums}
 .trial-pill[data-low="true"]{background:linear-gradient(100deg,#8ffcff,#4a6bff 45%,#8a3dff 75%,#e9dcff);color:#000;border-color:transparent;font-weight:700}
+
+/* The admin's way to the dashboard, marked with the iris edge so it is not mistaken for app controls. */
+.admin-switch-pill{border-color:transparent;background:linear-gradient(#000,#000) padding-box,linear-gradient(100deg,#8ffcff,#4a6bff 45%,#8a3dff 75%,#e9dcff) border-box;border:1px solid transparent}

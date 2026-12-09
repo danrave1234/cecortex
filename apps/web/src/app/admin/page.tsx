@@ -29,7 +29,7 @@ export default async function AdminPage() {
         <nav>
           <Link href="/admin">Overview</Link>
           <Link href="/admin/voices">Voice lab</Link>
-          <Link href="/app">Open the app</Link>
+          <Link href="/app" className="adm-switch">Switch to the app</Link>
         </nav>
       </header>
 

@@ -156,7 +156,7 @@ export function WorkspaceFoundationConsole({
   /** The workspace's plan and replies left, for signed-in users; absent on the demo. */
   plan?: { trial: boolean; repliesLeft: number | null; repliesLimit: number | null };
   /** The signed-in user. Absent on the public demo, where the workspace's first member stands in. */
-  viewer?: { fullName: string; email: string };
+  viewer?: { fullName: string; email: string; isAdmin?: boolean };
 }) {
   const [workspaces, setWorkspaces] =
     useState<WorkspaceSnapshot[]>(initialWorkspaces);
@@ -1510,6 +1510,11 @@ export function WorkspaceFoundationConsole({
                 >
                   Free trial · {repliesLeft} of {plan.repliesLimit ?? "?"} replies left
                 </span>
+              ) : null}
+              {viewer.isAdmin ? (
+                <Link href="/admin" className="home-back-pill admin-switch-pill" title="Switch to the admin dashboard">
+                  Admin
+                </Link>
               ) : null}
               <form action="/auth/signout" method="post">
                 <button type="submit" className="home-back-pill" title={`Signed in as ${viewer.email}`}>

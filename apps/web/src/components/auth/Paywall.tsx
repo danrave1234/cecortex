@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { AuthShell } from "./AuthShell";
 
 const CONTACT = "mailto:danravekeh123@gmail.com";
@@ -17,13 +18,16 @@ export interface TrialSummary {
 }
 
 /** Shown in place of the app once a workspace's free trial is used up. */
-export function Paywall({ summary, email }: { summary: TrialSummary; email: string }) {
+export function Paywall({ summary, email, isAdmin = false }: { summary: TrialSummary; email: string; isAdmin?: boolean }) {
   return (
     <AuthShell
       aside={
-        <form action="/auth/signout" method="post">
-          <button type="submit" className="auth-link">Sign out</button>
-        </form>
+        <div className="auth-aside">
+          {isAdmin ? <Link className="auth-link" href="/admin">Admin</Link> : null}
+          <form action="/auth/signout" method="post">
+            <button type="submit" className="auth-link">Sign out</button>
+          </form>
+        </div>
       }
     >
       <div className="auth-panel auth-wide auth-paywall">

@@ -15,10 +15,15 @@ function adminEmails(): Set<string> {
   );
 }
 
+/** True when an email is listed in ADMIN_EMAILS. */
+export function isAdminEmail(email: string | null | undefined): boolean {
+  return Boolean(email) && adminEmails().has(email!.toLowerCase());
+}
+
 export async function getAdmin(): Promise<SessionUser | null> {
   const user = await getSessionUser();
   if (!user || !user.email) return null;
-  return adminEmails().has(user.email.toLowerCase()) ? user : null;
+  return isAdminEmail(user.email) ? user : null;
 }
 
 export async function requireAdmin(): Promise<SessionUser> {
