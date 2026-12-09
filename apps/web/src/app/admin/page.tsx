@@ -48,7 +48,19 @@ export default async function AdminPage() {
           <div><span>Accounts</span><strong>{data.totals.users}</strong></div>
           <div><span>Trials used up</span><strong>{data.totals.trialsLocked}</strong></div>
           <div><span>Model replies today</span><strong>{data.totals.repliesToday}</strong></div>
-          <div><span>Provider cost this month</span><strong>{usd(data.totals.costThisMonthUsd)}</strong></div>
+          <div>
+            <span>Provider cost this month</span>
+            <strong>{usd(data.totals.costThisMonthUsd)}</strong>
+            {data.totals.costByProvider.length > 0 ? (
+              <ul className="adm-providers">
+                {data.totals.costByProvider.map((p) => (
+                  <li key={p.provider}>
+                    <b>{p.provider}</b> {usd(p.usd)} <small>{p.uses.join(", ")}</small>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
         </section>
 
         <section className="adm-section">

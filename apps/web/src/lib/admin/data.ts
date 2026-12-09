@@ -11,7 +11,9 @@ import {
 import { createAdminClient } from "../supabase/server";
 
 /** Most rows the dashboard reads at once. Enough for early use; past it the totals are marked partial. */
-const ROW_LIMIT = 5_000;
+// The database API returns at most 1,000 rows per request; asking for more silently got 1,000
+// and the "partial" warning never showed. Totals past this need summing in the database.
+const ROW_LIMIT = 1_000;
 
 export interface AdminWorkspaceRow {
   tenantId: string;
@@ -43,6 +45,26 @@ export interface AdminUserRow {
   workspace: string | null;
 }
 
+/**
+ * The company a ledger row's cost goes to. Rows name the engine in detail
+ * ("openai-gpt-4o-mini-tts:nova", "elevenlabs-flash:<voice>"); the dashboard totals by company.
+ */
+function providerLabel(provider: string): string {
+  const p = provider.toLowerCase();
+  if (p.startsWith("openai")) return "OpenAI";
+  if (p.startsWith("elevenlabs")) return "ElevenLabs";
+  if (p.startsWith("edge")) return "Microsoft Edge voice (free)";
+  if (p.startsWith("voicebox")) return "Voicebox (local)";
+  if (p.includes("workers") || p.startsWith("cloudflare")) return "Cloudflare Workers AI";
+  return provider || "Unknown";
+}
+
+const CATEGORY_USE: Record<string, string> = {
+  ai_tokens: "replies",
+  tts_characters: "voice",
+  stt_seconds: "listening",
+};
+
 export interface AdminOverview {
   workspaces: AdminWorkspaceRow[];
   users: AdminUserRow[];
@@ -52,6 +74,8 @@ export interface AdminOverview {
     trialsLocked: number;
     costThisMonthUsd: number;
     repliesToday: number;
+    /** This month's estimated cost per provider, largest first, with what it was spent on. */
+    costByProvider: Array<{ provider: string; usd: number; uses: string[] }>;
   };
   partial: boolean;
   error: string | null;
@@ -60,7 +84,7 @@ export interface AdminOverview {
 const EMPTY: AdminOverview = {
   workspaces: [],
   users: [],
-  totals: { workspaces: 0, users: 0, trialsLocked: 0, costThisMonthUsd: 0, repliesToday: 0 },
+  totals: { workspaces: 0, users: 0, trialsLocked: 0, costThisMonthUsd: 0, repliesToday: 0, costByProvider: [] },
   partial: false,
   error: null,
 };
@@ -79,7 +103,7 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     admin.from("profiles").select("id, email, username").limit(ROW_LIMIT),
     admin
       .from("usage_ledger")
-      .select("tenant_id, category, quantity, estimated_cost_usd_micros, occurred_at, billing_month, metadata")
+      .select("tenant_id, category, provider, quantity, estimated_cost_usd_micros, occurred_at, billing_month, metadata")
       .order("occurred_at", { ascending: false })
       .limit(ROW_LIMIT),
     admin.auth.admin.listUsers({ page: 1, perPage: 200 }),
@@ -107,6 +131,7 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     last: string | null;
   };
   const tally = new Map<string, Tally>();
+  const byProvider = new Map<string, { micros: number; uses: Set<string> }>();
   for (const row of ledger.data ?? []) {
     const id = row.tenant_id as string;
     const t = tally.get(id) ?? { repliesEver: 0, repliesToday: 0, listeningEver: 0, listeningToday: 0, voiceEver: 0, voiceToday: 0, costMonth: 0, costAll: 0, last: null };
@@ -126,7 +151,14 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     }
     const cost = Number(row.estimated_cost_usd_micros) || 0;
     t.costAll += cost;
-    if (row.billing_month === month) t.costMonth += cost;
+    if (row.billing_month === month) {
+      t.costMonth += cost;
+      const provider = providerLabel(String(row.provider ?? ""));
+      const entry = byProvider.get(provider) ?? { micros: 0, uses: new Set<string>() };
+      entry.micros += cost;
+      entry.uses.add(CATEGORY_USE[String(row.category)] ?? String(row.category));
+      byProvider.set(provider, entry);
+    }
     t.last ??= row.occurred_at as string;
     tally.set(id, t);
   }
@@ -192,6 +224,9 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
       trialsLocked: workspaces.filter((w) => w.allowance.locked).length,
       costThisMonthUsd: Math.round(workspaces.reduce((sum, w) => sum + w.costThisMonthUsd, 0) * 1e6) / 1e6,
       repliesToday: [...tally.values()].reduce((sum, t) => sum + t.repliesToday, 0),
+      costByProvider: [...byProvider.entries()]
+        .map(([provider, entry]) => ({ provider, usd: toUsd(entry.micros), uses: [...entry.uses].sort() }))
+        .sort((a, b) => b.usd - a.usd),
     },
     partial: (ledger.data?.length ?? 0) >= ROW_LIMIT || (tenants.data?.length ?? 0) >= ROW_LIMIT,
     error: null,

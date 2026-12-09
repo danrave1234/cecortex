@@ -80,3 +80,7 @@
 .adm-nav nav a.adm-switch{padding:6px 14px;border-radius:999px;border:1px solid transparent;background:linear-gradient(#000,#000) padding-box,var(--adm-iris) border-box}
 .adm-nav nav a.adm-switch:hover{color:#fff;background:var(--adm-iris) border-box;color:#000}
 .adm-nav nav{align-items:center}
+
+.adm-providers{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:3px;font-size:13px;color:#cfcfcf}
+.adm-providers b{font-weight:600;color:#fff}
+.adm-providers small{color:var(--adm-grey)}
