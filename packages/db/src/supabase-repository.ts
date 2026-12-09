@@ -178,6 +178,9 @@ function mapDeliveryPrefs(row: Record<string, unknown>): UserDeliveryPreferences
   };
 }
 
+/** The member's own profile on a tenant_memberships row, as a PostgREST embed. The result key stays "profiles". */
+export const MEMBER_PROFILE_EMBED = "profiles!user_id";
+
 export class SupabaseFoundationRepository implements FoundationRepository {
   constructor(private readonly client: SupabaseClient) {}
 
@@ -436,7 +439,9 @@ export class SupabaseFoundationRepository implements FoundationRepository {
   async listTenantMembers(tenantId: string): Promise<TenantMemberWithProfile[]> {
     const { data, error } = await this.client
       .from("tenant_memberships")
-      .select("*, profiles(id, email, full_name, avatar_url)")
+      // tenant_memberships references profiles twice (user_id and invited_by), so the join names the member's
+      // column; without it PostgREST refuses the request as ambiguous.
+      .select(`*, ${MEMBER_PROFILE_EMBED}(id, email, full_name, avatar_url)`)
       .eq("tenant_id", tenantId);
 
     if (error) {
