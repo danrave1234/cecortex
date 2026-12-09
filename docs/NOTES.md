@@ -340,7 +340,7 @@ Not done:
   - ElevenLabs Flash: 805 to 4,396 ms in the first run, 372 to 563 ms in the second.
   - OpenAI gpt-4o-mini-tts: 1,409 to 2,453 ms, then 1,649 to 2,214 ms.
   - Edge neural: 838 to 1,304 ms when it worked; 3 of 8 requests failed.
-- List prices per 1,000 characters: OpenAI about $0.017, ElevenLabs Flash about $0.05, Edge free.
+- List prices per 1,000 characters: OpenAI about $0.017, ElevenLabs Flash $0.04 (its API price page, 2026-12-09), Edge free.
 - The trial uses Edge, so a failed Edge request means a silent reply; worth retrying or adding a
   second free engine before real users rely on it.
 

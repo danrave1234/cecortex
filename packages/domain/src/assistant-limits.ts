@@ -30,11 +30,11 @@ export const ASSISTANT_PLAN_LIMITS: Record<PlanTier, AssistantPlanLimits> = {
 /**
  * Rough provider prices for what is not billed per token, in USD micros ($1 = 1,000,000), so
  * the admin dashboard can show what a workspace has cost. OpenAI's mini voice costs about
- * $0.015 a spoken minute (about 900 characters); ElevenLabs Flash about $0.05 per 1,000
+ * $0.015 a spoken minute (about 900 characters); ElevenLabs Flash $0.04 per 1,000
  * characters; OpenAI's mini transcription about $0.003 a minute.
  */
 export const PAID_VOICE_USD_MICROS_PER_CHARACTER = 17;
-export const ELEVENLABS_USD_MICROS_PER_CHARACTER = 50;
+export const ELEVENLABS_USD_MICROS_PER_CHARACTER = 40;
 export const SERVER_LISTENING_USD_MICROS_PER_SECOND = 50;
 
 export interface AssistantUsageSnapshot {

@@ -21,7 +21,7 @@ interface LabRow extends LabCandidate {
 /** List price per 1,000 characters, for the table. Free engines cost nothing per request. */
 const COST_PER_1K: Record<LabCandidate["provider"], string> = {
   openai: "≈ $0.017",
-  elevenlabs: "≈ $0.05",
+  elevenlabs: "$0.04",
   edge: "Free",
   voicebox: "Free (local)",
 };
