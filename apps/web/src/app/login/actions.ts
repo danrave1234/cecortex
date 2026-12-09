@@ -30,6 +30,9 @@ const TEN_MINUTES = 10 * 60_000;
 const attemptsPerIdentifier = createRateLimiter({ limit: 8, windowMs: TEN_MINUTES });
 const attemptsPerAddress = createRateLimiter({ limit: 30, windowMs: TEN_MINUTES });
 const signUpsPerAddress = createRateLimiter({ limit: 5, windowMs: TEN_MINUTES });
+// Each reset sends an email, so these are tighter: a few per account name and per address.
+const resetsPerIdentifier = createRateLimiter({ limit: 3, windowMs: TEN_MINUTES });
+const resetsPerAddress = createRateLimiter({ limit: 10, windowMs: TEN_MINUTES });
 
 async function callerAddress(): Promise<string> {
   const list = await headers();
@@ -93,6 +96,75 @@ export async function signInWithPasswordAction(
   redirect(next);
 }
 
+/** The address of this site as the visitor reached it, for links sent by email. */
+async function siteOrigin(): Promise<string> {
+  const list = await headers();
+  return `${list.get("x-forwarded-proto") ?? "http"}://${list.get("host") ?? "localhost"}`;
+}
+
+const RESET_SENT =
+  "If that account exists, a link to choose a new password is on its way. Open it on this device; it works once.";
+
+/**
+ * Sends a password reset link. The reply is the same whether or not the account exists, so
+ * this form cannot be used to find out who has one. A username is turned into its email on
+ * the server, as for sign-in.
+ */
+export async function requestPasswordResetAction(
+  _previous: PasswordFormState,
+  form: FormData,
+): Promise<PasswordFormState> {
+  const identifier = clampText(form.get("identifier"), 254);
+  if (!parseSignInIdentifier(identifier)) return { error: "Enter your email address or username." };
+
+  const now = Date.now();
+  if (
+    !resetsPerAddress.take(await callerAddress(), now).allowed ||
+    !resetsPerIdentifier.take(identifier.toLowerCase(), now).allowed
+  ) {
+    return { error: TOO_MANY };
+  }
+
+  const client = await createSessionClient();
+  if (!client) return { error: "Sign-in is not set up on this server." };
+
+  const email = await emailFor(identifier);
+  if (email) {
+    // The link comes back through /auth/callback, which signs the person in for this one purpose
+    // and sends them to choose a new password. Errors are not shown, for the reason above.
+    const { error } = await client.auth.resetPasswordForEmail(email, {
+      redirectTo: `${await siteOrigin()}/auth/callback?next=${encodeURIComponent("/login/reset")}`,
+    });
+    if (error?.status === 429) return { error: TOO_MANY };
+  }
+  return { error: null, notice: RESET_SENT };
+}
+
+/** Saves a new password for the person the reset link signed in. */
+export async function updatePasswordAction(_previous: PasswordFormState, form: FormData): Promise<PasswordFormState> {
+  const password = form.get("password");
+  const confirm = form.get("confirm");
+  const problem = passwordProblem(password);
+  if (problem || typeof password !== "string") return { error: problem ?? "Enter a new password." };
+  if (password !== confirm) return { error: "The two passwords do not match." };
+
+  const client = await createSessionClient();
+  if (!client) return { error: "Sign-in is not set up on this server." };
+  const { data } = await client.auth.getUser();
+  if (!data.user) return { error: "This reset link has expired. Ask for a new one from the sign-in page." };
+
+  const { error } = await client.auth.updateUser({ password });
+  if (error) {
+    if (error.code === "same_password") return { error: "Choose a password you have not used for this account." };
+    if (error.code === "weak_password") return { error: "Choose a stronger password." };
+    if (error.code === "reauthentication_needed") {
+      return { error: "This reset link has expired. Ask for a new one from the sign-in page." };
+    }
+    return { error: "The password could not be changed. Please try again." };
+  }
+  redirect("/app");
+}
+
 export async function signUpAction(_previous: PasswordFormState, form: FormData): Promise<PasswordFormState> {
   const email = clampText(form.get("email"), 254).toLowerCase();
   const username = normalizeUsername(clampText(form.get("username"), 60));
@@ -116,8 +188,7 @@ export async function signUpAction(_previous: PasswordFormState, form: FormData)
   if (taken.error) return { error: "The account could not be created. Please try again." };
   if (taken.data) return { error: "That username is taken. Try another." };
 
-  const list = await headers();
-  const origin = `${list.get("x-forwarded-proto") ?? "http"}://${list.get("host") ?? "localhost"}`;
+  const origin = await siteOrigin();
   const { data, error } = await client.auth.signUp({
     email,
     password,

@@ -113,3 +113,4 @@
   .auth-title{animation:auth-in-up .6s var(--auth-ease) backwards}
 }
 @keyframes auth-step-in{from{opacity:0;transform:translateX(28px)}}
+.auth-forgot{justify-self:center;font-size:14px;font-weight:500}

@@ -286,7 +286,13 @@ Not done:
 - Memory for a signed-in workspace is still the local file store, not the Supabase memory tables.
 - `/mobile` still shows the demo workspaces.
 - Sign-in has not been run against a real Supabase project or a real Google account.
-- No "forgot password" flow yet.
+- Forgot password: "Forgot password?" on the password step takes an email or username and sends a
+  reset link (same reply whether or not the account exists; 3 per account name and 10 per
+  address in 10 minutes). The link signs the person in through `/auth/callback` and lands on
+  `/login/reset` to choose a new password; without that session the page sends them back to
+  sign-in with "link expired".
+- Emails come from Supabase's built-in mailer, which only delivers to members of the Supabase
+  organisation (currently danravekeh1234@gmail.com). Real users need a custom SMTP sender.
 - The email confirmation link must be opened in the same browser that created the account
   (the default PKCE flow keeps a code verifier in that browser's cookies).
 
@@ -296,3 +302,12 @@ Not done:
 - `docs/brand/make_logo.py` draws the SVGs; `docs/brand/export_logo.mjs` renders the favicon,
   web manifest icons, Android launcher, adaptive, themed and splash images, and the iOS icon and
   splash from them. Run both after changing the logo.
+
+## Usage limits for signed-in users (found 2026-12-09, not yet built)
+
+- The web assistant routes (`/api/cece/chat`, `tts`, `transcribe`) have per-minute rate limits
+  only (chat 30, speech 60, listen 120 per user), kept in one server process. There is no
+  daily or monthly cap, and the `tenant_quotas` budget is enforced only by the Workers API event
+  pipeline, not by these routes. Every model reply, spoken reply and server transcription is paid
+  from the server's own OpenAI key.
+- An account may create up to three workspaces.

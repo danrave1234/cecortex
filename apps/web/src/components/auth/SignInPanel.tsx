@@ -3,6 +3,7 @@
 import { parseSignInIdentifier, PASSWORD_MIN_LENGTH } from "@cecortex/domain";
 import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  requestPasswordResetAction,
   signInWithPasswordAction,
   signUpAction,
   type PasswordFormState,
@@ -37,17 +38,19 @@ function ProviderMark({ provider }: { provider: AuthProvider }) {
 const ERROR_TEXT: Record<string, string> = {
   callback: "The sign-in could not be completed. Please try again.",
   cancelled: "Sign-in was cancelled.",
+  reset: "That reset link has expired or was already used. Ask for a new one.",
 };
 
 const INITIAL: PasswordFormState = { error: null };
 
 /** Which screen is showing: the account name, then the password (as Google does), or a new account. */
-type Step = "identifier" | "password" | "create";
+type Step = "identifier" | "password" | "create" | "forgot";
 
 const HEADINGS: Record<Step, [string, string]> = {
   identifier: ["Welcome back.", "Cece is waiting."],
   password: ["Welcome back.", "And your password."],
   create: ["Nice to meet you.", "Let's get you set up."],
+  forgot: ["No trouble.", "Let's reset it."],
 };
 
 function PasswordField({
@@ -105,6 +108,7 @@ export function SignInPanel({
   );
   const [signInState, signIn, signingIn] = useActionState(signInWithPasswordAction, INITIAL);
   const [signUpState, signUp, signingUp] = useActionState(signUpAction, INITIAL);
+  const [resetState, requestReset, requestingReset] = useActionState(requestPasswordResetAction, INITIAL);
   const identifierRef = useRef<HTMLInputElement | null>(null);
 
   // Going back to the first step puts the cursor where the person will type.
@@ -112,7 +116,7 @@ export function SignInPanel({
     if (step === "identifier") identifierRef.current?.focus();
   }, [step]);
 
-  const busy = signingIn || signingUp || oauthPending !== null;
+  const busy = signingIn || signingUp || requestingReset || oauthPending !== null;
 
   function continueToPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -155,7 +159,7 @@ export function SignInPanel({
           ariaLabel="Cece"
         />
       </div>
-      <p className="auth-tag">{step === "create" ? "Create account" : "Sign in"}</p>
+      <p className="auth-tag">{step === "create" ? "Create account" : step === "forgot" ? "Reset password" : "Sign in"}</p>
       <h1 className="auth-title" key={step}>
         <span className="auth-serif">{lead}</span>
         <span className="auth-fade">{follow}</span>
@@ -220,6 +224,44 @@ export function SignInPanel({
           <button type="submit" className="auth-pill auth-primary" disabled={busy}>
             {signingIn ? "Signing in" : "Sign in"}
           </button>
+          <button type="button" className="auth-text-button auth-forgot" onClick={() => setStep("forgot")}>
+            Forgot password?
+          </button>
+        </form>
+      ) : null}
+
+      {step === "forgot" ? (
+        <form className="auth-form auth-step" action={requestReset}>
+          <div className="auth-field">
+            <label htmlFor="reset-identifier">Email or username</label>
+            <input
+              id="reset-identifier"
+              name="identifier"
+              type="text"
+              inputMode="email"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              maxLength={254}
+              defaultValue={identifier}
+              autoFocus
+            />
+            <small>We&apos;ll email a link to choose a new password.</small>
+          </div>
+          {resetState.error ? (
+            <p className="auth-error" role="alert">
+              {resetState.error}
+            </p>
+          ) : null}
+          {resetState.notice ? (
+            <p className="auth-success" role="status">
+              {resetState.notice}
+            </p>
+          ) : null}
+          <button type="submit" className="auth-pill auth-primary" disabled={busy}>
+            {requestingReset ? "Sending the link" : "Send reset link"}
+          </button>
         </form>
       ) : null}
 
@@ -267,7 +309,7 @@ export function SignInPanel({
         </form>
       ) : null}
 
-      {step !== "password" && providers.length > 0 ? (
+      {(step === "identifier" || step === "create") && providers.length > 0 ? (
         <>
           <p className="auth-divider">
             <span>or</span>
@@ -296,9 +338,9 @@ export function SignInPanel({
       ) : null}
 
       <p className="auth-fine">
-        {step === "create" ? (
+        {step === "create" || step === "forgot" ? (
           <>
-            Already have an account?{" "}
+            {step === "forgot" ? "Remembered it?" : "Already have an account?"}{" "}
             <button type="button" className="auth-text-button" onClick={() => setStep("identifier")}>
               Sign in
             </button>
