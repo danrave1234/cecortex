@@ -17,14 +17,42 @@ export interface AssistantPlanLimits {
   serverListeningSeconds: number | null;
   /** Whether replies may be spoken by a paid voice. When false she uses a free one. */
   paidVoice: boolean;
+  /** Characters a paid voice may speak in the period; null for no limit. Past it, the free voice. */
+  paidVoiceCharacters: number | null;
+  /** The engine to speak with, overriding the server's setting; null to use the server's. */
+  preferredVoice: "elevenlabs" | null;
 }
 
 /** `starter` is the free trial every new workspace begins on. */
 export const ASSISTANT_PLAN_LIMITS: Record<PlanTier, AssistantPlanLimits> = {
-  starter: { period: "trial", modelReplies: 30, serverListeningSeconds: 600, paidVoice: false },
-  pro: { period: "day", modelReplies: 300, serverListeningSeconds: 3_600, paidVoice: true },
-  brokerage: { period: "day", modelReplies: 1_500, serverListeningSeconds: 6 * 3_600, paidVoice: true },
-  enterprise: { period: "day", modelReplies: null, serverListeningSeconds: null, paidVoice: true },
+  // The trial speaks with ElevenLabs, the fastest and steadiest voice measured, so the first
+  // impression is the best one. 6,000 characters covers the 30 replies and her spoken briefs
+  // (about $0.24 at $0.04 per 1,000); past it she uses the free voice.
+  starter: {
+    period: "trial",
+    modelReplies: 30,
+    serverListeningSeconds: 600,
+    paidVoice: true,
+    paidVoiceCharacters: 6_000,
+    preferredVoice: "elevenlabs",
+  },
+  pro: { period: "day", modelReplies: 300, serverListeningSeconds: 3_600, paidVoice: true, paidVoiceCharacters: null, preferredVoice: null },
+  brokerage: {
+    period: "day",
+    modelReplies: 1_500,
+    serverListeningSeconds: 6 * 3_600,
+    paidVoice: true,
+    paidVoiceCharacters: null,
+    preferredVoice: null,
+  },
+  enterprise: {
+    period: "day",
+    modelReplies: null,
+    serverListeningSeconds: null,
+    paidVoice: true,
+    paidVoiceCharacters: null,
+    preferredVoice: null,
+  },
 };
 
 /**
@@ -42,6 +70,8 @@ export interface AssistantUsageSnapshot {
   modelReplies: number;
   /** Seconds of server transcription in the plan's period. */
   serverListeningSeconds: number;
+  /** Characters spoken by a paid voice in the plan's period; 0 when not tracked. */
+  paidVoiceCharacters?: number;
 }
 
 /** A workspace's own trial size, when an admin has given it more or less than the plan's. */
@@ -50,7 +80,7 @@ export interface TrialOverride {
   serverListeningSeconds?: number | null;
 }
 
-export type AssistantLimitReason = "trial_ended" | "replies" | "listening";
+export type AssistantLimitReason = "trial_ended" | "replies" | "listening" | "voice";
 
 export interface AssistantAllowance {
   /** The trial is used up: nothing works until the workspace moves to a paid plan. */
@@ -62,6 +92,8 @@ export interface AssistantAllowance {
   modelRepliesLeft: number | null;
   /** Seconds of server transcription left in the period; null when there is no limit. */
   serverListeningSecondsLeft: number | null;
+  /** The engine to speak with when a paid voice is allowed; null for the server's setting. */
+  preferredVoice: "elevenlabs" | null;
   limited: AssistantLimitReason[];
 }
 
@@ -73,6 +105,7 @@ export const UNLIMITED_ALLOWANCE: AssistantAllowance = {
   serverListening: true,
   modelRepliesLeft: null,
   serverListeningSecondsLeft: null,
+  preferredVoice: null,
   limited: [],
 };
 
@@ -84,6 +117,7 @@ export const FREE_ONLY_ALLOWANCE: AssistantAllowance = {
   serverListening: false,
   modelRepliesLeft: 0,
   serverListeningSecondsLeft: 0,
+  preferredVoice: null,
   limited: [],
 };
 
@@ -114,16 +148,22 @@ export function decideAssistantAllowance(
       ? null
       : Math.max(0, limits.serverListeningSeconds - used(usage.serverListeningSeconds));
 
+  const voiceLeft =
+    limits.paidVoiceCharacters === null ? null : Math.max(0, limits.paidVoiceCharacters - used(usage.paidVoiceCharacters ?? 0));
+
   const locked = limits.period === "trial" && repliesLeft === 0;
   const limited: AssistantLimitReason[] = [];
   if (locked) limited.push("trial_ended");
   else if (repliesLeft === 0) limited.push("replies");
   if (listeningLeft === 0) limited.push("listening");
+  if (limits.paidVoice && voiceLeft === 0) limited.push("voice");
 
+  const paidVoice = !locked && limits.paidVoice && voiceLeft !== 0;
   return {
     locked,
     modelReplies: !locked && repliesLeft !== 0,
-    paidVoice: !locked && limits.paidVoice,
+    paidVoice,
+    preferredVoice: paidVoice ? limits.preferredVoice : null,
     serverListening: !locked && listeningLeft !== 0,
     modelRepliesLeft: locked ? 0 : repliesLeft,
     serverListeningSecondsLeft: locked ? 0 : listeningLeft,

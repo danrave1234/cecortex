@@ -10,16 +10,28 @@ const TRIAL_REPLIES = ASSISTANT_PLAN_LIMITS.starter.modelReplies ?? 0;
 const TRIAL_LISTENING = ASSISTANT_PLAN_LIMITS.starter.serverListeningSeconds ?? 0;
 
 describe("decideAssistantAllowance on the trial", () => {
-  it("gives a new workspace model replies and server listening but only a free voice", () => {
+  it("gives a new workspace model replies, server listening and the ElevenLabs voice", () => {
     expect(decideAssistantAllowance("starter", { modelReplies: 0, serverListeningSeconds: 0 })).toEqual({
       locked: false,
       modelReplies: true,
-      paidVoice: false,
+      paidVoice: true,
       serverListening: true,
       modelRepliesLeft: TRIAL_REPLIES,
       serverListeningSecondsLeft: TRIAL_LISTENING,
+      preferredVoice: "elevenlabs",
       limited: [],
     });
+  });
+
+  it("moves the trial to the free voice once its voice characters are spoken", () => {
+    const voice = ASSISTANT_PLAN_LIMITS.starter.paidVoiceCharacters ?? 0;
+    expect(decideAssistantAllowance("starter", { modelReplies: 1, serverListeningSeconds: 0, paidVoiceCharacters: voice - 1 })).toMatchObject({
+      paidVoice: true,
+      preferredVoice: "elevenlabs",
+    });
+    const spent = decideAssistantAllowance("starter", { modelReplies: 1, serverListeningSeconds: 0, paidVoiceCharacters: voice });
+    expect(spent).toMatchObject({ locked: false, modelReplies: true, paidVoice: false, preferredVoice: null });
+    expect(spent.limited).toEqual(["voice"]);
   });
 
   it("counts down and locks the workspace when the trial's replies are used", () => {
@@ -32,6 +44,7 @@ describe("decideAssistantAllowance on the trial", () => {
       locked: true,
       modelReplies: false,
       paidVoice: false,
+      preferredVoice: null,
       serverListening: false,
       modelRepliesLeft: 0,
       serverListeningSecondsLeft: 0,

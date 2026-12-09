@@ -25,7 +25,7 @@ export interface AdminWorkspaceRow {
   trialReplies: number | null;
   trialListeningSeconds: number | null;
   /** Usage in the plan's period: ever on the trial, today on a paid plan. */
-  used: { modelReplies: number; serverListeningSeconds: number };
+  used: { modelReplies: number; serverListeningSeconds: number; paidVoiceCharacters: number };
   allowance: AssistantAllowance;
   costThisMonthUsd: number;
   costAllTimeUsd: number;
@@ -100,6 +100,8 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     repliesToday: number;
     listeningEver: number;
     listeningToday: number;
+    voiceEver: number;
+    voiceToday: number;
     costMonth: number;
     costAll: number;
     last: string | null;
@@ -107,12 +109,16 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   const tally = new Map<string, Tally>();
   for (const row of ledger.data ?? []) {
     const id = row.tenant_id as string;
-    const t = tally.get(id) ?? { repliesEver: 0, repliesToday: 0, listeningEver: 0, listeningToday: 0, costMonth: 0, costAll: 0, last: null };
+    const t = tally.get(id) ?? { repliesEver: 0, repliesToday: 0, listeningEver: 0, listeningToday: 0, voiceEver: 0, voiceToday: 0, costMonth: 0, costAll: 0, last: null };
     const isToday = Date.parse(row.occurred_at as string) >= dayStart;
     const source = (row.metadata as { source?: unknown } | null)?.source;
     if (row.category === "ai_tokens" && source === "web_chat") {
       t.repliesEver += 1;
       if (isToday) t.repliesToday += 1;
+    }
+    if (row.category === "tts_characters") {
+      t.voiceEver += Number(row.quantity) || 0;
+      if (isToday) t.voiceToday += Number(row.quantity) || 0;
     }
     if (row.category === "stt_seconds") {
       t.listeningEver += Number(row.quantity) || 0;
@@ -137,8 +143,8 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     const t = tally.get(id);
     const used =
       limits.period === "trial"
-        ? { modelReplies: t?.repliesEver ?? 0, serverListeningSeconds: t?.listeningEver ?? 0 }
-        : { modelReplies: t?.repliesToday ?? 0, serverListeningSeconds: t?.listeningToday ?? 0 };
+        ? { modelReplies: t?.repliesEver ?? 0, serverListeningSeconds: t?.listeningEver ?? 0, paidVoiceCharacters: t?.voiceEver ?? 0 }
+        : { modelReplies: t?.repliesToday ?? 0, serverListeningSeconds: t?.listeningToday ?? 0, paidVoiceCharacters: t?.voiceToday ?? 0 };
     const members = (memberships.data ?? []).filter((m) => m.tenant_id === id && m.status === "active");
     const owner = members.find((m) => m.role === "owner");
     return {

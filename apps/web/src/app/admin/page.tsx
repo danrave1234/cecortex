@@ -55,7 +55,8 @@ export default async function AdminPage() {
           <h2>Workspaces</h2>
           <p className="adm-note">
             The free trial allows {trialDefault} model replies and {minutes(ASSISTANT_PLAN_LIMITS.starter.serverListeningSeconds ?? 0)} of
-            server listening in total, then shows the paywall. Paid plans have daily limits instead. Costs are estimates
+            server listening in total, speaks with ElevenLabs for its first{" "}
+            {(ASSISTANT_PLAN_LIMITS.starter.paidVoiceCharacters ?? 0).toLocaleString("en-US")} characters, then shows the paywall. Paid plans have daily limits instead. Costs are estimates
             from provider prices.
           </p>
           <div className="adm-table-wrap">

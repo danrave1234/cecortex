@@ -575,11 +575,12 @@ async function attachAudio(
   pendingTts: Promise<SynthesizedClip | null> | null,
   allowPaidVoice: boolean,
   onPaidClip: (clip: SynthesizedClip, text: string) => void,
+  preferredVoice?: "elevenlabs",
 ): Promise<CeceChatTurnResponse> {
   if (!includeAudio || !turn.spokenReply) return turn;
   const clip = pendingTts
     ? await pendingTts
-    : await synthesizeCeceSpeech(turn.spokenReply, { allowPaid: allowPaidVoice });
+    : await synthesizeCeceSpeech(turn.spokenReply, { allowPaid: allowPaidVoice, provider: preferredVoice });
   if (!clip) return turn;
   if (isPaidFreshClip(clip)) onPaidClip(clip, turn.spokenReply);
   return {
@@ -717,6 +718,7 @@ export async function POST(request: Request) {
         null,
         allowance.paidVoice,
         chargeVoice,
+        allowance.preferredVoice ?? undefined,
       ),
     );
   };
@@ -818,7 +820,10 @@ export async function POST(request: Request) {
               const earlyReply = extractCompletedSpokenReply(fullJson);
               if (earlyReply && earlyReply.trim().length > 0) {
                 startedTtsForText = earlyReply.trim();
-                pendingTts = synthesizeCeceSpeech(startedTtsForText, { allowPaid: allowance.paidVoice }).catch(
+                pendingTts = synthesizeCeceSpeech(startedTtsForText, {
+                  allowPaid: allowance.paidVoice,
+                  provider: allowance.preferredVoice ?? undefined,
+                }).catch(
                   () => null,
                 );
               }
@@ -881,7 +886,14 @@ export async function POST(request: Request) {
       !isRingOnly && startedTtsForText === spokenReply ? pendingTts : null;
 
     return NextResponse.json(
-      await attachAudio(turn, includeAudio && !isRingOnly, matchingPending, allowance.paidVoice, chargeVoice),
+      await attachAudio(
+        turn,
+        includeAudio && !isRingOnly,
+        matchingPending,
+        allowance.paidVoice,
+        chargeVoice,
+        allowance.preferredVoice ?? undefined,
+      ),
     );
   } catch {
     return replyLocally(runLocalFallback(message, context, memories, history));

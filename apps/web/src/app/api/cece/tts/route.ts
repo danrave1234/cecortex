@@ -31,7 +31,8 @@ export async function POST(request: Request) {
 
   const clip = await synthesizeCeceSpeech(text, {
     voice: isVoiceName(body.voice) ? body.voice.trim() : undefined,
-    provider: TTS_PROVIDER_PREFERENCES.find((p) => p === body.provider),
+    // A plan that names its voice (the trial's ElevenLabs) overrides what the screen asked for.
+    provider: allowance.preferredVoice ?? TTS_PROVIDER_PREFERENCES.find((p) => p === body.provider),
     allowPaid: allowance.paidVoice,
   });
   if (clip && isPaidFreshClip(clip)) {

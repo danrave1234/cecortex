@@ -306,7 +306,10 @@ Not done:
 ## Trial and paywall (decided 2026-12-09, replaces the monthly cap)
 
 - Every new workspace starts on `starter`, the free trial: 30 model replies and 10 minutes of
-  server transcription in total, free voice only. When the replies are used up the workspace is
+  server transcription in total. It speaks with ElevenLabs Flash (voice Sarah) for its first
+  6,000 characters, about $0.24, then the free voice (decided 2026-12-09: ElevenLabs is cheaper
+  than running a Voicebox server below about 11,000 spoken replies a month, and was the fastest
+  and steadiest voice measured). When the replies are used up the workspace is
   locked: `/app` shows the paywall and the assistant routes answer 402 `trial_ended`. The
   workspace, its notes and settings are kept. There is no monthly cap.
 - Paid plans (`pro`, `brokerage`, `enterprise`) have daily limits instead (see

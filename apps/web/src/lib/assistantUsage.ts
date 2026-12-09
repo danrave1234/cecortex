@@ -36,7 +36,7 @@ function startOfUtcDay(now: Date): string {
 export interface WorkspaceUsage {
   plan: PlanTier;
   limits: AssistantPlanLimits;
-  used: { modelReplies: number; serverListeningSeconds: number };
+  used: { modelReplies: number; serverListeningSeconds: number; paidVoiceCharacters: number };
   allowance: AssistantAllowance;
 }
 
@@ -74,7 +74,11 @@ export async function readWorkspaceUsage(tenantId: string): Promise<WorkspaceUsa
     .eq("tenant_id", tenantId)
     .eq("category", "ai_tokens")
     .eq("metadata->>source", "web_chat");
-  let listening = admin.from("usage_ledger").select("quantity").eq("tenant_id", tenantId).eq("category", "stt_seconds");
+  let listening = admin
+    .from("usage_ledger")
+    .select("category, quantity")
+    .eq("tenant_id", tenantId)
+    .in("category", ["stt_seconds", "tts_characters"]);
   if (since) {
     replies = replies.gte("occurred_at", since);
     listening = listening.gte("occurred_at", since);
@@ -89,9 +93,12 @@ export async function readWorkspaceUsage(tenantId: string): Promise<WorkspaceUsa
     return null;
   }
 
+  const sumOf = (category: string) =>
+    (listeningRes.data ?? []).filter((row) => row.category === category).reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
   const usedNow = {
     modelReplies: repliesRes.count ?? 0,
-    serverListeningSeconds: (listeningRes.data ?? []).reduce((sum, row) => sum + (Number(row.quantity) || 0), 0),
+    serverListeningSeconds: sumOf("stt_seconds"),
+    paidVoiceCharacters: sumOf("tts_characters"),
   };
   return { plan, limits, used: usedNow, allowance: decideAssistantAllowance(plan, usedNow, override) };
 }
