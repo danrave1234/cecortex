@@ -294,9 +294,10 @@ class CeceSpeechController {
   setServerSttAvailable(available: boolean): void {
     const prev = this.serverSttAvailable;
     this.serverSttAvailable = available;
+    // Either way round the watcher moves: on to uploads when they become possible, off them when
+    // they stop being allowed (Credit saver), so a paid watcher never keeps running.
     if (
-      available &&
-      !prev &&
+      available !== prev &&
       this.wakeEnabled &&
       !this.synthSpeaking &&
       !this.isCommandListening

@@ -66,3 +66,34 @@ export function decideCreditAllowance(balance: number, rules: CreditRules = DEFA
     limited: [],
   };
 }
+
+/** Below this many credits, Credit saver switches itself on so the balance lasts longer. */
+export const LOW_BALANCE_SAVER_CREDITS = 5;
+
+export type CreditSaverReason = "chosen" | "low_balance";
+
+/**
+ * Credit saver: replies still use credits, but nothing else does. She speaks with a free voice,
+ * and listening (including "Hey Cece") uses the browser's own speech recognition instead of a
+ * paid transcription service. It is on when the workspace chose it, or by itself while the
+ * balance is low. A locked workspace stays locked; an unlimited one only uses it when chosen.
+ */
+export function applyCreditSaver(
+  allowance: AssistantAllowance,
+  options: { chosen: boolean; balance: number | null; unlimited?: boolean },
+): { allowance: AssistantAllowance; saver: { active: boolean; reason: CreditSaverReason | null } } {
+  const lowBalance =
+    !options.unlimited && options.balance !== null && options.balance > 0 && options.balance < LOW_BALANCE_SAVER_CREDITS;
+  const reason: CreditSaverReason | null = options.chosen ? "chosen" : lowBalance ? "low_balance" : null;
+  if (!reason || allowance.locked) return { allowance, saver: { active: false, reason: null } };
+  return {
+    allowance: {
+      ...allowance,
+      paidVoice: false,
+      preferredVoice: null,
+      serverListening: false,
+      serverListeningSecondsLeft: 0,
+    },
+    saver: { active: true, reason },
+  };
+}

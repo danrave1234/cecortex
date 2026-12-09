@@ -1,5 +1,6 @@
 import { estimateModelCostUsdMicros } from "@cecortex/ai";
 import {
+  applyCreditSaver,
   creditBalance,
   decideCreditAllowance,
   DEFAULT_CREDIT_RULES,
@@ -7,11 +8,13 @@ import {
   UNLIMITED_ALLOWANCE,
   type AssistantAllowance,
   type CreditRules,
+  type CreditSaverReason,
 } from "@cecortex/domain";
 import { after, NextResponse } from "next/server";
 import { isAdminUser } from "./admin/access";
 import type { CeceAccess, CeceWorkspaceIdentity } from "./ceceAccess";
 import { createAdminClient } from "./supabase/server";
+import { readWorkspaceSettings } from "./workspaceSettings";
 
 /**
  * Reads what a workspace has used before a paid call, and records what the call cost after.
@@ -77,22 +80,39 @@ export async function readWorkspaceUsage(tenantId: string): Promise<WorkspaceUsa
   return { credits: { granted, usedCostMicros, balance }, allowance: decideCreditAllowance(balance, rules) };
 }
 
+export interface CreditState {
+  allowance: AssistantAllowance;
+  /** Credits left; null when there is no workspace or it cannot be read. */
+  balance: number | null;
+  unlimited: boolean;
+  saver: { active: boolean; reason: CreditSaverReason | null; chosen: boolean };
+}
+
 /**
- * What the workspace may use right now. Anything that cannot be read (no service key, a
- * missing quota row, a database error) gives the free-only allowance: the platform pays for
- * these calls, so an unknown state never unlocks them.
+ * What the workspace may use right now, with Credit saver applied: chosen in settings, or on by
+ * itself while the balance is low. Anything that cannot be read gives the free-only allowance:
+ * the platform pays for these calls, so an unknown state never unlocks them.
  */
+export async function loadCreditState(workspace: CeceWorkspaceIdentity | null, access: GrantedAccess): Promise<CreditState> {
+  const member = isMemberWorkspace(workspace);
+  const [usage, settings] = member
+    ? await Promise.all([readWorkspaceUsage(workspace.tenantId), readWorkspaceSettings(workspace.tenantId)])
+    : [null, null];
+  const chosen = settings?.creditSaver ?? false;
+  const balance = usage?.credits.balance ?? null;
+  // CeCortex admins run the service: no balance limits them. Their use is still recorded.
+  const unlimited = isAdminUser(access.user) || (!member && access.localDevelopment);
+  const base = unlimited ? UNLIMITED_ALLOWANCE : (usage?.allowance ?? FREE_ONLY_ALLOWANCE);
+  const applied = applyCreditSaver(base, { chosen, balance, unlimited });
+  return { allowance: applied.allowance, balance, unlimited, saver: { ...applied.saver, chosen } };
+}
+
+/** What the workspace may use right now; see loadCreditState. */
 export async function loadAssistantAllowance(
   workspace: CeceWorkspaceIdentity | null,
   access: GrantedAccess,
 ): Promise<AssistantAllowance> {
-  // CeCortex admins run the service: no trial, paywall or daily limit applies to them. Their
-  // use is still recorded in the workspace's ledger, so its cost stays visible.
-  if (isAdminUser(access.user)) return UNLIMITED_ALLOWANCE;
-  if (!isMemberWorkspace(workspace)) {
-    return access.localDevelopment ? UNLIMITED_ALLOWANCE : FREE_ONLY_ALLOWANCE;
-  }
-  return (await readWorkspaceUsage(workspace.tenantId))?.allowance ?? FREE_ONLY_ALLOWANCE;
+  return (await loadCreditState(workspace, access)).allowance;
 }
 
 /** The answer the assistant routes give once a workspace's credits are used up. */

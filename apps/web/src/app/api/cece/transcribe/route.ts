@@ -76,8 +76,8 @@ export async function POST(request: Request) {
   const filename = file.type.includes("wav") ? "speech.wav" : "speech.webm";
   const cfg = getCeceServerConfig();
 
-  // Paid transcription is charged to the workspace the clip is for. Without one, or past its
-  // allowance for the day, only the free local engine below may be used.
+  // Paid transcription is charged to the workspace the clip is for. Without one, out of credits or
+  // with Credit saver on, only the free local engine below may be used.
   const requestedWorkspace = formData.get("tenantId");
   const workspace = typeof requestedWorkspace === "string" ? await resolveWorkspace(requestedWorkspace, access) : null;
   const allowance = await loadAssistantAllowance(workspace, access);
@@ -152,7 +152,7 @@ export async function POST(request: Request) {
       {
         error: "listening_limit",
         message:
-          "Today's server listening is used up for this workspace. Type to Cece, or use a browser that listens on the device.",
+          "Paid listening is off for this workspace (Credit saver is on, or credits ran out). Cece listens through your browser instead; you can also type.",
       },
       { status: 429 },
     );

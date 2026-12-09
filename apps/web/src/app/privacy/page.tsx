@@ -53,6 +53,10 @@ export default function PrivacyPage() {
         <li>Microsoft speaks replies when a free voice is used: the reply text is sent to its speech service.</li>
         <li>ElevenLabs may transcribe speech and speak replies, depending on your voice and listening settings.</li>
         <li>Google and Facebook, only if you choose to sign in with them.</li>
+        <li>
+          Your browser&apos;s own speech recognition, when Credit saver is on. Some browsers (for example Chrome) send that
+          audio to their maker&apos;s servers to turn it into text; on-device recognition keeps it on your device.
+        </li>
       </ul>
       <p>These providers process the information only to provide their service to us.</p>
 

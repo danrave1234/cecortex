@@ -8,6 +8,9 @@ interface TokenPricePer1M {
 const MODEL_PRICING: Record<string, TokenPricePer1M> = {
   // OpenAI models (USD per 1M tokens), standard tier, from OpenAI's model pages (checked
   // 2026-12-10). Customers' credits are charged from these, so they must not be below list price.
+  // GPT-5.6 Luna and Terra after OpenAI's 2026-07-30 price cut.
+  "gpt-5.6-luna": { inputUsd: 0.2, outputUsd: 1.2 },
+  "gpt-5.6-terra": { inputUsd: 2.0, outputUsd: 12.0 },
   "gpt-5.4-mini": { inputUsd: 0.75, outputUsd: 4.5 },
   "gpt-5.4": { inputUsd: 2.5, outputUsd: 15.0 },
   "gpt-5.5": { inputUsd: 5.0, outputUsd: 30.0 },

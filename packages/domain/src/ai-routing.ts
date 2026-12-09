@@ -106,10 +106,13 @@ const OPENAI_MODEL_RATES_PER_1M: Record<
   string,
   { inputUsd: number; outputUsd: number }
 > = {
-  "gpt-5.4-mini": { inputUsd: 0.4, outputUsd: 1.6 },
-  "gpt-5.4": { inputUsd: 2.0, outputUsd: 8.0 },
-  "gpt-5.5": { inputUsd: 2.5, outputUsd: 10.0 },
-  "gpt-5.5-pro": { inputUsd: 10.0, outputUsd: 40.0 },
+  // Kept in step with packages/ai/src/pricing.ts (checked 2026-12-10).
+  "gpt-5.6-luna": { inputUsd: 0.2, outputUsd: 1.2 },
+  "gpt-5.6-terra": { inputUsd: 2.0, outputUsd: 12.0 },
+  "gpt-5.4-mini": { inputUsd: 0.75, outputUsd: 4.5 },
+  "gpt-5.4": { inputUsd: 2.5, outputUsd: 15.0 },
+  "gpt-5.5": { inputUsd: 5.0, outputUsd: 30.0 },
+  "gpt-5.5-pro": { inputUsd: 30.0, outputUsd: 180.0 },
   "gpt-4.1-mini": { inputUsd: 0.4, outputUsd: 1.6 },
   "gpt-4.1": { inputUsd: 2.0, outputUsd: 8.0 },
   "gpt-4o-mini": { inputUsd: 0.15, outputUsd: 0.6 },

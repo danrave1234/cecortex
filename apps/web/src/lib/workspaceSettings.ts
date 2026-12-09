@@ -11,7 +11,16 @@ import { createAdminClient } from "./supabase/server";
  */
 
 /** Models an admin may give a workspace. Anything else is refused before it reaches the database. */
-export const CHAT_MODELS = ["gpt-5.4-mini", "gpt-5.4", "gpt-5.5", "gpt-5.5-pro", "gpt-4.1-mini", "gpt-4.1"] as const;
+export const CHAT_MODELS = [
+  "gpt-5.4-mini",
+  "gpt-5.6-luna",
+  "gpt-5.6-terra",
+  "gpt-5.4",
+  "gpt-5.5",
+  "gpt-5.5-pro",
+  "gpt-4.1-mini",
+  "gpt-4.1",
+] as const;
 export type ChatModel = (typeof CHAT_MODELS)[number];
 
 /** Speech engines a workspace may choose: ElevenLabs (paid, within the plan) or Edge (free). */
@@ -30,6 +39,8 @@ export interface WorkspaceSettings {
   assistantPurpose: string;
   /** How speech becomes text: uploaded clips, or streamed while the user talks. */
   listeningEngine: ListeningEngine;
+  /** Free voices and the browser's own listening, so only replies use credits. */
+  creditSaver: boolean;
 }
 
 export const LISTENING_ENGINES = ["standard", "streaming"] as const;
@@ -56,6 +67,7 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
   businessProfile: "",
   assistantPurpose: "",
   listeningEngine: "standard",
+  creditSaver: false,
 };
 
 /** Trims and caps a profile text to what the database accepts. */
@@ -89,7 +101,7 @@ export async function readWorkspaceSettings(tenantId: string): Promise<Workspace
   if (!client) return DEFAULT_WORKSPACE_SETTINGS;
   const { data, error } = await client
     .from("tenant_assistant_settings")
-    .select("voice_provider, voice_id, chat_model, business_profile, assistant_purpose, listening_engine")
+    .select("voice_provider, voice_id, chat_model, business_profile, assistant_purpose, listening_engine, credit_saver")
     .eq("tenant_id", tenantId)
     .maybeSingle();
   if (error) {
@@ -105,6 +117,7 @@ export async function readWorkspaceSettings(tenantId: string): Promise<Workspace
     businessProfile: typeof data.business_profile === "string" ? data.business_profile : "",
     assistantPurpose: typeof data.assistant_purpose === "string" ? data.assistant_purpose : "",
     listeningEngine: isListeningEngine(data.listening_engine) ? data.listening_engine : "standard",
+    creditSaver: data.credit_saver === true,
   };
 }
 
@@ -121,6 +134,7 @@ export async function saveWorkspaceSettings(
     businessProfile?: string;
     assistantPurpose?: string;
     listeningEngine?: ListeningEngine;
+    creditSaver?: boolean;
   },
 ): Promise<WorkspaceSettings> {
   const client = createAdminClient();
@@ -134,6 +148,7 @@ export async function saveWorkspaceSettings(
   if (patch.businessProfile !== undefined) row.business_profile = patch.businessProfile;
   if (patch.assistantPurpose !== undefined) row.assistant_purpose = patch.assistantPurpose;
   if (patch.listeningEngine !== undefined) row.listening_engine = patch.listeningEngine;
+  if (patch.creditSaver !== undefined) row.credit_saver = patch.creditSaver;
   const { error } = await client.from("tenant_assistant_settings").upsert(row, { onConflict: "tenant_id" });
   if (error) throw new Error("Could not save the workspace settings.");
   return readWorkspaceSettings(tenantId);

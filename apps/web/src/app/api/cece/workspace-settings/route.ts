@@ -63,7 +63,7 @@ export async function POST(request: Request) {
   if (!workspace) return unknownWorkspaceResponse();
 
   // Anyone may change their own role; the workspace's settings need its owner or an admin.
-  const changesWorkspace = ["voice", "chatModel", "businessProfile", "assistantPurpose", "listeningEngine"].some(
+  const changesWorkspace = ["voice", "chatModel", "businessProfile", "assistantPurpose", "listeningEngine", "creditSaver"].some(
     (key) => body[key] !== undefined,
   );
   if (changesWorkspace && !canManageAssistant(workspace) && !isAdminUser(access.user)) {
@@ -102,6 +102,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unknown listening engine." }, { status: 400 });
     }
     patch.listeningEngine = body.listeningEngine;
+  }
+  if (body.creditSaver !== undefined) {
+    if (typeof body.creditSaver !== "boolean") return NextResponse.json({ error: "Credit saver is on or off." }, { status: 400 });
+    patch.creditSaver = body.creditSaver;
   }
   const userRole = typeof body.userRole === "string" ? body.userRole : null;
 

@@ -84,6 +84,7 @@ interface WorkspaceSettingsState {
     businessProfile: string;
     assistantPurpose: string;
     listeningEngine: "standard" | "streaming";
+    creditSaver: boolean;
   };
   userRole: string;
   canChangeModel: boolean;
@@ -97,6 +98,7 @@ type WorkspaceSettingsPatch = {
   assistantPurpose?: string;
   userRole?: string;
   listeningEngine?: "standard" | "streaming";
+  creditSaver?: boolean;
 };
 
 interface UsageView {
@@ -143,6 +145,10 @@ function formatModelShort(model: string): string {
       return "GPT-5.5";
     case "gpt-5.5-pro":
       return "GPT-5.5 Pro";
+    case "gpt-5.6-luna":
+      return "GPT-5.6 Luna";
+    case "gpt-5.6-terra":
+      return "GPT-5.6 Terra";
     default:
       return model;
   }
@@ -188,10 +194,18 @@ export function WorkspaceFoundationConsole({
   const [savingMemory, setSavingMemory] = useState(false);
 
   const [workspaceSettings, setWorkspaceSettings] = useState<WorkspaceSettingsState | null>(null);
+  // Credit saver, as the server applies it: chosen in settings, or on by itself while credits are low.
+  const [saver, setSaver] = useState<{ active: boolean; reason: "chosen" | "low_balance" | null }>({
+    active: false,
+    reason: null,
+  });
+  const saverActiveRef = useRef(false);
+  saverActiveRef.current = saver.active;
   const listeningEngine = workspaceSettings?.settings.listeningEngine ?? "standard";
   useEffect(() => {
-    ceceSpeech.setListeningEngine(listeningEngine);
-  }, [listeningEngine]);
+    // Streaming is paid listening: Credit saver uses the browser's own recognition instead.
+    ceceSpeech.setListeningEngine(saver.active ? "standard" : listeningEngine);
+  }, [listeningEngine, saver.active]);
 
   const [agentState, setAgentState] = useState<AgentState>(null);
   const [lookId, setLookId] = useState<LookId>(DEFAULT_LOOK);
@@ -311,11 +325,10 @@ export function WorkspaceFoundationConsole({
 
   // Sync server STT availability so hands-free VAD wake watch activates automatically in agent-tab-1
   useEffect(() => {
-    const serverSttReady = Boolean(
-      ceceConfig?.hasOpenAiKey || ceceConfig?.voicebox.reachable,
-    );
+    // With Credit saver on, "Hey Cece" is heard by the browser, not uploaded for paid transcription.
+    const serverSttReady = !saver.active && Boolean(ceceConfig?.hasOpenAiKey || ceceConfig?.voicebox.reachable);
     ceceSpeech.setServerSttAvailable(serverSttReady);
-  }, [ceceConfig]);
+  }, [ceceConfig, saver.active]);
 
   useEffect(() => {
     const unlock = () => ceceSpeech.unlockAudio();
@@ -529,6 +542,29 @@ export function WorkspaceFoundationConsole({
     [assistantName],
   );
 
+  const refreshCredits = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/cece/credits?tenantId=${encodeURIComponent(activeWorkspace.tenant.slug)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        balance: number | null;
+        saver?: { active: boolean; reason: "chosen" | "low_balance" | null };
+      };
+      if (typeof data.balance === "number") setCreditsLeft(data.balance);
+      if (data.saver) setSaver({ active: data.saver.active, reason: data.saver.reason });
+    } catch {
+      // The pill keeps its last value until the next read.
+    }
+  }, [activeWorkspace.tenant.slug]);
+  const refreshCreditsRef = useRef(refreshCredits);
+  refreshCreditsRef.current = refreshCredits;
+
+  useEffect(() => {
+    void refreshCredits();
+  }, [refreshCredits]);
+
   useEffect(() => {
     if (activeDrawer !== "usage") return;
     let cancelled = false;
@@ -570,6 +606,7 @@ export function WorkspaceFoundationConsole({
           return false;
         }
         setConfigError(null);
+        if (patch.creditSaver !== undefined) void refreshCreditsRef.current();
         setWorkspaceSettings((prev) =>
           prev ? { ...prev, settings: data.settings!, userRole: data.userRole ?? prev.userRole } : prev,
         );
@@ -850,16 +887,7 @@ export function WorkspaceFoundationConsole({
         if (seq !== turnSeqRef.current) return;
         if (openTurnRef.current) openTurnRef.current.inHistory = true;
         // Usage is recorded just after the reply is sent, so the balance is read a moment later.
-        if (creditsLeft !== null) {
-          window.setTimeout(() => {
-            void fetch(`/api/cece/credits?tenantId=${encodeURIComponent(activeWorkspace.tenant.slug)}`, { cache: "no-store" })
-              .then((res) => (res.ok ? (res.json() as Promise<{ balance: number | null }>) : null))
-              .then((data) => {
-                if (data && typeof data.balance === "number") setCreditsLeft(data.balance);
-              })
-              .catch(() => undefined);
-          }, 1500);
-        }
+        window.setTimeout(() => void refreshCreditsRef.current(), 1500);
         if (Array.isArray(turn.memories)) {
           setMemories(turn.memories);
         }
@@ -912,9 +940,8 @@ export function WorkspaceFoundationConsole({
     setCaption("");
 
     const cfg = stateRef.current.ceceConfig;
-    const preferServer = Boolean(
-      cfg?.hasOpenAiKey || cfg?.voicebox.reachable,
-    );
+    // Credit saver listens with the browser's own recognition, which costs nothing.
+    const preferServer = !saverActiveRef.current && Boolean(cfg?.hasOpenAiKey || cfg?.voicebox.reachable);
 
     const session = ceceSpeech.listen({
       silenceTimeoutMs: 7500,
@@ -1244,7 +1271,7 @@ export function WorkspaceFoundationConsole({
                   title="See where your credits go"
                   onClick={() => setActiveDrawer("usage")}
                 >
-                  Credits · ₱{Math.max(0, creditsLeft).toFixed(2)} left
+                  Credits · ₱{Math.max(0, creditsLeft).toFixed(2)} left{saver.active ? " · Saver" : ""}
                 </button>
               ) : null}
               {viewer.isAdmin ? (
@@ -1491,6 +1518,29 @@ export function WorkspaceFoundationConsole({
                         </div>
 
                         <div className="drawer-group">
+                          <span className="drawer-label">Credit saver</span>
+                          <p className="memory-drawer-note">
+                            {saver.active
+                              ? saver.reason === "low_balance"
+                                ? "On by itself while credits are low: only replies use credits."
+                                : "On: only replies use credits."
+                              : "Off. Turn it on in Voice settings to make credits last longer."}
+                          </p>
+                          <div className="segmented">
+                            {([false, true] as const).map((on) => (
+                              <button
+                                key={String(on)}
+                                type="button"
+                                data-active={(workspaceSettings?.settings.creditSaver ?? false) === on}
+                                onClick={() => void saveWorkspacePatch({ creditSaver: on })}
+                              >
+                                {on ? "Saver on" : "Saver off"}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="drawer-group">
                           <span className="drawer-label">This month</span>
                           {usageView.thisMonth.length === 0 ? (
                             <p className="memory-drawer-note">Nothing used yet this month.</p>
@@ -1639,6 +1689,29 @@ ${draft.body}` : draft.body;
                       </div>
                       <p className="memory-drawer-note">
                         ElevenLabs voices use credits; voices marked Free are Microsoft Edge voices that use none.
+                      </p>
+                    </div>
+
+<div className="drawer-group">
+                      <span className="drawer-label">Credit saver</span>
+                      <div className="segmented">
+                        {([false, true] as const).map((on) => (
+                          <button
+                            key={String(on)}
+                            type="button"
+                            data-active={(workspaceSettings?.settings.creditSaver ?? false) === on}
+                            onClick={() => void saveWorkspacePatch({ creditSaver: on })}
+                          >
+                            {on ? "On" : "Off"}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="memory-drawer-note">
+                        {saver.active
+                          ? saver.reason === "low_balance"
+                            ? "On by itself because credits are low. Only replies use credits: free voices, and your browser's own listening."
+                            : "Only replies use credits: a free voice, and your browser's own listening, which can be slower and less accurate."
+                          : "Turn on to make credits last longer: free voices and your browser's own listening. It also turns on by itself below 5 credits."}
                       </p>
                     </div>
 
