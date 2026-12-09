@@ -303,11 +303,20 @@ Not done:
   web manifest icons, Android launcher, adaptive, themed and splash images, and the iOS icon and
   splash from them. Run both after changing the logo.
 
-## Usage limits for signed-in users (found 2026-12-09, not yet built)
+## Trial limits (decided 2026-12-09)
 
-- The web assistant routes (`/api/cece/chat`, `tts`, `transcribe`) have per-minute rate limits
-  only (chat 30, speech 60, listen 120 per user), kept in one server process. There is no
-  daily or monthly cap, and the `tenant_quotas` budget is enforced only by the Workers API event
-  pipeline, not by these routes. Every model reply, spoken reply and server transcription is paid
-  from the server's own OpenAI key.
-- An account may create up to three workspaces.
+- Every new workspace starts on `starter`, the free trial: 40 model replies a day, 10 minutes of
+  server transcription a day, the free voice only, and a $5 monthly budget that always stops
+  paid calls. Other plans are in `ASSISTANT_PLAN_LIMITS` (`packages/domain/src/assistant-limits.ts`).
+- Before each paid call the web routes read the workspace's plan, today's usage and this month's
+  spend (`apps/web/src/lib/assistantUsage.ts`), and record the call in `usage_ledger` afterwards
+  (model replies by token cost, paid voice by characters, transcription by seconds). Days are UTC.
+- Past the allowance, Cece keeps answering from her built-in rules, speaks with the free voice,
+  and server listening returns `listening_limit` (the screen asks the person to type).
+- Anything that cannot be read (no service key, missing quota, database error) allows nothing paid.
+- The demo workspaces may use paid services only on the developer's own machine.
+- One workspace per account.
+- Plans are changed by editing `tenant_quotas.plan_tier` (and the budget) for now; there is no
+  billing yet. Workspaces created before this change keep their old $25 budget.
+- Two requests at the same moment can both pass the check, so a workspace can go one or two
+  replies over its allowance.

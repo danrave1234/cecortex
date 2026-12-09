@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@andresaya/edge-tts": "^1.9.1",
+    "@cecortex/ai": "workspace:*",
     "@cecortex/db": "workspace:*",
     "@cecortex/domain": "workspace:*",
     "@supabase/ssr": "^0.12.7",

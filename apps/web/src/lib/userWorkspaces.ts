@@ -17,8 +17,11 @@ import { createAdminClient } from "./supabase/server";
  * is never looked up by a value the browser sent without that membership being matched first.
  */
 
-/** How many workspaces one account may create. A sign-up is free, and each workspace has its own model allowance. */
-export const MAX_WORKSPACES_PER_USER = 3;
+/**
+ * How many workspaces one account may create. Every new workspace starts on the free trial with
+ * its own daily allowance, so a second one would double what one sign-up can spend.
+ */
+export const MAX_WORKSPACES_PER_USER = 1;
 
 export class WorkspaceSetupError extends Error {}
 
@@ -105,7 +108,11 @@ export async function createUserWorkspace(
 
   const existing = await repository.listUserTenants(user.userId);
   if (existing.length >= MAX_WORKSPACES_PER_USER) {
-    throw new WorkspaceSetupError(`An account can have up to ${MAX_WORKSPACES_PER_USER} workspaces.`);
+    throw new WorkspaceSetupError(
+      MAX_WORKSPACES_PER_USER === 1
+        ? "Your account already has a workspace."
+        : `An account can have up to ${MAX_WORKSPACES_PER_USER} workspaces.`,
+    );
   }
 
   const parsed = CreateTenantInputSchema.safeParse({

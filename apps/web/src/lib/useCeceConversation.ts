@@ -316,6 +316,7 @@ export function useCeceConversation(options: CeceConversationOptions): CeceConve
         goIdle();
         if (reason === "mic_denied") optionsRef.current.onMicDenied?.();
         else if (reason === "needs_stt_provider") optionsRef.current.onNotice?.("Voice input is not set up on the server yet");
+        else if (reason === "listening_limit") optionsRef.current.onNotice?.("Today's voice listening is used up. Type to Cece instead.");
       },
       onEnd: () => {
         listenStopRef.current = null;

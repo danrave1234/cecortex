@@ -1,6 +1,11 @@
-import { isUnintelligibleSpeech } from "@cecortex/domain";
+import {
+  estimateClipSeconds,
+  isUnintelligibleSpeech,
+  SERVER_LISTENING_USD_MICROS_PER_SECOND,
+} from "@cecortex/domain";
 import { NextResponse } from "next/server";
-import { authorizeCeceRequest } from "../../../../lib/ceceAccess";
+import { loadAssistantAllowance, recordAssistantUsage } from "../../../../lib/assistantUsage";
+import { authorizeCeceRequest, resolveWorkspace } from "../../../../lib/ceceAccess";
 import {
   getCeceServerConfig,
   probeVoicebox,
@@ -63,10 +68,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Audio clip is too large." }, { status: 413 });
   }
   let wavStats: { peak: number; rms: number } | undefined;
+  let clipSeconds = 0;
   if (file instanceof Blob) {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const { isWav, peak, rms } = analyzeWav16Pcm(bytes);
+    const { isWav, peak, rms, durationSec } = analyzeWav16Pcm(bytes);
     wavStats = { peak, rms };
+    clipSeconds = isWav ? Math.max(1, Math.ceil(durationSec)) : estimateClipSeconds(file.size, null);
     if (isWav && (peak < 0.012 || rms < 0.0025)) {
       return NextResponse.json({ text: "", provider: "vad-silence-gate" });
     }
@@ -82,8 +89,16 @@ export async function POST(request: Request) {
   const filename = file.type.includes("wav") ? "speech.wav" : "speech.webm";
   const cfg = getCeceServerConfig();
 
+  // Paid transcription is charged to the workspace the clip is for. Without one, or past its
+  // allowance for the day, only the free local engine below may be used.
+  const requestedWorkspace = formData.get("tenantId");
+  const workspace = typeof requestedWorkspace === "string" ? await resolveWorkspace(requestedWorkspace, access) : null;
+  const allowance = await loadAssistantAllowance(workspace, access);
+  const secondsLeft = allowance.serverListeningSecondsLeft;
+  const paidAllowed = allowance.serverListening && (secondsLeft === null || clipSeconds <= secondsLeft);
+
   // 1. OpenAI gpt-4o-mini-transcribe (primary fast path when key is connected)
-  if (cfg.openAiApiKey) {
+  if (cfg.openAiApiKey && paidAllowed) {
     const attemptOpenAi = async (model: "gpt-4o-mini-transcribe" | "whisper-1") => {
       const oaiForm = new FormData();
       oaiForm.append("file", file, filename);
@@ -106,6 +121,14 @@ export async function POST(request: Request) {
       (await attemptOpenAi("gpt-4o-mini-transcribe").catch(() => null)) ??
       (await attemptOpenAi("whisper-1").catch(() => null));
     if (result) {
+      void recordAssistantUsage(workspace, access.user?.userId ?? null, {
+        category: "stt_seconds",
+        provider: "openai",
+        model: "gpt-4o-mini-transcribe",
+        quantity: clipSeconds,
+        estimatedCostUsdMicros: clipSeconds * SERVER_LISTENING_USD_MICROS_PER_SECOND,
+        source: "web_listening",
+      });
       return result;
     }
   }
@@ -134,6 +157,17 @@ export async function POST(request: Request) {
     } catch {
       // ignore
     }
+  }
+
+  if (cfg.openAiApiKey && !paidAllowed) {
+    return NextResponse.json(
+      {
+        error: "listening_limit",
+        message:
+          "Today's server listening is used up for this workspace. Type to Cece, or use a browser that listens on the device.",
+      },
+      { status: 429 },
+    );
   }
 
   return NextResponse.json(

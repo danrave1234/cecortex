@@ -1,8 +1,9 @@
-import { clampText, TURN_LIMITS } from "@cecortex/domain";
+import { clampText, PAID_VOICE_USD_MICROS_PER_CHARACTER, TURN_LIMITS } from "@cecortex/domain";
 import { NextResponse } from "next/server";
-import { authorizeCeceRequest, isVoiceName } from "../../../../lib/ceceAccess";
+import { loadAssistantAllowance, recordAssistantUsage } from "../../../../lib/assistantUsage";
+import { authorizeCeceRequest, isVoiceName, resolveWorkspace } from "../../../../lib/ceceAccess";
 import type { TtsProviderPreference } from "../../../../lib/ceceServerConfig";
-import { synthesizeCeceSpeech } from "../../../../lib/ceceTtsServer";
+import { isPaidFreshClip, synthesizeCeceSpeech } from "../../../../lib/ceceTtsServer";
 
 export const runtime = "nodejs";
 
@@ -12,7 +13,7 @@ export async function POST(request: Request) {
   const access = await authorizeCeceRequest(request, "speech");
   if (!access.ok) return access.response;
 
-  let body: { text?: unknown; voice?: unknown; provider?: unknown };
+  let body: { text?: unknown; voice?: unknown; provider?: unknown; tenantId?: unknown };
   try {
     body = ((await request.json()) ?? {}) as typeof body;
   } catch {
@@ -25,10 +26,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing text." }, { status: 400 });
   }
 
+  // Without a workspace there is nothing to charge a paid voice to, so the free voice is used.
+  const workspace = body.tenantId === undefined ? null : await resolveWorkspace(body.tenantId, access);
+  const allowance = await loadAssistantAllowance(workspace, access);
+
   const clip = await synthesizeCeceSpeech(text, {
     voice: isVoiceName(body.voice) ? body.voice.trim() : undefined,
     provider: PROVIDERS.find((p) => p === body.provider),
+    allowPaid: allowance.paidVoice,
   });
+  if (clip && isPaidFreshClip(clip)) {
+    void recordAssistantUsage(workspace, access.user?.userId ?? null, {
+      category: "tts_characters",
+      provider: clip.provider,
+      quantity: text.length,
+      estimatedCostUsdMicros: text.length * PAID_VOICE_USD_MICROS_PER_CHARACTER,
+      source: "web_voice",
+    });
+  }
 
   if (!clip) {
     return NextResponse.json(

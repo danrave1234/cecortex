@@ -144,6 +144,18 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
 }
 
 class CeceSpeechController {
+  /** The workspace voice and transcription requests are charged to; set by the screen that owns it. */
+  private workspaceId: string | null = null;
+
+  setWorkspace(workspaceId: string | null): void {
+    this.workspaceId = workspaceId?.trim() || null;
+  }
+
+  /** Adds the workspace to a transcription upload, so the server can check and charge its allowance. */
+  private withWorkspace(form: FormData): FormData {
+    if (this.workspaceId) form.append("tenantId", this.workspaceId);
+    return form;
+  }
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private freqBins: Uint8Array | null = null;
@@ -493,7 +505,7 @@ class CeceSpeechController {
         const res = await fetch("/api/cece/tts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: phrase, voice, provider }),
+          body: JSON.stringify({ text: phrase, voice, provider, tenantId: this.workspaceId ?? undefined }),
           signal: AbortSignal.timeout(5500),
         });
         if (!res.ok) continue;
@@ -687,6 +699,7 @@ class CeceSpeechController {
             text,
             voice: options.voice,
             provider: options.provider,
+            tenantId: this.workspaceId ?? undefined,
           }),
           signal: controller.signal,
         });
@@ -1045,7 +1058,7 @@ class CeceSpeechController {
                 fd.append("file", wav, "wake.wav");
                 const res = await fetch("/api/cece/transcribe", {
                   method: "POST",
-                  body: fd,
+                  body: this.withWorkspace(fd),
                   signal: AbortSignal.timeout(6000),
                 });
                 if (!res.ok || !this.wakeVadActive) return;
@@ -1249,7 +1262,7 @@ class CeceSpeechController {
       fd.append("file", wav, "speech.wav");
       const res = await fetch("/api/cece/transcribe", {
         method: "POST",
-        body: fd,
+        body: this.withWorkspace(fd),
         signal: AbortSignal.timeout(10000),
       });
       const data = (await res.json()) as { text?: string; error?: string };

@@ -125,6 +125,12 @@ export function CeceMobileApp({ workspaces }: { workspaces: WorkspaceSnapshot[] 
   }, []);
 
   const tenantSlug = workspace?.tenant.slug ?? "";
+
+  // Voice and transcription requests are charged to the workspace on screen.
+  useEffect(() => {
+    ceceSpeech.setWorkspace(tenantSlug || null);
+    return () => ceceSpeech.setWorkspace(null);
+  }, [tenantSlug]);
   const loadMemories = useCallback(async () => {
     if (!tenantSlug) return;
     try {

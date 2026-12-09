@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   // A second dev server (for example one serving the mobile app) needs its own build folder,
   // or it and the first overwrite each other's files.
   distDir: process.env.NEXT_DIST_DIR?.trim() || ".next",
-  transpilePackages: ["@cecortex/domain", "@cecortex/db"],
+  transpilePackages: ["@cecortex/domain", "@cecortex/db", "@cecortex/ai"],
   serverExternalPackages: ["@andresaya/edge-tts"],
   outputFileTracingRoot: path.join(currentDir, "../../"),
   poweredByHeader: false,

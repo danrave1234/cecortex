@@ -1,6 +1,8 @@
 import {
   CECE_RULES_VERSION,
   clampText,
+  PAID_VOICE_USD_MICROS_PER_CHARACTER,
+  type AssistantAllowance,
   redactSensitive,
   sanitizeChatHistory,
   selectRelevantFacts,
@@ -14,6 +16,11 @@ import type {
   CeceChatTurnResponse,
   CeceClientAction,
 } from "../../../../lib/ceceActions";
+import {
+  chatCostUsdMicros,
+  loadAssistantAllowance,
+  recordAssistantUsage,
+} from "../../../../lib/assistantUsage";
 import {
   authorizeCeceRequest,
   buildChatContext,
@@ -33,6 +40,7 @@ import { LOOKS, LOOK_IDS, type LookId } from "../../../../lib/ceceLooks";
 import { buildCecePrompt } from "../../../../lib/cecePersona";
 import { getCeceServerConfig } from "../../../../lib/ceceServerConfig";
 import {
+  isPaidFreshClip,
   synthesizeCeceSpeech,
   type SynthesizedClip,
 } from "../../../../lib/ceceTtsServer";
@@ -258,6 +266,15 @@ const firstNameOf = (fullName: string): string => fullName.split(" ")[0] ?? full
 function spokenList(items: string[]): string {
   if (items.length <= 1) return items[0] ?? "";
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** Said when a workspace has used its paid replies; the rules still answer what they can. */
+function allowanceTurn(allowance: AssistantAllowance): CeceChatTurnResponse {
+  return localTurn(
+    allowance.limited.includes("monthly_budget")
+      ? "This workspace has reached its monthly allowance. I can still change settings, take notes and run through what's waiting."
+      : "That's today's free replies used. I can still change settings, take notes and run through what's waiting.",
+  );
 }
 
 /**
@@ -558,12 +575,15 @@ async function attachAudio(
   turn: CeceChatTurnResponse,
   includeAudio: boolean,
   pendingTts: Promise<SynthesizedClip | null> | null,
+  allowPaidVoice: boolean,
+  onPaidClip: (clip: SynthesizedClip, text: string) => void,
 ): Promise<CeceChatTurnResponse> {
   if (!includeAudio || !turn.spokenReply) return turn;
   const clip = pendingTts
     ? await pendingTts
-    : await synthesizeCeceSpeech(turn.spokenReply);
+    : await synthesizeCeceSpeech(turn.spokenReply, { allowPaid: allowPaidVoice });
   if (!clip) return turn;
+  if (isPaidFreshClip(clip)) onPaidClip(clip, turn.spokenReply);
   return {
     ...turn,
     audioBase64: Buffer.from(clip.buffer).toString("base64"),
@@ -670,14 +690,35 @@ export async function POST(request: Request) {
 
   const includeAudio = raw.includeAudio === true;
   const cfg = getCeceServerConfig();
-  const memories = await listClientMemories(tenantId);
+  const [memories, allowance] = await Promise.all([
+    listClientMemories(tenantId),
+    loadAssistantAllowance(workspace, access),
+  ]);
+  const userId = access.user?.userId ?? null;
+
+  /** Charges a paid spoken reply to the workspace. */
+  const chargeVoice = (clip: SynthesizedClip, text: string) => {
+    void recordAssistantUsage(workspace, userId, {
+      category: "tts_characters",
+      provider: clip.provider,
+      quantity: text.length,
+      estimatedCostUsdMicros: text.length * PAID_VOICE_USD_MICROS_PER_CHARACTER,
+      source: "web_voice",
+    });
+  };
 
   /** Answers from the rules, with the same action checks as a model turn. */
   const replyLocally = async (turn: CeceChatTurnResponse) => {
     const actions = guardActions(turn.actions, context);
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "user_said");
     return NextResponse.json(
-      await attachAudio({ ...turn, actions, memories: updatedMemories }, includeAudio, null),
+      await attachAudio(
+        { ...turn, actions, memories: updatedMemories },
+        includeAudio,
+        null,
+        allowance.paidVoice,
+        chargeVoice,
+      ),
     );
   };
 
@@ -687,6 +728,10 @@ export async function POST(request: Request) {
     : null;
   if (!cfg.openAiApiKey || quick) {
     return replyLocally(quick ?? runLocalFallback(message, context, memories, history));
+  }
+  // Past the workspace's allowance only the rules answer; they cost nothing.
+  if (!allowance.modelReplies) {
+    return replyLocally(matchLocalIntent(message, context, memories, history) ?? allowanceTurn(allowance));
   }
 
   // Only the facts this message needs are sent; the rest stay in memory (docs/CONTEXT_MEMORY.md section 5).
@@ -774,7 +819,7 @@ export async function POST(request: Request) {
               const earlyReply = extractCompletedSpokenReply(fullJson);
               if (earlyReply && earlyReply.trim().length > 0) {
                 startedTtsForText = earlyReply.trim();
-                pendingTts = synthesizeCeceSpeech(startedTtsForText).catch(
+                pendingTts = synthesizeCeceSpeech(startedTtsForText, { allowPaid: allowance.paidVoice }).catch(
                   () => null,
                 );
               }
@@ -787,6 +832,19 @@ export async function POST(request: Request) {
     }
 
     logTurnUsage(tenantId, cfg.openAiModel, reportedUsage, selectedFacts.length, memories.length);
+    // Counted whether or not the reply parses: the provider has already charged for it.
+    const inputTokens = reportedUsage?.prompt_tokens ?? 0;
+    const outputTokens = reportedUsage?.completion_tokens ?? 0;
+    void recordAssistantUsage(workspace, userId, {
+      category: "ai_tokens",
+      provider: "openai",
+      model: cfg.openAiModel,
+      quantity: inputTokens + outputTokens,
+      inputTokens,
+      outputTokens,
+      estimatedCostUsdMicros: chatCostUsdMicros(cfg.openAiModel, inputTokens, outputTokens),
+      source: "web_chat",
+    });
 
     if (!fullJson.trim()) {
       return replyLocally(runLocalFallback(message, context, memories, history));
@@ -823,7 +881,7 @@ export async function POST(request: Request) {
       !isRingOnly && startedTtsForText === spokenReply ? pendingTts : null;
 
     return NextResponse.json(
-      await attachAudio(turn, includeAudio && !isRingOnly, matchingPending),
+      await attachAudio(turn, includeAudio && !isRingOnly, matchingPending, allowance.paidVoice, chargeVoice),
     );
   } catch {
     return replyLocally(runLocalFallback(message, context, memories, history));

@@ -15,6 +15,11 @@ export interface SynthesizedClip {
   cacheHit: boolean;
 }
 
+/** True when a clip came from a paid voice and was made for this request, so it costs money. */
+export function isPaidFreshClip(clip: SynthesizedClip): boolean {
+  return clip.provider.startsWith("openai") && !clip.cacheHit;
+}
+
 const globalCache = globalThis as unknown as {
   __ceceTtsCache?: Map<string, Omit<SynthesizedClip, "cacheHit">>;
 };
@@ -141,7 +146,12 @@ async function synthesizeEdgeFallback(
 
 export async function synthesizeCeceSpeech(
   rawText: string,
-  opts: { voice?: string; provider?: TtsProviderPreference } = {},
+  opts: {
+    voice?: string;
+    provider?: TtsProviderPreference;
+    /** False on plans without paid voices: only the local Voicebox and the free Edge voice are used. */
+    allowPaid?: boolean;
+  } = {},
 ): Promise<SynthesizedClip | null> {
   const text = prepareForSpeech(rawText).slice(0, 600);
   if (!text) return null;
@@ -152,7 +162,8 @@ export async function synthesizeCeceSpeech(
   const providerPref = opts.provider ?? cfg.ttsProvider;
   const voice = (opts.voice ?? cfg.voice).trim() || "marin";
 
-  const cacheKey = `${providerPref}:${voice}:${cfg.openAiApiKey ? "k1" : "k0"}:${text}`;
+  const allowPaid = opts.allowPaid !== false;
+  const cacheKey = `${providerPref}:${voice}:${allowPaid && cfg.openAiApiKey ? "k1" : "k0"}:${text}`;
   const cached = getCache().get(cacheKey);
   if (cached) {
     return { ...cached, cacheHit: true };
@@ -160,7 +171,9 @@ export async function synthesizeCeceSpeech(
 
   let clip: Omit<SynthesizedClip, "cacheHit"> | null = null;
 
-  if (providerPref === "voicebox" || providerPref === "auto") {
+  if (!allowPaid) {
+    clip = await synthesizeVoicebox(cfg.voiceboxUrl, plainVoiceText, voice).catch(() => null);
+  } else if (providerPref === "voicebox" || providerPref === "auto") {
     clip =
       (await synthesizeVoicebox(cfg.voiceboxUrl, plainVoiceText, voice).catch(() => null)) ??
       (await synthesizeOpenAi(cfg.openAiApiKey, text, voice).catch(() => null));

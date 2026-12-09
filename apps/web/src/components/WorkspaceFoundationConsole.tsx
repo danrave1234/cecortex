@@ -287,6 +287,12 @@ export function WorkspaceFoundationConsole({
     void refreshMemories(activeWorkspace.tenant.slug);
   }, [activeWorkspace.tenant.slug, refreshMemories]);
 
+  // Voice and transcription requests are charged to the workspace on screen.
+  useEffect(() => {
+    ceceSpeech.setWorkspace(activeWorkspace.tenant.slug);
+    return () => ceceSpeech.setWorkspace(null);
+  }, [activeWorkspace.tenant.slug]);
+
   // Sync server STT availability so hands-free VAD wake watch activates automatically in agent-tab-1
   useEffect(() => {
     const serverSttReady = Boolean(
@@ -1004,6 +1010,8 @@ export function WorkspaceFoundationConsole({
             { kind: "connect", label: "Connect OpenAI for live mic" },
             12000,
           );
+        } else if (reason === "listening_limit") {
+          setCaption("Today's voice listening is used up. Type to Cece instead.");
         } else if (reason === "mic_denied") {
           setCaption("Allow microphone access");
         } else {

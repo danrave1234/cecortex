@@ -12,3 +12,4 @@ export * from "./cece-context.js";
 export * from "./ai-guard.js";
 export * from "./tenant-memory.js";
 export * from "./sign-in.js";
+export * from "./assistant-limits.js";

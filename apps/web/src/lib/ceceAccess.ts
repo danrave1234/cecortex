@@ -56,6 +56,8 @@ export type CeceAccess =
       user: SessionUser | null;
       /** Whether this request may use the demo workspaces. */
       demoOpen: boolean;
+      /** The developer's own machine, where the demo may use paid services. */
+      localDevelopment: boolean;
     }
   | { ok: false; response: NextResponse };
 
@@ -90,7 +92,8 @@ export async function authorizeCeceRequest(request: Request, kind: CeceRouteKind
   }
 
   const user = getSupabasePublicConfig() ? await getSessionUser() : null;
-  const demoOpen = isLocalDevelopment(request) || process.env.CECE_PUBLIC_DEMO === "true";
+  const localDevelopment = isLocalDevelopment(request);
+  const demoOpen = localDevelopment || process.env.CECE_PUBLIC_DEMO === "true";
   if (!user && !demoOpen) {
     return deny(401, "Sign in to use the assistant.");
   }
@@ -102,7 +105,7 @@ export async function authorizeCeceRequest(request: Request, kind: CeceRouteKind
       "Retry-After": String(Math.ceil(decision.retryAfterMs / 1000)),
     });
   }
-  return { ok: true, user, demoOpen };
+  return { ok: true, user, demoOpen, localDevelopment };
 }
 
 /** What the server itself knows about a workspace. The assistant's identity is taken from here, not from the caller. */

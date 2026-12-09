@@ -73,6 +73,9 @@ importers:
       '@andresaya/edge-tts':
         specifier: ^1.9.1
         version: 1.9.1
+      '@cecortex/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
       '@cecortex/db':
         specifier: workspace:*
         version: link:../../packages/db
