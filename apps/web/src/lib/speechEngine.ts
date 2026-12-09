@@ -61,6 +61,25 @@ interface SpeechRecognitionLike {
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
+/*
+ * Keeps the band a voice lives in. Below ~100 Hz is hum, fans, traffic and desk knocks; above
+ * ~7 kHz is hiss. Neither carries words, both raise the level the speech detector sees, and
+ * the clip sent for transcription is resampled to 16 kHz anyway (nothing above 8 kHz survives).
+ */
+function voiceBand(ctx: BaseAudioContext, source: AudioNode): AudioNode {
+  const highPass = ctx.createBiquadFilter();
+  highPass.type = "highpass";
+  highPass.frequency.value = 100;
+  highPass.Q.value = 0.707;
+  const lowPass = ctx.createBiquadFilter();
+  lowPass.type = "lowpass";
+  lowPass.frequency.value = 7000;
+  lowPass.Q.value = 0.707;
+  source.connect(highPass);
+  highPass.connect(lowPass);
+  return lowPass;
+}
+
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === "undefined") return null;
   const w = window as unknown as {
@@ -226,10 +245,13 @@ class CeceSpeechController {
   }
 
   private getMicConstraints(): MediaTrackConstraints {
-    const base: MediaTrackConstraints = {
+    const base: MediaTrackConstraints & { voiceIsolation?: boolean } = {
       echoCancellation: true,
       noiseSuppression: true,
       autoGainControl: true,
+      // Voice isolation (where the browser and device offer it) removes more than noise
+      // suppression: other voices and music too. Browsers without it ignore the request.
+      voiceIsolation: true,
     };
     if (this.preferredDeviceId) {
       base.deviceId = { exact: this.preferredDeviceId };
@@ -952,7 +974,7 @@ class CeceSpeechController {
 
         this.wakeProcessor = proc;
         this.wakeSilentGain = silentGain;
-        this.wakeSource.connect(proc);
+        voiceBand(ctx, this.wakeSource).connect(proc);
         proc.connect(silentGain);
         silentGain.connect(ctx.destination);
 
@@ -967,6 +989,7 @@ class CeceSpeechController {
         let peakRms = 0;
         let lastVoiceAt = 0;
         let clipStartedAt = 0;
+        let voicedFrames = 0;
         let chunks: Float32Array[] = [];
         let checkingWake = false;
 
@@ -991,7 +1014,7 @@ class CeceSpeechController {
           this.wakeMicLevel = this.wakeMicLevel * 0.5 + instantLevel * 0.5;
 
           const now = performance.now();
-          const speechThreshold = Math.max(0.015, noiseFloor * 2.0);
+          const speechThreshold = Math.max(0.015, noiseFloor * 2.5);
           const frameCopy = new Float32Array(input);
 
           if (!capturing) {
@@ -1011,7 +1034,7 @@ class CeceSpeechController {
               if (r > windowPeakRms) windowPeakRms = r;
             }
 
-            if (voicedCount >= 3 && windowPeakRms >= 0.02) {
+            if (voicedCount >= 4 && windowPeakRms >= Math.max(0.02, noiseFloor * 3)) {
               capturing = true;
               clipStartedAt = now;
               lastVoiceAt = now;
@@ -1021,7 +1044,7 @@ class CeceSpeechController {
               recentRms = [];
             } else if (rms <= speechThreshold) {
               noiseFloor = Math.min(
-                0.035,
+                0.05,
                 Math.max(0.003, noiseFloor * 0.96 + rms * 0.04),
               );
             }
@@ -1033,6 +1056,7 @@ class CeceSpeechController {
           if (rms > Math.max(0.013, speechThreshold * 0.7)) {
             lastVoiceAt = now;
           }
+          if (rms > speechThreshold) voicedFrames++;
 
           const silenceMs = now - lastVoiceAt;
           const totalMs = now - clipStartedAt;
@@ -1041,13 +1065,17 @@ class CeceSpeechController {
           if (silenceMs > 900 || totalMs > 15000) {
             const capturedChunks = chunks;
             const clipPeak = peakRms;
+            const clipVoicedFrames = voicedFrames;
             capturing = false;
             peakRms = 0;
+            voicedFrames = 0;
             chunks = [];
             preRoll = [];
             recentRms = [];
 
-            if (capturedChunks.length < 6 || clipPeak < 0.018) return;
+            // A knock, a cough or a door is short; "Hey Cece" is at least ~0.4 s of voice. Those
+            // clips could never wake her and would only use up listening time.
+            if (capturedChunks.length < 6 || clipPeak < 0.018 || clipVoicedFrames < 9) return;
             checkingWake = true;
             const pcm16 = downsampleTo16kPcm(capturedChunks, ctx.sampleRate);
             const wav = encode16kWavBlob(pcm16);
@@ -1059,7 +1087,9 @@ class CeceSpeechController {
                 const res = await fetch("/api/cece/transcribe", {
                   method: "POST",
                   body: this.withWorkspace(fd),
-                  signal: AbortSignal.timeout(6000),
+                  // A cold server start plus transcription can pass 6 s; giving up then dropped
+                  // a correctly heard "Hey Cece" without a word.
+                  signal: AbortSignal.timeout(15000),
                 });
                 if (!res.ok || !this.wakeVadActive) return;
                 const data = (await res.json()) as { text?: string };
@@ -1378,8 +1408,9 @@ class CeceSpeechController {
 
         this.micProcessor = proc;
         this.micSilentGain = silentGain;
-        this.micSource.connect(this.inputAnalyser);
-        this.micSource.connect(proc);
+        const filtered = voiceBand(ctx, this.micSource);
+        filtered.connect(this.inputAnalyser);
+        filtered.connect(proc);
         proc.connect(silentGain);
         silentGain.connect(ctx.destination);
 
@@ -1413,7 +1444,7 @@ class CeceSpeechController {
           }
           const rms = Math.sqrt(sumSq / input.length);
           const now = performance.now();
-          const speechThreshold = Math.max(0.015, noiseFloor * 2.0);
+          const speechThreshold = Math.max(0.015, noiseFloor * 2.5);
           const frameCopy = new Float32Array(input);
 
           if (!heardSpeech) {
@@ -1433,7 +1464,7 @@ class CeceSpeechController {
               if (r > windowPeakRms) windowPeakRms = r;
             }
 
-            if (voicedCount >= 3 && windowPeakRms >= 0.02) {
+            if (voicedCount >= 4 && windowPeakRms >= Math.max(0.02, noiseFloor * 3)) {
               heardSpeech = true;
               speechStartedAt = now;
               lastVoiceAt = now;
@@ -1444,7 +1475,7 @@ class CeceSpeechController {
               lastVoiceChunkIndex = chunks.length;
             } else if (rms <= speechThreshold) {
               noiseFloor = Math.min(
-                0.035,
+                0.05,
                 Math.max(0.003, noiseFloor * 0.96 + rms * 0.04),
               );
             }
