@@ -21,3 +21,6 @@ next-env.d.ts
 
 # Extra Next.js build folders (NEXT_DIST_DIR)
 .next-*/
+
+.vercel
+.env*
