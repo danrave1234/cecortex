@@ -244,6 +244,26 @@ export function guardActions(actions: readonly CeceClientAction[]): CeceClientAc
       case "read_page":
         // Only the server makes these, after reading the page; one from the model is dropped.
         break;
+      case "used_tool":
+        // Only the server makes these, from the tools it ran; one from the model is dropped.
+        break;
+      case "propose_event": {
+        const title = clampText(action.title, 200);
+        const okTime = (v: unknown) =>
+          typeof v === "string" && (/^\d{4}-\d{2}-\d{2}$/.test(v) || (/^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v))));
+        if (!title || !okTime(action.start) || !okTime(action.end)) break;
+        guarded.push({
+          type: "propose_event",
+          title,
+          start: action.start,
+          end: action.end,
+          timeZone: clampText(action.timeZone, 64) || "UTC",
+          location: clampText(action.location, 200) || undefined,
+          attendees: (action.attendees ?? []).filter((a) => /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(a)).slice(0, 10),
+          description: typeof action.description === "string" ? action.description.slice(0, 2000) : undefined,
+        });
+        break;
+      }
       case "close_cards":
         guarded.push({ type: "close_cards", which: action.which === "made" || action.which === "did" ? action.which : "all" });
         break;

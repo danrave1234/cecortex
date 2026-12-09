@@ -33,6 +33,13 @@ export default function PrivacyPage() {
           not keep the recordings; we keep only the text.
         </li>
         <li>
+          <b>Pages you link:</b> when you give Cece a web address, our server reads that public page so she can answer
+          from it. We do not keep the page.
+        </li>
+        <li>
+          <b>Your Google account, if you connect it:</b> see &ldquo;Google account data&rdquo; below.
+        </li>
+        <li>
           <b>Usage:</b> how many replies, seconds of listening and characters of speech your workspace has used, so we
           can keep your credit balance and see what the service costs.
         </li>
@@ -45,6 +52,37 @@ export default function PrivacyPage() {
         information, and we do not use it for advertising.
       </p>
 
+      <h2>Google account data</h2>
+      <p>
+        If you connect your Google account in Connections, Cece can read your Google Calendar events and your Gmail
+        messages when you ask her about your schedule or email, add a calendar event when you press Add on its card,
+        and save an email draft to Gmail when you press the button on the draft. She never sends email or deletes
+        anything. We ask Google for these permissions: view and edit events on your calendars, read your email, and
+        manage drafts.
+      </p>
+      <ul>
+        <li>
+          We use Google data only to answer you and to do what you approve, at the moment you ask. We do not store your
+          emails or events; only the access token Google gives us is stored, encrypted.
+        </li>
+        <li>
+          To answer, the parts Cece reads are sent to OpenAI under an account that does not share data with OpenAI for
+          training. Google data is never used to train or improve AI models, ours or anyone else&apos;s.
+        </li>
+        <li>We do not sell Google data, use it for advertising, or let people read it except you.</li>
+        <li>
+          You can disconnect at any time in Connections, which also revokes our access at Google, or remove CeCortex
+          at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.
+        </li>
+      </ul>
+      <p>
+        CeCortex&apos;s use and transfer of information received from Google APIs adheres to the{" "}
+        <a href="https://developers.google.com/terms/api-services-user-data-policy">
+          Google API Services User Data Policy
+        </a>
+        , including the Limited Use requirements.
+      </p>
+
       <h2>Who processes it for us</h2>
       <ul>
         <li>Supabase stores accounts, workspaces, notes and usage, in Singapore.</li>
@@ -52,7 +90,7 @@ export default function PrivacyPage() {
         <li>OpenAI writes Cece&apos;s replies, and may transcribe speech.</li>
         <li>Microsoft speaks replies when a free voice is used: the reply text is sent to its speech service.</li>
         <li>ElevenLabs may transcribe speech and speak replies, depending on your voice and listening settings.</li>
-        <li>Google and Facebook, only if you choose to sign in with them.</li>
+        <li>Google and Facebook, only if you choose to sign in with them or connect them.</li>
         <li>
           Your browser&apos;s own speech recognition, when Credit saver is on. Some browsers (for example Chrome) send that
           audio to their maker&apos;s servers to turn it into text; on-device recognition keeps it on your device.

@@ -444,3 +444,26 @@ Not done:
   three). Reads time out after 6 seconds and stop at 1.5 MB, and only HTML or text is read.
   Facebook, Instagram, X and LinkedIn are not fetched, because they show a sign-in wall; reading
   those needs a connected account.
+
+## Google connection: Calendar and Gmail (2026-12-10)
+
+- Each person connects their own Google account inside a workspace from **Connections**
+  (`/api/connections/google/start`, then `/callback`). This is an OAuth sign-in with PKCE, and
+  its state is kept in an HttpOnly cookie for ten minutes. Tokens are AES-256-GCM encrypted
+  (`lib/connections/secretBox.ts`) in `public.user_connections`, which only the service role can
+  read. Disconnecting also revokes the token at Google.
+- Scopes: `calendar.events`, `gmail.readonly`, `gmail.compose`. The Gmail scopes are
+  *restricted*. Until Google verifies the app (which, for restricted scopes, includes a security
+  assessment), people see an "unverified app" warning, and at most 100 people can connect.
+- During a turn Cece may call the read-only tools `calendar_events`, `email_search` and
+  `email_read`, for up to three rounds. Each call shows as a card. Adding an event
+  (`propose_event`) or saving a Gmail draft happens only when the person presses the button on
+  the card. Once an email has been read in a turn, open/search/maps/copy actions are dropped, so
+  an email cannot get its contents sent out through a link.
+- Google's user data policy forbids using this data to train AI models. Turns for anyone with
+  Google connected therefore use `OPENAI_PRIVATE_API_KEY`, from an OpenAI project with data
+  sharing off. Those turns do not get the free shared tokens.
+- To switch it on, set these in Vercel: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+  `INTEGRATIONS_ENCRYPTION_KEY` (32 random bytes, base64) and `OPENAI_PRIVATE_API_KEY`. Also
+  enable the Calendar and Gmail APIs in the Google Cloud project, and add the callback URLs to the
+  OAuth client.

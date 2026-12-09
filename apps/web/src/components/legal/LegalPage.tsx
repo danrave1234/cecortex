@@ -5,7 +5,7 @@ import "./legal.css";
 
 /** Where people write about their data and these terms. Shown on every legal page. */
 export const LEGAL_CONTACT = "danravekeh123@gmail.com";
-export const LEGAL_UPDATED = "9 December 2026";
+export const LEGAL_UPDATED = "10 December 2026";
 
 /** The frame of the privacy, terms and data deletion pages: the site's wordmark and type. */
 export function LegalPage({ title, children }: { title: string; children: ReactNode }) {

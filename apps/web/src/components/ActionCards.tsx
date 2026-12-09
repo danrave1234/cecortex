@@ -11,8 +11,23 @@ import { CheckIcon, CloseIcon } from "./icons";
  * saved, settings changed) on the left. Every action she takes gets one, so nothing happens
  * out of sight.
  */
+/** Where saving a card to Google stands. */
+export type GoogleSave = { state: "idle" | "saving" | "saved" | "failed"; link?: string; error?: string };
+
 export type ActionCard = { id: string; at: number } & (
-  | { kind: "draft"; draftKind: DraftKind; to?: string; subject: string; body: string }
+  | { kind: "draft"; draftKind: DraftKind; to?: string; subject: string; body: string; gmail?: GoogleSave }
+  | {
+      kind: "event";
+      title: string;
+      start: string;
+      end: string;
+      timeZone: string;
+      location?: string;
+      attendees?: string[];
+      description?: string;
+      calendar: GoogleSave;
+    }
+  | { kind: "tool"; tool: "calendar" | "gmail" | "other"; label: string; detail?: string; failed?: boolean }
   | { kind: "answer"; title: string; body: string }
   | { kind: "note"; title: string; body: string; saved: boolean }
   | { kind: "page"; url: string; ok: boolean; title?: string; reason?: string }
@@ -22,7 +37,16 @@ export type ActionCard = { id: string; at: number } & (
 
 /** Cards that hold something the user will use; the rest are a log of what she did. */
 export function isDeliverable(card: ActionCard): boolean {
-  return card.kind === "draft" || card.kind === "answer" || card.kind === "note";
+  return card.kind === "draft" || card.kind === "answer" || card.kind === "note" || card.kind === "event";
+}
+
+/** What the cards can ask of a connected Google account; every call follows a press on a card. */
+export interface GoogleCardActions {
+  /** null while the connection is being checked. */
+  connected: boolean | null;
+  addEvent: (card: Extract<ActionCard, { kind: "event" }>) => void;
+  saveDraft: (card: Extract<ActionCard, { kind: "draft" }>) => void;
+  openConnections: () => void;
 }
 
 /** Activity cards fade on their own after this long; ones that need a click stay. */
@@ -32,6 +56,7 @@ export function cardStays(card: ActionCard): boolean {
   if (isDeliverable(card)) return true;
   if (card.kind === "opened") return card.blocked;
   if (card.kind === "page") return true;
+  if (card.kind === "tool") return Boolean(card.failed);
   return false;
 }
 
@@ -53,6 +78,21 @@ export function cardForAction(action: CeceClientAction): ActionCard | null {
       return { ...base, kind: "note", title: action.title, body: action.body, saved: !action.failed && Boolean(action.noteId) };
     case "read_page":
       return { ...base, kind: "page", url: action.url, ok: action.ok, title: action.title, reason: action.reason };
+    case "propose_event":
+      return {
+        ...base,
+        kind: "event",
+        title: action.title,
+        start: action.start,
+        end: action.end,
+        timeZone: action.timeZone,
+        location: action.location,
+        attendees: action.attendees,
+        description: action.description,
+        calendar: { state: "idle" },
+      };
+    case "used_tool":
+      return { ...base, kind: "tool", tool: action.tool, label: action.label, detail: action.detail, failed: action.failed };
     default:
       return null;
   }
@@ -79,7 +119,24 @@ function cardLabel(card: ActionCard): string {
       return card.blocked ? "Ready to open" : "Opened";
     case "activity":
       return "Done";
+    case "event":
+      return card.calendar.state === "saved" ? "Added to Google Calendar" : "Event to add";
+    case "tool":
+      return card.tool === "calendar" ? "Google Calendar" : card.tool === "gmail" ? "Gmail" : "Tool";
   }
+}
+
+/** "Fri 12 Dec, 3:00 to 4:00 PM" in the event's own zone; all-day events show their dates. */
+export function eventWhen(card: Extract<ActionCard, { kind: "event" }>): string {
+  const allDay = /^\d{4}-\d{2}-\d{2}$/.test(card.start);
+  const opts: Intl.DateTimeFormatOptions = { timeZone: allDay ? "UTC" : card.timeZone };
+  const start = new Date(allDay ? `${card.start}T00:00:00Z` : card.start);
+  const end = new Date(allDay ? `${card.end}T00:00:00Z` : card.end);
+  if (Number.isNaN(start.getTime())) return card.start;
+  const day = start.toLocaleDateString("en-PH", { ...opts, weekday: "short", day: "numeric", month: "short" });
+  if (allDay) return `${day}, all day`;
+  const time = (d: Date) => d.toLocaleTimeString("en-PH", { ...opts, hour: "numeric", minute: "2-digit" });
+  return Number.isNaN(end.getTime()) ? `${day}, ${time(start)}` : `${day}, ${time(start)} to ${time(end)}`;
 }
 
 function hostOf(url: string): string {
@@ -102,7 +159,10 @@ function cardTitle(card: ActionCard): string {
       return card.title || hostOf(card.url);
     case "opened":
     case "activity":
+    case "tool":
       return card.label;
+    case "event":
+      return `${card.title} · ${eventWhen(card)}`;
   }
 }
 
@@ -118,7 +178,10 @@ export function cardText(card: ActionCard): string {
     case "opened":
       return card.url;
     case "activity":
+    case "tool":
       return card.detail ? `${card.label}: ${card.detail}` : card.label;
+    case "event":
+      return [card.title, eventWhen(card), card.location].filter(Boolean).join("\n");
   }
 }
 
@@ -153,20 +216,60 @@ function CardButtons({
   full,
   onExpand,
   onOpenNotes,
+  google,
 }: {
   card: ActionCard;
   full?: boolean;
   onExpand?: (card: ActionCard) => void;
   onOpenNotes?: () => void;
+  google?: GoogleCardActions;
 }) {
   const expandable = card.kind === "draft" || card.kind === "answer" || card.kind === "note";
   return (
     <div className="action-card-buttons">
+      {card.kind === "event" && google ? (
+        card.calendar.state === "saved" ? (
+          card.calendar.link ? (
+            <a className="action-card-btn action-card-btn-primary" href={card.calendar.link} target="_blank" rel="noopener noreferrer">
+              Open in Calendar ↗
+            </a>
+          ) : null
+        ) : google.connected === false ? (
+          <button type="button" className="action-card-btn action-card-btn-primary" onClick={google.openConnections}>
+            Connect Google to add it
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="action-card-btn action-card-btn-primary"
+            disabled={card.calendar.state === "saving" || google.connected === null}
+            onClick={() => google.addEvent(card)}
+          >
+            {card.calendar.state === "saving" ? "Adding…" : card.calendar.state === "failed" ? "Try again" : "Add to Google Calendar"}
+          </button>
+        )
+      ) : null}
+      {card.kind === "draft" && card.draftKind === "email" && google?.connected ? (
+        card.gmail?.state === "saved" ? (
+          <a className="action-card-btn" href={card.gmail.link ?? "https://mail.google.com/mail/u/0/#drafts"} target="_blank" rel="noopener noreferrer">
+            Open Gmail drafts ↗
+          </a>
+        ) : (
+          <button
+            type="button"
+            className="action-card-btn action-card-btn-primary"
+            disabled={card.gmail?.state === "saving"}
+            onClick={() => google.saveDraft(card)}
+          >
+            {card.gmail?.state === "saving" ? "Saving…" : card.gmail?.state === "failed" ? "Try saving again" : "Save to Gmail drafts"}
+          </button>
+        )
+      ) : null}
       {card.kind === "draft" || card.kind === "answer" || (card.kind === "note" && card.body) ? (
         <CopyButton text={cardText(card)} />
       ) : null}
       {card.kind === "draft" && card.draftKind === "email" ? (
-        <a className="action-card-btn action-card-btn-primary" href={mailtoFor(card)}>
+        <a className={`action-card-btn${google?.connected ? "" : " action-card-btn-primary"}`} href={mailtoFor(card)}>
           Open in email app
         </a>
       ) : null}
@@ -196,12 +299,14 @@ export function ActionCardContent({
   full,
   onExpand,
   onOpenNotes,
+  google,
 }: {
   card: ActionCard;
   assistantName: string;
   full?: boolean;
   onExpand?: (card: ActionCard) => void;
   onOpenNotes?: () => void;
+  google?: GoogleCardActions;
 }) {
   return (
     <>
@@ -240,6 +345,41 @@ export function ActionCardContent({
           <h3 className="action-card-title">{card.ok ? card.title || hostOf(card.url) : hostOf(card.url)}</h3>
           <p className="action-card-hint">{card.ok ? hostOf(card.url) : card.reason}</p>
         </>
+      ) : card.kind === "event" ? (
+        <>
+          <h3 className="action-card-title">{card.title}</h3>
+          <dl className="action-card-facts">
+            <div>
+              <dt>When</dt>
+              <dd>{eventWhen(card)}</dd>
+            </div>
+            {card.location ? (
+              <div>
+                <dt>Where</dt>
+                <dd>{card.location}</dd>
+              </div>
+            ) : null}
+            {card.attendees && card.attendees.length > 0 ? (
+              <div>
+                <dt>With</dt>
+                <dd>{card.attendees.join(", ")}</dd>
+              </div>
+            ) : null}
+          </dl>
+          {card.description ? <div className="action-card-body">{card.description}</div> : null}
+          <p className="action-card-hint">
+            {card.calendar.state === "saved"
+              ? "It is on your calendar."
+              : card.calendar.state === "failed"
+                ? card.calendar.error ?? "It could not be added."
+                : `Nothing is added until you press Add.${card.attendees?.length ? " Google may email the guests." : ""}`}
+          </p>
+        </>
+      ) : card.kind === "tool" ? (
+        <>
+          <h3 className="action-card-title">{card.label}</h3>
+          {card.detail ? <p className="action-card-hint">{card.detail}</p> : null}
+        </>
       ) : card.kind === "opened" ? (
         <>
           <h3 className="action-card-title">{card.label}</h3>
@@ -251,7 +391,10 @@ export function ActionCardContent({
           {card.detail ? <p className="action-card-hint">{card.detail}</p> : null}
         </>
       )}
-      <CardButtons card={card} full={full} onExpand={onExpand} onOpenNotes={onOpenNotes} />
+      {card.kind === "draft" && card.gmail?.state === "failed" ? (
+        <p className="action-card-hint">{card.gmail.error ?? "It could not be saved to Gmail."}</p>
+      ) : null}
+      <CardButtons card={card} full={full} onExpand={onExpand} onOpenNotes={onOpenNotes} google={google} />
     </>
   );
 }
@@ -267,6 +410,7 @@ export function ActionCardColumn({
   onDismiss,
   onExpand,
   onOpenNotes,
+  google,
 }: {
   side: "left" | "right";
   cards: ActionCard[];
@@ -274,6 +418,7 @@ export function ActionCardColumn({
   onDismiss: (id: string) => void;
   onExpand: (card: ActionCard) => void;
   onOpenNotes: () => void;
+  google?: GoogleCardActions;
 }) {
   const [showAll, setShowAll] = useState(false);
   const newestFirst = [...cards].sort((a, b) => b.at - a.at);
@@ -297,7 +442,15 @@ export function ActionCardColumn({
             className="action-card"
             data-kind={card.kind}
             data-folded={folded ? "true" : undefined}
-            data-ok={card.kind === "page" ? String(card.ok) : card.kind === "note" ? String(card.saved) : undefined}
+            data-ok={
+              card.kind === "page"
+                ? String(card.ok)
+                : card.kind === "note"
+                  ? String(card.saved)
+                  : card.kind === "tool" && card.failed
+                    ? "false"
+                    : undefined
+            }
             initial={{ opacity: 0, x: side === "right" ? 24 : -24, scale: 0.98 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
             exit={{ opacity: 0, x: side === "right" ? 16 : -16, scale: 0.98 }}
@@ -322,7 +475,7 @@ export function ActionCardColumn({
                 {cardTitle(card)}
               </button>
             ) : (
-              <ActionCardContent card={card} assistantName={assistantName} onExpand={onExpand} onOpenNotes={onOpenNotes} />
+              <ActionCardContent card={card} assistantName={assistantName} onExpand={onExpand} onOpenNotes={onOpenNotes} google={google} />
             )}
           </motion.article>
           );

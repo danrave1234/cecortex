@@ -7,7 +7,7 @@ export type CeceClientAction =
       type: "set_palette";
       palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber";
     }
-  | { type: "set_drawer"; drawer: "settings" | "voice" | "memory" | "notes" | "none" }
+  | { type: "set_drawer"; drawer: "settings" | "voice" | "memory" | "notes" | "connections" | "none" }
   | {
       type: "memory_action";
       operation: "remember" | "forget" | "open_drawer";
@@ -44,6 +44,25 @@ export type CeceClientAction =
       title: string;
       body: string;
       noteId?: string;
+      failed?: boolean;
+    }
+  | {
+      /** An event she suggests; it is added to Google Calendar only when the person presses Add. */
+      type: "propose_event";
+      title: string;
+      start: string;
+      end: string;
+      timeZone: string;
+      location?: string;
+      attendees?: string[];
+      description?: string;
+    }
+  | {
+      /** Made by the server: a tool she used during the turn, such as reading the calendar. */
+      type: "used_tool";
+      tool: "calendar" | "gmail" | "other";
+      label: string;
+      detail?: string;
       failed?: boolean;
     }
   | {

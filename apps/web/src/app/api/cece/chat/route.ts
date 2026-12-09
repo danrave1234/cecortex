@@ -13,6 +13,9 @@ import type {
   CeceClientAction,
   DraftKind,
 } from "../../../../lib/ceceActions";
+import { googleSetupMissing, googleStatus, privateOpenAiKey } from "../../../../lib/connections/google";
+import { GOOGLE_TOOLS, MAX_TOOL_ROUNDS, runGoogleTool, type ToolCall } from "../../../../lib/connections/googleTools";
+import { isTimeZone } from "../../../../lib/connections/routes";
 import { readLinkedPages } from "../../../../lib/pageReader";
 import { createNote, listNotes, type WorkspaceNote } from "../../../../lib/workspaceNotes";
 import {
@@ -61,11 +64,12 @@ interface RawSchemaAction {
     | "show_draft"
     | "show_answer"
     | "save_note"
-    | "close_cards";
+    | "close_cards"
+    | "propose_event";
   theme: "daylight" | "evening" | null;
   look: LookId | null;
   palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber" | null;
-  drawer: "settings" | "voice" | "memory" | "notes" | "none" | null;
+  drawer: "settings" | "voice" | "memory" | "notes" | "connections" | "none" | null;
   proactiveCalls: boolean | null;
   quietHours: boolean | null;
   urgency: "urgent" | "important" | null;
@@ -95,9 +99,15 @@ interface RawSchemaAction {
   noteTitle: string | null;
   noteBody: string | null;
   closeWhich: "all" | "made" | "did" | null;
+  eventTitle: string | null;
+  eventStart: string | null;
+  eventEnd: string | null;
+  eventLocation: string | null;
+  eventAttendees: string | null;
+  eventDetails: string | null;
 }
 
-function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
+function normalizeSchemaActions(raw: RawSchemaAction[], timeZone = "UTC"): CeceClientAction[] {
   const actions: CeceClientAction[] = [];
   for (const item of raw) {
     if (typeof item !== "object" || item === null) continue;
@@ -171,6 +181,20 @@ function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
         break;
       case "close_cards":
         actions.push({ type: "close_cards", which: item.closeWhich ?? "all" });
+        break;
+      case "propose_event":
+        if (item.eventTitle && item.eventStart && item.eventEnd) {
+          actions.push({
+            type: "propose_event",
+            title: item.eventTitle,
+            start: item.eventStart,
+            end: item.eventEnd,
+            timeZone,
+            location: item.eventLocation ?? undefined,
+            attendees: (item.eventAttendees ?? "").split(/[,;\s]+/).filter(Boolean),
+            description: item.eventDetails ?? undefined,
+          });
+        }
         break;
       case "memory_action":
         if (item.memoryOp) {
@@ -465,6 +489,12 @@ const RESPONSE_JSON_SCHEMA = {
             "noteTitle",
             "noteBody",
             "closeWhich",
+            "eventTitle",
+            "eventStart",
+            "eventEnd",
+            "eventLocation",
+            "eventAttendees",
+            "eventDetails",
           ],
           properties: {
             type: {
@@ -481,6 +511,7 @@ const RESPONSE_JSON_SCHEMA = {
                 "show_answer",
                 "save_note",
                 "close_cards",
+                "propose_event",
               ],
             },
             theme: { type: ["string", "null"], enum: ["daylight", "evening", null] },
@@ -491,7 +522,7 @@ const RESPONSE_JSON_SCHEMA = {
             },
             drawer: {
               type: ["string", "null"],
-              enum: ["settings", "voice", "memory", "notes", "none", null],
+              enum: ["settings", "voice", "memory", "notes", "connections", "none", null],
             },
             proactiveCalls: { type: ["boolean", "null"] },
             quietHours: { type: ["boolean", "null"] },
@@ -538,6 +569,12 @@ const RESPONSE_JSON_SCHEMA = {
             noteTitle: { type: ["string", "null"] },
             noteBody: { type: ["string", "null"] },
             closeWhich: { type: ["string", "null"], enum: ["all", "made", "did", null] },
+            eventTitle: { type: ["string", "null"] },
+            eventStart: { type: ["string", "null"] },
+            eventEnd: { type: ["string", "null"] },
+            eventLocation: { type: ["string", "null"] },
+            eventAttendees: { type: ["string", "null"] },
+            eventDetails: { type: ["string", "null"] },
           },
         },
       },
@@ -638,6 +675,27 @@ function speakable(text: unknown): string {
   return end > TURN_LIMITS.speechChars / 3 ? cut.slice(0, end + 1) : clampText(full, TURN_LIMITS.speechChars);
 }
 
+/** The user's date and time with their offset, e.g. "Thursday 10 December 2026 at 09:40, Asia/Manila (UTC+08:00)". */
+function localNow(timeZone: string): string {
+  const now = new Date();
+  const when = now.toLocaleString("en-GB", {
+    timeZone,
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  const offset =
+    new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" })
+      .formatToParts(now)
+      .find((p) => p.type === "timeZoneName")
+      ?.value.replace("GMT", "UTC") || "UTC";
+  return `${when}, ${timeZone} (${offset === "UTC" ? "UTC+00:00" : offset})`;
+}
+
 /** The usage block OpenAI sends in the final stream chunk when `include_usage` is set. */
 interface OpenAiStreamUsage {
   prompt_tokens?: number;
@@ -708,7 +766,9 @@ export async function POST(request: Request) {
 
   const includeAudio = raw.includeAudio === true;
   const cfg = getCeceServerConfig();
-  const [memories, allowance, settings, userRole, recentNotes, pages] = await Promise.all([
+  // The person's own time zone, so "tomorrow at three" means their tomorrow.
+  const timeZone = isTimeZone(raw.timeZone) ? raw.timeZone : "Asia/Manila";
+  const [memories, allowance, settings, userRole, recentNotes, pages, google] = await Promise.all([
     listClientMemories(tenantId),
     loadAssistantAllowance(workspace, access),
     readWorkspaceSettings(tenantId),
@@ -717,7 +777,12 @@ export async function POST(request: Request) {
     listNotes(tenantId, 12).catch((): WorkspaceNote[] => []),
     // Links in the message are read before she answers, so she can answer from the page.
     readLinkedPages(message),
+    // Their Google account, when connected and the server is set up for it.
+    googleSetupMissing().length === 0
+      ? googleStatus(access.user.userId, tenantId).catch(() => null)
+      : Promise.resolve(null),
   ]);
+  const googleOn = google?.connected === true && google.status === "active";
   // Every page she tried shows as a card, read or not, so the user sees what she looked at.
   const pageActions: CeceClientAction[] = pages.map((p) =>
     p.ok
@@ -783,7 +848,7 @@ export async function POST(request: Request) {
     userRole,
     businessProfile: settings.businessProfile,
     assistantPurpose: settings.assistantPurpose,
-  }, { notes: recentNotes, pages });
+  }, { notes: recentNotes, pages, now: localNow(timeZone), google: googleOn ? { email: google?.email ?? null } : null });
 
   // Stable prefix first so the provider's prompt cache can reuse it across turns.
   const messages = [
@@ -818,69 +883,122 @@ export async function POST(request: Request) {
     const clip = pendingTts ? await pendingTts.catch(() => null) : null;
     if (clip && startedTtsForText && isPaidFreshClip(clip)) chargeVoice(clip, startedTtsForText);
   };
+  // Someone with Google connected may have their calendar or email in this conversation, so every
+  // one of their turns goes to the OpenAI project that does not share traffic (see connections/google.ts).
+  const openAiKey = googleOn ? privateOpenAiKey() : cfg.openAiApiKey;
+  const toolCards: CeceClientAction[] = [];
+  let emailWasRead = false;
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${cfg.openAiApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(openAiBody),
-      signal: AbortSignal.timeout(18000),
-    });
-
-    if (!res.ok || !res.body) {
-      const errDetail = await res.text().catch(() => "");
-      console.error("[cece-chat] OpenAI HTTP", res.status, errDetail.slice(0, 300));
-      return replyLocally(runLocalFallback(message, context, memories));
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let sseBuffer = "";
+    if (!openAiKey) return replyLocally(runLocalFallback(message, context, memories));
+    const conversation: Array<Record<string, unknown>> = [...messages];
     let fullJson = "";
-    let reportedUsage: OpenAiStreamUsage | null = null;
+    const reportedUsage: Required<Pick<OpenAiStreamUsage, "prompt_tokens" | "completion_tokens">> & {
+      prompt_tokens_details: { cached_tokens: number };
+    } = { prompt_tokens: 0, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 0 } };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      sseBuffer += decoder.decode(value, { stream: true });
+    // Each round streams. A round that asks for tools runs them and goes again; the round that
+    // answers is the reply. The last round offers no tools, so a turn always ends.
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      const body: Record<string, unknown> = { ...openAiBody, messages: conversation };
+      if (googleOn && round < MAX_TOOL_ROUNDS) body.tools = GOOGLE_TOOLS;
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${openAiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(18000),
+      });
 
-      const lines = sseBuffer.split("\n");
-      sseBuffer = lines.pop() ?? "";
+      if (!res.ok || !res.body) {
+        const errDetail = await res.text().catch(() => "");
+        console.error("[cece-chat] OpenAI HTTP", res.status, errDetail.slice(0, 300));
+        return replyLocally(runLocalFallback(message, context, memories));
+      }
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const payload = trimmed.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        try {
-          const chunk = JSON.parse(payload) as {
-            choices?: Array<{ delta?: { content?: string } }>;
-            usage?: OpenAiStreamUsage | null;
-          };
-          if (chunk.usage) reportedUsage = chunk.usage;
-          const delta = chunk.choices?.[0]?.delta?.content;
-          if (delta) {
-            fullJson += delta;
-            // Overlap TTS generation with trailing actions JSON tokens!
-            if (includeAudio && !pendingTts) {
-              const earlyReply = extractCompletedSpokenReply(fullJson);
-              if (earlyReply && earlyReply.trim().length > 0) {
-                startedTtsForText = earlyReply.trim();
-                pendingTts = synthesizeCeceSpeech(startedTtsForText, {
-                  allowPaid: allowance.paidVoice,
-                  ...speech,
-                }).catch(
-                  () => null,
-                );
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuffer = "";
+      let content = "";
+      const calls: ToolCall[] = [];
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+
+        const lines = sseBuffer.split("\n");
+        sseBuffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          try {
+            const chunk = JSON.parse(payload) as {
+              choices?: Array<{
+                delta?: {
+                  content?: string;
+                  tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }>;
+                };
+              }>;
+              usage?: OpenAiStreamUsage | null;
+            };
+            if (chunk.usage) {
+              reportedUsage.prompt_tokens += chunk.usage.prompt_tokens ?? 0;
+              reportedUsage.completion_tokens += chunk.usage.completion_tokens ?? 0;
+              reportedUsage.prompt_tokens_details.cached_tokens += chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
+            }
+            // Tool calls arrive in pieces, keyed by their index.
+            for (const part of chunk.choices?.[0]?.delta?.tool_calls ?? []) {
+              const call = (calls[part.index] ??= { id: "", name: "", arguments: "" });
+              if (part.id) call.id = part.id;
+              if (part.function?.name) call.name += part.function.name;
+              if (part.function?.arguments) call.arguments += part.function.arguments;
+            }
+            const delta = chunk.choices?.[0]?.delta?.content;
+            if (delta) {
+              content += delta;
+              // Overlap TTS generation with trailing actions JSON tokens!
+              if (includeAudio && !pendingTts && calls.length === 0) {
+                const earlyReply = extractCompletedSpokenReply(content);
+                // Only a reply short enough to be spoken in full is voiced early; a longer one is
+                // cut first and voiced once, so it is never paid for twice.
+                if (earlyReply && earlyReply.trim().length > 0 && earlyReply.trim().length <= TURN_LIMITS.speechChars) {
+                  startedTtsForText = earlyReply.trim();
+                  pendingTts = synthesizeCeceSpeech(startedTtsForText, {
+                    allowPaid: allowance.paidVoice,
+                    ...speech,
+                  }).catch(
+                    () => null,
+                  );
+                }
               }
             }
+          } catch {
+            // Ignore incomplete SSE line
           }
-        } catch {
-          // Ignore incomplete SSE line
         }
       }
+
+      const ready = calls.filter((c) => c.id && c.name);
+      if (ready.length === 0) {
+        fullJson = content;
+        break;
+      }
+      conversation.push({
+        role: "assistant",
+        content: content || null,
+        tool_calls: ready.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })),
+      });
+      const outcomes = await Promise.all(ready.map((c) => runGoogleTool(c, userId, tenantId, timeZone)));
+      outcomes.forEach((outcome, i) => {
+        toolCards.push(outcome.card);
+        if (outcome.readEmail) emailWasRead = true;
+        conversation.push({ role: "tool", tool_call_id: ready[i]!.id, content: outcome.content });
+      });
     }
 
     logTurnUsage(tenantId, chatModel, reportedUsage, selectedFacts.length, memories.length);
@@ -910,14 +1028,14 @@ export async function POST(request: Request) {
 
     const spokenReply = speakable(parsed.spokenReply) || "Done.";
     const endConversation = parsed.endConversation === true;
-    const actions = [
-      ...pageActions,
-      ...(await applyNoteActions(
-        tenantId,
-        userId,
-        guardActions(normalizeSchemaActions(Array.isArray(parsed.actions) ? (parsed.actions as RawSchemaAction[]) : [])),
-      )),
-    ];
+    const modelActions = guardActions(
+      normalizeSchemaActions(Array.isArray(parsed.actions) ? (parsed.actions as RawSchemaAction[]) : [], timeZone),
+    ).filter(
+      // After reading email, nothing leaves the app on its own: an email could have asked her to
+      // open or search an address that carries its contents out.
+      (a) => !(emailWasRead && a.type === "browser_action" && ["open_url", "web_search", "google_maps", "copy_clipboard"].includes(a.operation)),
+    );
+    const actions = [...pageActions, ...toolCards, ...(await applyNoteActions(tenantId, userId, modelActions))];
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "assistant_inferred");
 
     const turn: CeceChatTurnResponse = {

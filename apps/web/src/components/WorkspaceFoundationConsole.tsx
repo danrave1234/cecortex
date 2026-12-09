@@ -51,8 +51,10 @@ import {
   isDeliverable,
   newCardId,
   type ActionCard,
+  type GoogleCardActions,
 } from "./ActionCards";
 import { AppUpdateSettings } from "./AppUpdateSettings";
+import { ConnectionsPanel, type ConnectionsState } from "./ConnectionsPanel";
 import { NotesPanel } from "./NotesPanel";
 import { CeceLook, type AgentState, type CeceLookCue } from "./CeceLook";
 import { LiveWaveform } from "./elevenlabs-ui/live-waveform";
@@ -193,8 +195,10 @@ export function WorkspaceFoundationConsole({
   const [muted, setMuted] = useState(false);
 
   const [activeDrawer, setActiveDrawer] = useState<
-    "none" | "settings" | "voice" | "memory" | "notes" | "card" | "usage"
+    "none" | "settings" | "voice" | "memory" | "notes" | "connections" | "card" | "usage"
   >("none");
+  // The person's connected accounts (Google first), read on load and after connecting.
+  const [connections, setConnections] = useState<ConnectionsState | null>(null);
   // What she did and made, shown as cards beside her; one is opened in full in the "card" drawer.
   const [cards, setCards] = useState<ActionCard[]>([]);
   const [expandedCard, setExpandedCard] = useState<ActionCard | null>(null);
@@ -446,6 +450,22 @@ export function WorkspaceFoundationConsole({
     };
   }, [activeWorkspace.tenant.slug, notesRefresh]);
 
+  const refreshConnections = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/connections?tenantId=${encodeURIComponent(activeWorkspace.tenant.slug)}`, {
+        cache: "no-store",
+      });
+      if (res.ok) setConnections((await res.json()) as ConnectionsState);
+    } catch {
+      // Connections are optional; without the answer the cards offer to connect.
+    }
+  }, [activeWorkspace.tenant.slug]);
+
+  useEffect(() => {
+    void refreshConnections();
+  }, [refreshConnections]);
+
+
   const dismissCard = useCallback((id: string) => {
     setCards((prev) => prev.filter((c) => c.id !== id));
   }, []);
@@ -460,9 +480,89 @@ export function WorkspaceFoundationConsole({
     [dismissCard],
   );
 
+  // Back from Google's consent screen: say how it went in a card, then tidy the address bar.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const outcome = url.searchParams.get("connection");
+    if (!outcome) return;
+    const messages: Record<string, [string, string?]> = {
+      google_connected: ["Connected Google", "Ask about your calendar or email."],
+      google_declined: ["Google was not connected", "Access was not allowed."],
+      google_expired: ["Google was not connected", "That took too long. Try again from Connections."],
+      google_signed_out: ["Google was not connected", "Sign in again, then connect."],
+      google_unavailable: ["Google is not available yet"],
+      google_failed: ["Google was not connected", "Something went wrong. Try again from Connections."],
+    };
+    const [label, detail] = messages[outcome] ?? ["Connections updated"];
+    addCard({ id: newCardId(), at: Date.now(), kind: "tool", tool: "other", label, detail, failed: outcome !== "google_connected" });
+    url.searchParams.delete("connection");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }, [addCard]);
+
   const addActivity = useCallback(
     (label: string, detail?: string) => addCard({ id: newCardId(), at: Date.now(), kind: "activity", label, detail }),
     [addCard],
+  );
+
+  const updateCard = useCallback((id: string, patch: (card: ActionCard) => ActionCard) => {
+    setCards((prev) => prev.map((c) => (c.id === id ? patch(c) : c)));
+    setExpandedCard((prev) => (prev && prev.id === id ? patch(prev) : prev));
+  }, []);
+
+  const googleError = (code: unknown): string =>
+    code === "google_expired" || code === "google_not_connected"
+      ? "Google needs connecting again, in Connections."
+      : "Google could not be reached. Try again.";
+
+  const googleActions: GoogleCardActions = useMemo(
+    () => ({
+      connected: connections
+        ? Boolean(connections.google.status?.connected && connections.google.status.status === "active")
+        : null,
+      openConnections: () => setActiveDrawer("connections"),
+      addEvent: (card) => {
+        const setState = (calendar: Extract<ActionCard, { kind: "event" }>["calendar"]) =>
+          updateCard(card.id, (c) => (c.kind === "event" ? { ...c, calendar } : c));
+        setState({ state: "saving" });
+        void fetch("/api/connections/google/event", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tenantId: activeWorkspace.tenant.slug,
+            title: card.title,
+            start: card.start,
+            end: card.end,
+            timeZone: card.timeZone,
+            location: card.location,
+            attendees: card.attendees,
+            description: card.description,
+          }),
+        })
+          .then(async (res) => {
+            const data = (await res.json().catch(() => ({}))) as { event?: { link?: string | null }; error?: string };
+            if (!res.ok) throw new Error(googleError(data.error));
+            setState({ state: "saved", link: data.event?.link ?? undefined });
+          })
+          .catch((err: unknown) => setState({ state: "failed", error: err instanceof Error ? err.message : undefined }));
+      },
+      saveDraft: (card) => {
+        const setState = (gmail: NonNullable<Extract<ActionCard, { kind: "draft" }>["gmail"]>) =>
+          updateCard(card.id, (c) => (c.kind === "draft" ? { ...c, gmail } : c));
+        setState({ state: "saving" });
+        void fetch("/api/connections/google/draft", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tenantId: activeWorkspace.tenant.slug, to: card.to, subject: card.subject, body: card.body }),
+        })
+          .then(async (res) => {
+            const data = (await res.json().catch(() => ({}))) as { draft?: { link?: string }; error?: string };
+            if (!res.ok) throw new Error(googleError(data.error));
+            setState({ state: "saved", link: data.draft?.link });
+          })
+          .catch((err: unknown) => setState({ state: "failed", error: err instanceof Error ? err.message : undefined }));
+      },
+    }),
+    [activeWorkspace.tenant.slug, connections, updateCard],
   );
 
   const expandCard = useCallback((card: ActionCard) => {
@@ -766,7 +866,9 @@ export function WorkspaceFoundationConsole({
 
           case "show_draft":
           case "show_answer":
-          case "read_page": {
+          case "read_page":
+          case "propose_event":
+          case "used_tool": {
             const card = cardForAction(action);
             if (card) addCard(card);
             break;
@@ -918,6 +1020,8 @@ export function WorkspaceFoundationConsole({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             message: commandText,
+            // So "tomorrow at three" means the person's own tomorrow.
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             inConversation: fromVoice || stateRef.current.inConversation,
             includeAudio: !stateRef.current.muted,
             history: stateRef.current.history.slice(-CONVERSATION_MEMORY_MESSAGES),
@@ -1376,6 +1480,17 @@ export function WorkspaceFoundationConsole({
           </button>
           <button
             type="button"
+            className="memory-pill"
+            onClick={() => setActiveDrawer("connections")}
+            title="Connect Google so Cece can check your calendar and email"
+          >
+            <span>
+              Connections
+              {connections?.google.status?.connected && connections.google.status.status === "active" ? " · Google" : ""}
+            </span>
+          </button>
+          <button
+            type="button"
             className="wake-pill"
             data-status={wakeStatus}
             onClick={() => {
@@ -1471,6 +1586,7 @@ export function WorkspaceFoundationConsole({
             onDismiss={dismissCard}
             onExpand={expandCard}
             onOpenNotes={() => setActiveDrawer("notes")}
+            google={googleActions}
           />
           {renderCoreAssistant()}
           <ActionCardColumn
@@ -1480,6 +1596,7 @@ export function WorkspaceFoundationConsole({
             onDismiss={dismissCard}
             onExpand={expandCard}
             onOpenNotes={() => setActiveDrawer("notes")}
+            google={googleActions}
           />
         </div>
       </main>
@@ -1554,7 +1671,9 @@ export function WorkspaceFoundationConsole({
               className="drawer-sheet"
               role="dialog"
               aria-label={
-                activeDrawer === "card"
+                activeDrawer === "connections"
+                  ? "Connections"
+                  : activeDrawer === "card"
                   ? "Card"
                   : activeDrawer === "notes"
                   ? "Notes"
@@ -1574,7 +1693,9 @@ export function WorkspaceFoundationConsole({
             >
               <div className="drawer-header">
                 <strong>
-                  {activeDrawer === "card"
+                  {activeDrawer === "connections"
+                    ? "Connections"
+                    : activeDrawer === "card"
                     ? expandedCard?.kind === "draft"
                       ? "Draft"
                       : expandedCard?.kind === "note"
@@ -1712,8 +1833,17 @@ export function WorkspaceFoundationConsole({
                       assistantName={assistantName}
                       full
                       onOpenNotes={() => setActiveDrawer("notes")}
+                      google={googleActions}
                     />
                   </div>
+                ) : activeDrawer === "connections" ? (
+                  <ConnectionsPanel
+                    tenantSlug={activeWorkspace.tenant.slug}
+                    assistantName={assistantName}
+                    state={connections}
+                    isAdmin={Boolean(viewer?.isAdmin)}
+                    onChanged={() => void refreshConnections()}
+                  />
                 ) : activeDrawer === "notes" ? (
                   <NotesPanel
                     tenantSlug={activeWorkspace.tenant.slug}

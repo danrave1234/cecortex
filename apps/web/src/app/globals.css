@@ -982,6 +982,23 @@ input:focus-visible {
   box-shadow: none;
 }
 
+.connection-row {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.connection-row[aria-disabled="true"] {
+  opacity: 0.6;
+}
+
+.connection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .note-row {
   display: grid;
   gap: 6px;
