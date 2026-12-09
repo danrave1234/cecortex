@@ -2,7 +2,7 @@ import { clampText, TURN_LIMITS } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, isVoiceName, resolveWorkspace } from "../../../../lib/ceceAccess";
-import { TTS_PROVIDER_PREFERENCES } from "../../../../lib/ceceServerConfig";
+import { getCeceServerConfig, TTS_PROVIDER_PREFERENCES } from "../../../../lib/ceceServerConfig";
 import { isPaidFreshClip, paidVoiceCostMicros, synthesizeCeceSpeech } from "../../../../lib/ceceTtsServer";
 
 export const runtime = "nodejs";
@@ -31,8 +31,10 @@ export async function POST(request: Request) {
 
   const clip = await synthesizeCeceSpeech(text, {
     voice: isVoiceName(body.voice) ? body.voice.trim() : undefined,
-    // A plan that names its voice (the trial's ElevenLabs) overrides what the screen asked for.
-    provider: allowance.preferredVoice ?? TTS_PROVIDER_PREFERENCES.find((p) => p === body.provider),
+    // The plan's voice (the trial's ElevenLabs) is the default until someone picks an engine in settings.
+    provider: getCeceServerConfig().ttsProviderChosen
+      ? TTS_PROVIDER_PREFERENCES.find((p) => p === body.provider)
+      : (allowance.preferredVoice ?? TTS_PROVIDER_PREFERENCES.find((p) => p === body.provider)),
     allowPaid: allowance.paidVoice,
   });
   if (clip && isPaidFreshClip(clip)) {

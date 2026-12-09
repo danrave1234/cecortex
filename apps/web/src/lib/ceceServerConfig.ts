@@ -28,6 +28,8 @@ export interface CeceRuntimeConfig {
   openAiModel: string;
   voiceboxUrl: string;
   ttsProvider: TtsProviderPreference;
+  /** True when someone picked the voice engine (in settings or CECE_TTS_PROVIDER), not the built-in default. */
+  ttsProviderChosen: boolean;
   voice: string;
 }
 
@@ -70,6 +72,12 @@ export function getCeceServerConfig(): CeceRuntimeConfig {
       "http://127.0.0.1:17493"
     ).replace(/\/+$/, ""),
     ttsProvider: normalizedProvider,
+    ttsProviderChosen:
+      overrides.ttsProvider !== undefined ||
+      envProvider === "openai" ||
+      envProvider === "voicebox" ||
+      envProvider === "auto" ||
+      envProvider === "elevenlabs",
     voice: (overrides.voice ?? process.env.CECE_VOICE ?? "marin").trim(),
   };
 }

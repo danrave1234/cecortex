@@ -695,6 +695,8 @@ export async function POST(request: Request) {
   ]);
   const userId = access.user?.userId ?? null;
   if (allowance.locked) return trialEndedResponse();
+  // The plan's voice (the trial's ElevenLabs) is only a default: a voice engine picked in settings wins.
+  const planVoice = cfg.ttsProviderChosen ? undefined : (allowance.preferredVoice ?? undefined);
 
   /** Charges a paid spoken reply to the workspace. */
   const chargeVoice = (clip: SynthesizedClip, text: string) => {
@@ -718,7 +720,7 @@ export async function POST(request: Request) {
         null,
         allowance.paidVoice,
         chargeVoice,
-        allowance.preferredVoice ?? undefined,
+        planVoice,
       ),
     );
   };
@@ -822,7 +824,7 @@ export async function POST(request: Request) {
                 startedTtsForText = earlyReply.trim();
                 pendingTts = synthesizeCeceSpeech(startedTtsForText, {
                   allowPaid: allowance.paidVoice,
-                  provider: allowance.preferredVoice ?? undefined,
+                  provider: planVoice,
                 }).catch(
                   () => null,
                 );
@@ -892,7 +894,7 @@ export async function POST(request: Request) {
         matchingPending,
         allowance.paidVoice,
         chargeVoice,
-        allowance.preferredVoice ?? undefined,
+        planVoice,
       ),
     );
   } catch {
