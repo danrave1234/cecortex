@@ -1,4 +1,12 @@
-import { assessFactNovelty, isTenantSlug } from "@cecortex/domain";
+import { SupabaseTenantMemoryRepository } from "@cecortex/db";
+import {
+  assessFactNovelty,
+  isTenantSlug,
+  tenantContextForSystem,
+  type MemoryFact,
+  type TenantContext,
+} from "@cecortex/domain";
+import { createAdminClient } from "./supabase/server";
 import crypto from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -172,6 +180,11 @@ function normalizeTenantId(tenantId: string): string {
   return key;
 }
 
+/** True when a workspace's notes are kept in the database rather than the local file. */
+export function isDatabaseMemory(tenantId: string): boolean {
+  return MEMBER_ID.test(tenantId.trim());
+}
+
 function normalizeCategory(
   category?: string | null,
 ): ClientMemoryCategory {
@@ -187,9 +200,43 @@ function normalizeCategory(
   return "note";
 }
 
+/*
+ * Where a workspace's notes live. A signed-in workspace (keyed by its database id) keeps them in
+ * Supabase's memory_facts table, so they survive restarts and work on a serverless host where
+ * the disk is not kept. The demo workspaces (keyed by slug) keep the local JSON file.
+ * Callers only ever pass a tenant id that `resolveWorkspace` has already checked.
+ */
+const MEMBER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function memberStore(tenantId: string): { repo: SupabaseTenantMemoryRepository; ctx: TenantContext } | null {
+  if (!MEMBER_ID.test(tenantId)) return null;
+  const admin = createAdminClient();
+  if (!admin) throw new Error("SUPABASE_SERVICE_ROLE_KEY is needed to keep a signed-in workspace's memory.");
+  return { repo: new SupabaseTenantMemoryRepository(admin, "service"), ctx: tenantContextForSystem(tenantId) };
+}
+
+function fromMemoryFact(row: MemoryFact): ClientMemoryFact {
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    clientName: row.subject,
+    fact: row.fact,
+    category: normalizeCategory(row.category),
+    updatedAt: row.updatedAt,
+    source: row.source === "assistant_inferred" || row.source === "seed" ? row.source : "user_said",
+    confirmations: row.confirmations,
+    lastConfirmedAt: row.lastConfirmedAt,
+  };
+}
+
 export async function listClientMemories(
   tenantId: string,
 ): Promise<ClientMemoryFact[]> {
+  const member = memberStore(tenantId.trim());
+  if (member) {
+    return (await member.repo.listFacts(member.ctx, { limit: MAX_FACTS_PER_TENANT })).map(fromMemoryFact);
+  }
+
   const key = normalizeTenantId(tenantId);
   const store = await ensureStoreLoaded();
   if (!store[key]) {
@@ -213,6 +260,18 @@ export async function rememberClientFact(input: {
   category?: ClientMemoryCategory | string | null;
   source?: ClientMemorySource;
 }): Promise<ClientMemoryFact> {
+  const member = memberStore(input.tenantId.trim());
+  if (member) {
+    const result = await member.repo.rememberFact(member.ctx, {
+      subject: input.clientName,
+      category: normalizeCategory(input.category),
+      fact: input.fact,
+      source: input.source ?? "user_said",
+    });
+    if (!result.fact) throw new Error("That note had nothing worth keeping.");
+    return fromMemoryFact(result.fact);
+  }
+
   const key = normalizeTenantId(input.tenantId);
   const clientName = (input.clientName ?? "").trim() || "General";
   const fact = input.fact.trim();
@@ -264,6 +323,25 @@ export async function forgetClientFact(input: {
   clientName?: string;
   query?: string;
 }): Promise<number> {
+  const member = memberStore(input.tenantId.trim());
+  if (member) {
+    if (input.id?.trim()) {
+      // Only an id of the right shape is looked up; anything else cannot be one of this workspace's notes.
+      return MEMBER_ID.test(input.id.trim()) && (await member.repo.forgetFact(member.ctx, input.id.trim())) ? 1 : 0;
+    }
+    const nameQuery = (input.clientName ?? "").trim().toLowerCase();
+    const factQuery = (input.query ?? "").trim().toLowerCase();
+    if (!nameQuery && !factQuery) return 0;
+    const matches = (await member.repo.listFacts(member.ctx, { limit: MAX_FACTS_PER_TENANT })).filter(
+      (row) =>
+        (!nameQuery || row.subject.toLowerCase().includes(nameQuery)) &&
+        (!factQuery || row.fact.toLowerCase().includes(factQuery)),
+    );
+    let removed = 0;
+    for (const row of matches) if (await member.repo.forgetFact(member.ctx, row.id)) removed += 1;
+    return removed;
+  }
+
   const key = normalizeTenantId(input.tenantId);
   const store = await ensureStoreLoaded();
   if (!store[key]) {

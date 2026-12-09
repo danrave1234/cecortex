@@ -283,7 +283,9 @@ Not done:
 
 - The inquiries in `/app` are the sample ones, marked "Sample inquiries". Real ones need a
   connected channel.
-- Memory for a signed-in workspace is still the local file store, not the Supabase memory tables.
+- Memory for a signed-in workspace is kept in Supabase (`memory_facts`, through
+  `SupabaseTenantMemoryRepository`); only the two demo workspaces use the local file. Needed for
+  serverless hosting, where the disk is not kept.
 - `/mobile` still shows the demo workspaces.
 - Sign-in has not been run against a real Supabase project or a real Google account.
 - Forgot password: "Forgot password?" on the password step takes an email or username and sends a
