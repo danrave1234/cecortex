@@ -1,3 +1,4 @@
+import { WORKSPACE_PROFILE_LIMITS } from "@cecortex/domain";
 import type { TtsProviderPreference } from "./ceceServerConfig";
 import { createAdminClient } from "./supabase/server";
 
@@ -23,9 +24,25 @@ export interface WorkspaceSettings {
   voiceId: string | null;
   /** Null: the server's default model. */
   chatModel: ChatModel | null;
+  /** What the business does, in its own words. Empty until someone writes it. */
+  businessProfile: string;
+  /** What the business uses Cece for. */
+  assistantPurpose: string;
 }
 
-export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = { voiceEngine: null, voiceId: null, chatModel: null };
+export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
+  voiceEngine: null,
+  voiceId: null,
+  chatModel: null,
+  businessProfile: "",
+  assistantPurpose: "",
+};
+
+/** Trims and caps a profile text to what the database accepts. */
+export function cleanProfileText(value: unknown, field: "businessProfile" | "assistantPurpose"): string | null {
+  if (typeof value !== "string") return null;
+  return value.replace(/\r\n?/g, "\n").trim().slice(0, WORKSPACE_PROFILE_LIMITS[field]);
+}
 
 const VOICE_ID = /^[A-Za-z0-9 ._:-]{1,64}$/;
 
@@ -52,7 +69,7 @@ export async function readWorkspaceSettings(tenantId: string): Promise<Workspace
   if (!client) return DEFAULT_WORKSPACE_SETTINGS;
   const { data, error } = await client
     .from("tenant_assistant_settings")
-    .select("voice_provider, voice_id, chat_model")
+    .select("voice_provider, voice_id, chat_model, business_profile, assistant_purpose")
     .eq("tenant_id", tenantId)
     .maybeSingle();
   if (error) {
@@ -65,6 +82,8 @@ export async function readWorkspaceSettings(tenantId: string): Promise<Workspace
     voiceEngine: isWorkspaceVoiceEngine(data.voice_provider) ? data.voice_provider : null,
     voiceId: isVoiceId(data.voice_id) ? data.voice_id.trim() : null,
     chatModel: isChatModel(data.chat_model) ? data.chat_model : null,
+    businessProfile: typeof data.business_profile === "string" ? data.business_profile : "",
+    assistantPurpose: typeof data.assistant_purpose === "string" ? data.assistant_purpose : "",
   };
 }
 
@@ -75,7 +94,12 @@ export async function readWorkspaceSettings(tenantId: string): Promise<Workspace
 export async function saveWorkspaceSettings(
   tenantId: string,
   userId: string,
-  patch: { voice?: { engine: WorkspaceVoiceEngine; id: string } | null; chatModel?: ChatModel | null },
+  patch: {
+    voice?: { engine: WorkspaceVoiceEngine; id: string } | null;
+    chatModel?: ChatModel | null;
+    businessProfile?: string;
+    assistantPurpose?: string;
+  },
 ): Promise<WorkspaceSettings> {
   const client = createAdminClient();
   if (!client) throw new Error("SUPABASE_SERVICE_ROLE_KEY is needed to save workspace settings.");
@@ -85,7 +109,25 @@ export async function saveWorkspaceSettings(
     row.voice_id = patch.voice ? patch.voice.id.trim() : null;
   }
   if (patch.chatModel !== undefined) row.chat_model = patch.chatModel;
+  if (patch.businessProfile !== undefined) row.business_profile = patch.businessProfile;
+  if (patch.assistantPurpose !== undefined) row.assistant_purpose = patch.assistantPurpose;
   const { error } = await client.from("tenant_assistant_settings").upsert(row, { onConflict: "tenant_id" });
   if (error) throw new Error("Could not save the workspace settings.");
   return readWorkspaceSettings(tenantId);
+}
+
+/** The user's role at their business, shown to Cece. Empty when not set or unreadable. */
+export async function readUserRole(userId: string): Promise<string> {
+  const client = createAdminClient();
+  if (!client) return "";
+  const { data } = await client.from("profiles").select("job_title").eq("id", userId).maybeSingle();
+  return typeof data?.job_title === "string" ? data.job_title : "";
+}
+
+export async function saveUserRole(userId: string, role: string): Promise<void> {
+  const client = createAdminClient();
+  if (!client) throw new Error("SUPABASE_SERVICE_ROLE_KEY is needed to save a profile.");
+  const clean = role.trim().slice(0, WORKSPACE_PROFILE_LIMITS.userRole);
+  const { error } = await client.from("profiles").update({ job_title: clean }).eq("id", userId);
+  if (error) throw new Error("Could not save the profile.");
 }

@@ -40,6 +40,13 @@ export type CeceClientAction =
       buyerId?: BuyerId;
     }
   | {
+      /** A draft email or message shown to the user in a side panel. She never sends it. */
+      type: "show_draft";
+      to?: string;
+      subject: string;
+      body: string;
+    }
+  | {
       type: "browser_action";
       operation:
         | "open_url"

@@ -232,6 +232,19 @@ export function guardActions(
       case "switch_workspace":
         guarded.push({ type: "switch_workspace", query: clampText(action.query, 80) || undefined });
         break;
+      case "show_draft": {
+        // Shown to the user only; nothing is sent. The address is kept only if it looks like one.
+        const body = typeof action.body === "string" ? action.body.trim().slice(0, 4000) : "";
+        if (!body) break;
+        const to = clampText(action.to, 254);
+        guarded.push({
+          type: "show_draft",
+          to: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to) ? to : undefined,
+          subject: clampText(action.subject, 200),
+          body,
+        });
+        break;
+      }
       default:
         guarded.push(action);
     }

@@ -38,7 +38,7 @@ import {
 import { LOOKS, LOOK_IDS, type LookId } from "../../../../lib/ceceLooks";
 import { buildCecePrompt } from "../../../../lib/cecePersona";
 import { getCeceServerConfig, type TtsProviderPreference } from "../../../../lib/ceceServerConfig";
-import { readWorkspaceSettings, voiceChoice } from "../../../../lib/workspaceSettings";
+import { readUserRole, readWorkspaceSettings, voiceChoice } from "../../../../lib/workspaceSettings";
 import {
   isPaidFreshClip,
   paidVoiceCostMicros,
@@ -60,7 +60,8 @@ interface RawSchemaAction {
     | "call_action"
     | "lead_action"
     | "browser_action"
-    | "memory_action";
+    | "memory_action"
+    | "show_draft";
   theme: "daylight" | "evening" | null;
   look: LookId | null;
   view: "focus" | "mobile" | null;
@@ -90,6 +91,9 @@ interface RawSchemaAction {
   clientName: string | null;
   memoryFact: string | null;
   memoryCategory: ClientMemoryCategory | null;
+  draftTo: string | null;
+  draftSubject: string | null;
+  draftBody: string | null;
 }
 
 function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
@@ -157,6 +161,16 @@ function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
             type: "browser_action",
             operation: item.browserOp,
             target: item.target ?? undefined,
+          });
+        }
+        break;
+      case "show_draft":
+        if (item.draftBody) {
+          actions.push({
+            type: "show_draft",
+            to: item.draftTo ?? undefined,
+            subject: item.draftSubject ?? "",
+            body: item.draftBody,
           });
         }
         break;
@@ -411,7 +425,9 @@ function matchLocalIntent(
     ]);
   }
 
-  const openMatch = lower.match(/\b(?:open|go to|launch|visit)\s+(.+)$/i);
+  // "Open a draft email" asks her to write something, not to visit a site: the model handles it.
+  const aboutWriting = /\b(?:e-?mails?|drafts?|messages?|letters?|replies|reply|write|compose)\b/i.test(lower);
+  const openMatch = aboutWriting ? null : lower.match(/\b(?:open|go to|launch|visit)\s+(.+)$/i);
   if (openMatch?.[1]) {
     const rawSite = openMatch[1].replace(/[.!?]+$/, "").trim();
     const url = resolveKnownSiteUrl(rawSite);
@@ -489,6 +505,9 @@ const RESPONSE_JSON_SCHEMA = {
             "clientName",
             "memoryFact",
             "memoryCategory",
+            "draftTo",
+            "draftSubject",
+            "draftBody",
           ],
           properties: {
             type: {
@@ -505,6 +524,7 @@ const RESPONSE_JSON_SCHEMA = {
                 "lead_action",
                 "browser_action",
                 "memory_action",
+                "show_draft",
               ],
             },
             theme: { type: ["string", "null"], enum: ["daylight", "evening", null] },
@@ -567,6 +587,9 @@ const RESPONSE_JSON_SCHEMA = {
               type: ["string", "null"],
               enum: ["preference", "budget", "property", "timeline", "note", null],
             },
+            draftTo: { type: ["string", "null"] },
+            draftSubject: { type: ["string", "null"] },
+            draftBody: { type: ["string", "null"] },
           },
         },
       },
@@ -683,7 +706,9 @@ export async function POST(request: Request) {
   const workspace = await resolveWorkspace(rawContext.tenantId, access);
   if (!workspace) return unknownWorkspaceResponse();
   const tenantId = workspace.tenantId;
-  const context = buildChatContext(rawContext, workspace);
+  // Who she is talking to comes from the account, not from what the page sends.
+  const accountFirstName = access.user.fullName.trim().split(/\s+/)[0] ?? "";
+  const context = { ...buildChatContext(rawContext, workspace), ...(accountFirstName ? { firstName: accountFirstName } : {}) };
 
   // The client censors private details first. This repeats it, so nothing reaches the model or memory if a client does not.
   const message = redactSensitive(clampText(raw.message, TURN_LIMITS.messageChars)).redacted;
@@ -697,10 +722,11 @@ export async function POST(request: Request) {
 
   const includeAudio = raw.includeAudio === true;
   const cfg = getCeceServerConfig();
-  const [memories, allowance, settings] = await Promise.all([
+  const [memories, allowance, settings, userRole] = await Promise.all([
     listClientMemories(tenantId),
     loadAssistantAllowance(workspace, access),
     readWorkspaceSettings(tenantId),
+    readUserRole(access.user.userId),
   ]);
   const userId = access.user.userId;
   if (allowance.locked) return trialEndedResponse();
@@ -759,7 +785,12 @@ export async function POST(request: Request) {
     query: message,
     focusNames: activeLead ? [activeLead.buyerName] : [],
   });
-  const prompt = buildCecePrompt(context, selectedFacts);
+  const prompt = buildCecePrompt(context, selectedFacts, {
+    userFullName: access.user.fullName,
+    userRole,
+    businessProfile: settings.businessProfile,
+    assistantPurpose: settings.assistantPurpose,
+  });
 
   // Stable prefix first so the provider's prompt cache can reuse it across turns.
   const messages = [

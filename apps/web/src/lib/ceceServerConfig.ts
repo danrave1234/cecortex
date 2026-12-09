@@ -221,7 +221,11 @@ export async function listElevenLabsVoices(apiKey: string): Promise<ElevenLabsVo
       signal: AbortSignal.timeout(5000),
       cache: "no-store",
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      // ElevenLabs explains a refusal in the body (for example a plan that blocks server use).
+      console.error("[elevenlabs] voice list refused", { status: res.status, detail: (await res.text()).slice(0, 300) });
+      return [];
+    }
     const json = (await res.json()) as { voices?: Array<{ voice_id?: string; name?: string; labels?: Record<string, string> }> };
     const voices = (json.voices ?? [])
       .filter((v) => typeof v.voice_id === "string" && typeof v.name === "string")
@@ -232,7 +236,8 @@ export async function listElevenLabsVoices(apiKey: string): Promise<ElevenLabsVo
       }));
     voiceListCache.__ceceElevenVoices = { at: Date.now(), voices };
     return voices;
-  } catch {
+  } catch (error) {
+    console.error("[elevenlabs] voice list failed", error instanceof Error ? error.message : error);
     return [];
   }
 }

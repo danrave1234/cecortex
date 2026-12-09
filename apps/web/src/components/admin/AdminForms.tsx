@@ -1,6 +1,6 @@
 "use client";
 
-import { PLAN_TIERS, type PlanTier } from "@cecortex/domain";
+import { ASSISTANT_PLAN_LIMITS, PLAN_TIERS, type PlanTier } from "@cecortex/domain";
 import { useActionState } from "react";
 import {
   createAccountAction,
@@ -85,6 +85,41 @@ export function CreateAccountForm() {
       <label>
         Temporary password
         <input name="password" type="password" required minLength={8} maxLength={200} autoComplete="new-password" />
+      </label>
+      <label>
+        Their role <small>optional</small>
+        <input name="role" type="text" maxLength={120} autoComplete="off" placeholder="Owner" />
+      </label>
+      <label>
+        Business name <small>creates their workspace</small>
+        <input name="businessName" type="text" maxLength={120} autoComplete="off" />
+      </label>
+      <label>
+        Plan
+        <select name="plan" defaultValue="starter">
+          {PLAN_TIERS.map((tier) => (
+            <option key={tier} value={tier}>
+              {PLAN_LABEL[tier]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Trial replies <small>trial plan only; empty for {ASSISTANT_PLAN_LIMITS.starter.modelReplies}</small>
+        <input name="trialReplies" type="number" min={0} max={100000} step={1} />
+      </label>
+      <label className="adm-wide">
+        What the business does
+        <textarea
+          name="businessProfile"
+          rows={4}
+          maxLength={4000}
+          placeholder="What they sell or offer, where, hours, prices, policies. Cece answers from this."
+        />
+      </label>
+      <label className="adm-wide">
+        What they will use Cece for
+        <textarea name="assistantPurpose" rows={3} maxLength={2000} placeholder="Remember customers, answer questions about the services, keep notes." />
       </label>
       <button type="submit" className="adm-pill adm-primary" disabled={pending}>
         {pending ? "Creating" : "Create account"}

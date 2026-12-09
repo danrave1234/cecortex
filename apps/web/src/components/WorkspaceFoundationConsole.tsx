@@ -91,7 +91,14 @@ interface CeceConfigState {
 
 /** The workspace's own voice and model, from /api/cece/workspace-settings. */
 interface WorkspaceSettingsState {
-  settings: { voiceEngine: "elevenlabs" | "openai" | null; voiceId: string | null; chatModel: string | null };
+  settings: {
+    voiceEngine: "elevenlabs" | "openai" | null;
+    voiceId: string | null;
+    chatModel: string | null;
+    businessProfile: string;
+    assistantPurpose: string;
+  };
+  userRole: string;
   canChangeModel: boolean;
   models: string[];
 }
@@ -99,6 +106,9 @@ interface WorkspaceSettingsState {
 type WorkspaceSettingsPatch = {
   voice?: { engine: "elevenlabs" | "openai"; id: string } | null;
   chatModel?: string | null;
+  businessProfile?: string;
+  assistantPurpose?: string;
+  userRole?: string;
 };
 
 interface EphemeralBanner {
@@ -180,8 +190,11 @@ export function WorkspaceFoundationConsole({
   const [muted, setMuted] = useState(false);
 
   const [activeDrawer, setActiveDrawer] = useState<
-    "none" | "settings" | "openai" | "memory"
+    "none" | "settings" | "openai" | "memory" | "draft"
   >("none");
+  // The last draft Cece wrote: shown beside her, never sent by her.
+  const [draft, setDraft] = useState<{ to?: string; subject: string; body: string } | null>(null);
+  const [draftCopied, setDraftCopied] = useState(false);
   const [configError, setConfigError] = useState<string | null>(null);
   const [ceceConfig, setCeceConfig] = useState<CeceConfigState | null>(null);
   const [memories, setMemories] = useState<CeceMemoryItem[]>([]);
@@ -579,13 +592,19 @@ export function WorkspaceFoundationConsole({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ tenantId: activeWorkspace.tenant.slug, ...patch }),
         });
-        const data = (await res.json()) as { settings?: WorkspaceSettingsState["settings"]; error?: string };
+        const data = (await res.json()) as {
+          settings?: WorkspaceSettingsState["settings"];
+          userRole?: string;
+          error?: string;
+        };
         if (!res.ok || !data.settings) {
           setConfigError(data.error ?? "Could not save the settings.");
           return false;
         }
         setConfigError(null);
-        setWorkspaceSettings((prev) => (prev ? { ...prev, settings: data.settings! } : prev));
+        setWorkspaceSettings((prev) =>
+          prev ? { ...prev, settings: data.settings!, userRole: data.userRole ?? prev.userRole } : prev,
+        );
         // Clips already made were spoken in the old voice.
         ceceSpeech.clearAudioCache();
         return true;
@@ -686,6 +705,12 @@ export function WorkspaceFoundationConsole({
             if (action.voice && (action.ttsProvider === "elevenlabs" || action.ttsProvider === "openai")) {
               void saveWorkspacePatch({ voice: { engine: action.ttsProvider, id: action.voice } });
             }
+            break;
+
+          case "show_draft":
+            setDraft({ to: action.to, subject: action.subject, body: action.body });
+            setDraftCopied(false);
+            setActiveDrawer("draft");
             break;
 
           case "call_action": {
@@ -1067,6 +1092,11 @@ export function WorkspaceFoundationConsole({
   // Mount-only lifecycle effect so theme/workspace/palette changes NEVER stop Cece!
   useEffect(() => {
     ceceSpeech.configureWakeWord({
+      onHeardWithoutWake: (transcript) => {
+        // Shows that the microphone works and what it caught, so a missed wake phrase is not a mystery.
+        const heard = transcript.length > 60 ? `${transcript.slice(0, 57)}...` : transcript;
+        setCaption(`Heard "${heard}". Start with "Hey Cece".`);
+      },
       onWakeInterim: () => {
         setAgentState("listening");
         setStatusCue(`Heard "Hey Cece"…`);
@@ -1822,7 +1852,9 @@ export function WorkspaceFoundationConsole({
               className="drawer-sheet"
               role="dialog"
               aria-label={
-                activeDrawer === "openai"
+                activeDrawer === "draft"
+                  ? "Draft"
+                  : activeDrawer === "openai"
                   ? "Voice settings"
                   : activeDrawer === "memory"
                     ? "Client memory"
@@ -1836,7 +1868,9 @@ export function WorkspaceFoundationConsole({
             >
               <div className="drawer-header">
                 <strong>
-                  {activeDrawer === "openai"
+                  {activeDrawer === "draft"
+                    ? "Draft"
+                    : activeDrawer === "openai"
                     ? workspaceSettings?.canChangeModel
                       ? "Voice & AI"
                       : "Voice"
@@ -1855,7 +1889,47 @@ export function WorkspaceFoundationConsole({
               </div>
 
               <div className="drawer-body">
-                {activeDrawer === "openai" ? (
+                {activeDrawer === "draft" && draft ? (
+                  <div className="draft-preview">
+                    {draft.to ? (
+                      <div className="draft-field">
+                        <span className="drawer-label">To</span>
+                        <span>{draft.to}</span>
+                      </div>
+                    ) : null}
+                    <div className="draft-field">
+                      <span className="drawer-label">Subject</span>
+                      <strong>{draft.subject || "No subject"}</strong>
+                    </div>
+                    <div className="draft-body">{draft.body}</div>
+                    <p className="memory-drawer-note">
+                      {assistantName} wrote this for you to check. Nothing has been sent.
+                    </p>
+                    <div className="drawer-row-actions">
+                      <button
+                        type="button"
+                        className="drawer-test-btn"
+                        onClick={() => {
+                          const text = draft.subject ? `Subject: ${draft.subject}
+
+${draft.body}` : draft.body;
+                          void navigator.clipboard.writeText(text).then(
+                            () => setDraftCopied(true),
+                            () => setDraftCopied(false),
+                          );
+                        }}
+                      >
+                        {draftCopied ? "Copied" : "Copy"}
+                      </button>
+                      <a
+                        className="drawer-primary-btn draft-open"
+                        href={`mailto:${encodeURIComponent(draft.to ?? "")}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`}
+                      >
+                        Open in email app
+                      </a>
+                    </div>
+                  </div>
+                ) : activeDrawer === "openai" ? (
                   <>
                     <div className="drawer-group">
                       <span className="drawer-label">Voice</span>
@@ -1932,6 +2006,52 @@ export function WorkspaceFoundationConsole({
                           ))}
                         </div>
                       </div>
+                    ) : null}
+
+                    {workspaceSettings ? (
+                      <form
+                        key={activeWorkspace.tenant.id}
+                        className="drawer-group"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const form = new FormData(e.currentTarget);
+                          void saveWorkspacePatch({
+                            userRole: String(form.get("userRole") ?? ""),
+                            businessProfile: String(form.get("businessProfile") ?? ""),
+                            assistantPurpose: String(form.get("assistantPurpose") ?? ""),
+                          }).then((ok) => {
+                            if (ok) showBanner({ kind: "action", label: "Saved. Cece knows your business now." });
+                          });
+                        }}
+                      >
+                        <span className="drawer-label">About you and your business</span>
+                        <input
+                          name="userRole"
+                          className="drawer-input"
+                          maxLength={120}
+                          defaultValue={workspaceSettings.userRole}
+                          placeholder="Your role, for example Owner"
+                        />
+                        <textarea
+                          name="businessProfile"
+                          className="drawer-input drawer-textarea"
+                          rows={5}
+                          maxLength={4000}
+                          defaultValue={workspaceSettings.settings.businessProfile}
+                          placeholder="What your business does: services, location, hours, prices, policies."
+                        />
+                        <textarea
+                          name="assistantPurpose"
+                          className="drawer-input drawer-textarea"
+                          rows={3}
+                          maxLength={2000}
+                          defaultValue={workspaceSettings.settings.assistantPurpose}
+                          placeholder="What you use Cece for."
+                        />
+                        <button type="submit" className="drawer-primary-btn">
+                          Save
+                        </button>
+                      </form>
                     ) : null}
 
                     {configError && <span className="drawer-error">{configError}</span>}

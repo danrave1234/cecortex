@@ -1196,3 +1196,40 @@ html[data-native-app] .home-back-pill {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+.drawer-textarea {
+  height: auto;
+  min-height: 72px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  line-height: 1.45;
+  resize: vertical;
+  font: inherit;
+}
+
+/* A draft Cece wrote, shown for the user to check, copy or send. */
+.draft-preview {
+  display: grid;
+  gap: 14px;
+}
+
+.draft-field {
+  display: grid;
+  gap: 4px;
+}
+
+.draft-body {
+  white-space: pre-wrap;
+  line-height: 1.55;
+  padding: 14px 16px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  border-radius: 14px;
+  max-height: 52vh;
+  overflow: auto;
+  user-select: text;
+}
+
+.draft-open {
+  text-align: center;
+  text-decoration: none;
+}

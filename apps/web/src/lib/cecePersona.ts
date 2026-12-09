@@ -3,6 +3,7 @@ import {
   buildCeceTurnBlock,
   buildCeceWorkspaceBlock,
   type CeceMemoryFactLike,
+  type CeceWorkspaceProfile,
 } from "@cecortex/domain";
 import type { CeceAppContextPayload } from "./ceceActions";
 import { LOOK_IDS } from "./ceceLooks";
@@ -25,9 +26,10 @@ export interface CecePromptParts {
 export function buildCecePrompt(
   context: CeceAppContextPayload,
   selectedFacts: readonly CeceMemoryFactLike[],
+  profile: Pick<CeceWorkspaceProfile, "userFullName" | "userRole" | "businessProfile" | "assistantPurpose"> = {},
 ): CecePromptParts {
   return {
-    stablePrefix: `${RULES_CORE}\n${buildCeceWorkspaceBlock(context)}`,
+    stablePrefix: `${RULES_CORE}\n${buildCeceWorkspaceBlock({ ...context, ...profile })}`,
     turnContext: buildCeceTurnBlock(
       {
         surface: context.surface,

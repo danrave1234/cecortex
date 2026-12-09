@@ -32,6 +32,8 @@ export interface ListenOptions {
 export interface WakeWordCallbacks {
   onWakeInterim?: () => void;
   onWakeTriggered: (commandAfterWake: string) => void;
+  /** Speech was heard and transcribed but did not start with the wake phrase. */
+  onHeardWithoutWake?: (transcript: string) => void;
   onStatusChange?: (status: WakeWatchStatus) => void;
   /** True while the wake phrase is being recognised on this device, false while sound is uploaded for it. */
   onPlacementChange?: (onDevice: boolean) => void;
@@ -1062,7 +1064,7 @@ class CeceSpeechController {
           const totalMs = now - clipStartedAt;
 
           // "Hey Cece" followed by a request in the same breath: allow a full sentence and a short pause.
-          if (silenceMs > 900 || totalMs > 15000) {
+          if (silenceMs > 700 || totalMs > 15000) {
             const capturedChunks = chunks;
             const clipPeak = peakRms;
             const clipVoicedFrames = voicedFrames;
@@ -1100,6 +1102,8 @@ class CeceSpeechController {
                   this.wakeCallbacks?.onWakeInterim?.();
                   this.pauseWakeRecognition();
                   this.wakeCallbacks?.onWakeTriggered(parsed.commandAfterWake);
+                } else if (!parsed.matched) {
+                  this.wakeCallbacks?.onHeardWithoutWake?.(transcript);
                 }
               } catch {
                 // Ignore transient wake check error
@@ -1430,8 +1434,9 @@ class CeceSpeechController {
         // longer they talk, and a sentence left hanging on a joining word is plainly not over.
         const TRAILING_OFF = /(?:and|but|so|because|then|or|if|when|that|which|with|to|for|of|the|a|um|uh)[,.…]*$/i;
         const endPauseMs = (now: number): number => {
-          if (TRAILING_OFF.test(lastInterimText.trim())) return 2200;
-          return now - speechStartedAt > 4000 ? 1600 : 1100;
+          if (TRAILING_OFF.test(lastInterimText.trim())) return 2000;
+          // A short request is usually finished at the first real pause; a longer one gets more room.
+          return now - speechStartedAt > 4000 ? 1300 : 800;
         };
 
         proc.onaudioprocess = (ev) => {
@@ -1487,12 +1492,13 @@ class CeceSpeechController {
             }
           }
 
-          // Live rolling transcription every ~950ms while talking!
+          // A rolling caption while talking. Each snapshot re-sends everything said so far, so they
+          // are spaced out: every one is a full transcription, billed and waited on like the last.
           if (
             heardSpeech &&
             !inFlightInterim &&
             chunks.length >= 12 &&
-            now - lastInterimSentAt >= 950 &&
+            now - lastInterimSentAt >= 1800 &&
             lastVoiceChunkIndex > lastSnapshotChunkIndex
           ) {
             lastInterimSentAt = now;

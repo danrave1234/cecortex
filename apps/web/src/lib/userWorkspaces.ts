@@ -8,6 +8,7 @@ import {
 import { snapshotWorkspace, type WorkspaceSnapshot } from "./loadWorkspaces";
 import type { SessionUser } from "./session";
 import { createAdminClient } from "./supabase/server";
+import { saveWorkspaceSettings } from "./workspaceSettings";
 
 /**
  * Workspaces of a signed-in user.
@@ -101,8 +102,16 @@ export async function findMemberWorkspace(userId: string, requested: unknown): P
 
 export async function createUserWorkspace(
   user: SessionUser,
-  input: { name: string; assistantName: string; tenantType: TenantType; timezone: string },
-): Promise<void> {
+  input: {
+    name: string;
+    assistantName: string;
+    tenantType: TenantType;
+    timezone: string;
+    /** What the business does, and what it will use Cece for; both optional. */
+    businessProfile?: string;
+    assistantPurpose?: string;
+  },
+): Promise<string> {
   const repository = requireRepository();
   await repository.ensureProfile({ id: user.userId, email: user.email, fullName: user.fullName });
 
@@ -126,5 +135,11 @@ export async function createUserWorkspace(
   if (!parsed.success) {
     throw new WorkspaceSetupError("Enter a business name of up to 120 characters and an assistant name of up to 60.");
   }
-  await repository.createTenantWorkspace(user.userId, parsed.data);
+  const created = await repository.createTenantWorkspace(user.userId, parsed.data);
+  const businessProfile = input.businessProfile?.trim() ?? "";
+  const assistantPurpose = input.assistantPurpose?.trim() ?? "";
+  if (businessProfile || assistantPurpose) {
+    await saveWorkspaceSettings(created.tenant.id, user.userId, { businessProfile, assistantPurpose });
+  }
+  return created.tenant.id;
 }

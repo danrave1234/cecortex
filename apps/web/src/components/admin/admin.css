@@ -66,7 +66,8 @@
 .adm-create{display:grid;gap:12px;margin-top:8px}
 .adm-create label{display:grid;gap:6px;font-size:13px;color:var(--adm-grey)}
 .adm-create label small{color:#6d6d6d}
-.adm-create input{height:44px;width:100%}
+.adm-create input,.adm-create select{height:44px;width:100%}
+.adm-create textarea{width:100%;padding:10px 14px;border:1px solid var(--adm-line);border-radius:12px;background:#0c0c0c;color:#fff;font:inherit;line-height:1.45;resize:vertical}
 .adm-msg{display:inline-block;font-size:13px;color:#d6fbff}
 .adm-msg-error{color:#ffb4b4}
 .adm-main > .adm-msg{display:block;margin-top:16px;padding:12px 16px;border:1px solid var(--adm-line);border-radius:14px}

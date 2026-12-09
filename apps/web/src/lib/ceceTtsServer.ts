@@ -56,7 +56,10 @@ async function synthesizeElevenLabs(
       signal: AbortSignal.timeout(10000),
     },
   );
-  if (!res.ok) return null;
+  if (!res.ok) {
+    console.error("[elevenlabs] speech refused", { status: res.status, detail: (await res.text()).slice(0, 300) });
+    return null;
+  }
   const arr = new Uint8Array(await res.arrayBuffer());
   if (arr.byteLength < 256) return null;
   return { buffer: arr, contentType: "audio/mpeg", provider: `elevenlabs-flash:${voiceId}` };

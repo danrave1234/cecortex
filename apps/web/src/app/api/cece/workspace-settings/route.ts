@@ -3,16 +3,22 @@ import { isAdminEmail } from "../../../../lib/admin/access";
 import { authorizeCeceRequest, resolveWorkspace, unknownWorkspaceResponse } from "../../../../lib/ceceAccess";
 import {
   CHAT_MODELS,
+  cleanProfileText,
   isChatModel,
   isVoiceId,
   isWorkspaceVoiceEngine,
+  readUserRole,
   readWorkspaceSettings,
+  saveUserRole,
   saveWorkspaceSettings,
 } from "../../../../lib/workspaceSettings";
 
 export const runtime = "nodejs";
 
-/** A workspace's voice and model, for its members. `canChangeModel` is true for CeCortex admins only. */
+/**
+ * A workspace's voice, model and profile, and the signed-in user's role, for its members.
+ * `canChangeModel` is true for CeCortex admins only.
+ */
 export async function GET(request: Request) {
   const access = await authorizeCeceRequest(request, "config");
   if (!access.ok) return access.response;
@@ -20,16 +26,22 @@ export async function GET(request: Request) {
   if (!workspace) return unknownWorkspaceResponse();
 
   const admin = isAdminEmail(access.user.email);
+  const [settings, userRole] = await Promise.all([
+    readWorkspaceSettings(workspace.tenantId),
+    readUserRole(access.user.userId),
+  ]);
   return NextResponse.json({
-    settings: await readWorkspaceSettings(workspace.tenantId),
+    settings,
+    userRole,
     canChangeModel: admin,
     models: admin ? CHAT_MODELS : [],
   });
 }
 
 /**
- * Changes a workspace's voice (any member) or chat model (admins only).
- * Body: { tenantId, voice?: { engine, id } | null, chatModel?: string | null }.
+ * Changes a workspace's voice and profile (any member), its chat model (admins only), or the
+ * signed-in user's own role.
+ * Body: { tenantId, voice?, chatModel?, businessProfile?, assistantPurpose?, userRole? }.
  */
 export async function POST(request: Request) {
   const access = await authorizeCeceRequest(request, "config");
@@ -67,13 +79,25 @@ export async function POST(request: Request) {
     patch.chatModel = body.chatModel;
   }
 
-  if (patch.voice === undefined && patch.chatModel === undefined) {
+  const businessProfile = cleanProfileText(body.businessProfile, "businessProfile");
+  if (businessProfile !== null) patch.businessProfile = businessProfile;
+  const assistantPurpose = cleanProfileText(body.assistantPurpose, "assistantPurpose");
+  if (assistantPurpose !== null) patch.assistantPurpose = assistantPurpose;
+  const userRole = typeof body.userRole === "string" ? body.userRole : null;
+
+  if (Object.keys(patch).length === 0 && userRole === null) {
     return NextResponse.json({ error: "Nothing to change." }, { status: 400 });
   }
 
   try {
-    const settings = await saveWorkspaceSettings(workspace.tenantId, access.user.userId, patch);
-    return NextResponse.json({ settings });
+    if (userRole !== null) await saveUserRole(access.user.userId, userRole);
+    const [settings, role] = await Promise.all([
+      Object.keys(patch).length > 0
+        ? saveWorkspaceSettings(workspace.tenantId, access.user.userId, patch)
+        : readWorkspaceSettings(workspace.tenantId),
+      readUserRole(access.user.userId),
+    ]);
+    return NextResponse.json({ settings, userRole: role });
   } catch {
     return NextResponse.json({ error: "Could not save the settings. Try again." }, { status: 500 });
   }

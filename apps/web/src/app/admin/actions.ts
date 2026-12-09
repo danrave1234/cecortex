@@ -12,6 +12,8 @@ import {
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "../../lib/admin/access";
 import { createAdminClient } from "../../lib/supabase/server";
+import { createUserWorkspace, WorkspaceSetupError } from "../../lib/userWorkspaces";
+import { saveUserRole } from "../../lib/workspaceSettings";
 
 export interface AdminFormState {
   error: string | null;
@@ -87,20 +89,36 @@ export async function setTrialRepliesAction(_previous: AdminFormState, form: For
 }
 
 /**
- * Creates a confirmed email-and-password account, for someone the admin is letting in. The
- * person signs in and names their workspace themselves on first visit.
+ * Creates a confirmed email-and-password account for a customer, and, when a business name is
+ * given, their workspace too: its plan, trial size, what the business does and what Cece is for.
+ * Cece then knows who she works for from the first word. Without a business name the person
+ * sets up their workspace themselves on first sign-in.
  */
 export async function createAccountAction(_previous: AdminFormState, form: FormData): Promise<AdminFormState> {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const email = clampText(form.get("email"), 254).toLowerCase();
   const fullName = clampText(form.get("fullName"), 120);
   const usernameRaw = clampText(form.get("username"), 60);
   const username = usernameRaw ? normalizeUsername(usernameRaw) : null;
   const password = form.get("password");
+  const role = clampText(form.get("role"), 120);
+  const businessName = clampText(form.get("businessName"), 120);
+  const businessProfile = typeof form.get("businessProfile") === "string" ? String(form.get("businessProfile")).trim().slice(0, 4000) : "";
+  const assistantPurpose = typeof form.get("assistantPurpose") === "string" ? String(form.get("assistantPurpose")).trim().slice(0, 2000) : "";
+  const plan = String(form.get("plan") ?? "starter");
+  const rawReplies = String(form.get("trialReplies") ?? "").trim();
+  const trialReplies = rawReplies === "" ? null : Number(rawReplies);
 
   if (!isValidEmail(email)) return { error: "Enter a valid email address." };
   if (username !== null && !isValidUsername(username)) {
     return { error: "Usernames are 3 to 30 lower-case letters, numbers, dots or underscores." };
+  }
+  if (!(PLAN_TIERS as readonly string[]).includes(plan)) return { error: "Choose a plan." };
+  if (trialReplies !== null && (!Number.isInteger(trialReplies) || trialReplies < 0 || trialReplies > 100_000)) {
+    return { error: "Trial replies must be a whole number from 0 to 100000, or empty for the default." };
+  }
+  if (!businessName && (businessProfile || assistantPurpose)) {
+    return { error: "Add the business name too, so the workspace can be created with its details." };
   }
   const problem = passwordProblem(password);
   if (problem || typeof password !== "string") return { error: problem ?? "Enter a password." };
@@ -124,6 +142,36 @@ export async function createAccountAction(_previous: AdminFormState, form: FormD
   }
   if (username) await admin.from("profiles").update({ username }).eq("id", data.user.id);
 
+  const person = { userId: data.user.id, email, fullName: fullName || username || email.split("@")[0]! };
+  if (role) await saveUserRole(person.userId, role).catch(() => undefined);
+  if (!businessName) {
+    revalidatePath("/admin");
+    return { error: null, notice: `Account created for ${email}. They set up their workspace on first sign-in.` };
+  }
+
+  try {
+    const tenantId = await createUserWorkspace(person, {
+      name: businessName,
+      assistantName: "Cece",
+      tenantType: "independent_agent",
+      timezone: "Asia/Manila",
+      businessProfile,
+      assistantPurpose,
+    });
+    await admin
+      .from("tenant_quotas")
+      .update({ plan_tier: plan as PlanTier, trial_model_replies: trialReplies, updated_by: actor.userId })
+      .eq("tenant_id", tenantId);
+    await audit(tenantId, actor.userId, "account.created", `Account and workspace created from the admin dashboard on the ${plan} plan`, {
+      plan,
+      trialModelReplies: trialReplies,
+    });
+  } catch (error) {
+    const reason = error instanceof WorkspaceSetupError ? error.message : "the workspace could not be created";
+    revalidatePath("/admin");
+    return { error: `Account created for ${email}, but ${reason}. They can set it up on first sign-in.` };
+  }
+
   revalidatePath("/admin");
-  return { error: null, notice: `Account created for ${email}. They can sign in now.` };
+  return { error: null, notice: `Account and workspace created for ${email} on the ${plan} plan. They can sign in now.` };
 }
