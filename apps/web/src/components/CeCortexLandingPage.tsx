@@ -640,6 +640,7 @@ export function CeCortexLandingPage() {
           <a href="#how">How she works</a>
           <a href="#apps">The app</a>
           <a href="#pricing">Pricing</a>
+          <Link href="/download">Get the app</Link>
           <Link className="ccx-keep" href="/login">Sign in</Link>
           <a className="ccx-keep" href={ACCESS_HREF} aria-label="Email us"><MailIcon /></a>
         </nav>

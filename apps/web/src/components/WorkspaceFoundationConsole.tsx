@@ -1562,6 +1562,10 @@ export function WorkspaceFoundationConsole({
             <img src="/brand/cecortex-logo.svg" alt="" width={18} height={18} />
             Home & Pricing
           </Link>
+          {/* Hidden inside the phone app itself by the native-app rule for these pills. */}
+          <Link href="/download" className="home-back-pill" title="Install CeCortex on your Android phone">
+            Get the phone app
+          </Link>
 
           {viewer ? (
             <>

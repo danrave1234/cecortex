@@ -1,0 +1,80 @@
+.download-main {
+  max-width: 820px;
+}
+
+.download-lead {
+  font-size: 17px;
+  line-height: 1.6;
+  max-width: 560px;
+}
+
+.download-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 36px;
+  align-items: start;
+  margin: 28px 0 36px;
+}
+
+.download-qr {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  font-size: 13px;
+  color: #bdbdbd;
+}
+
+.download-qr-code {
+  width: 200px;
+  height: 200px;
+  padding: 12px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+}
+
+.download-qr-code svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.download-steps h2 {
+  margin-top: 0;
+}
+
+.legal-main .download-version {
+  margin: -6px 0 14px;
+  color: #8a8a8a;
+  font-size: 14px;
+}
+
+.legal-main a.download-button {
+  display: inline-block;
+  padding: 12px 22px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0c0c0c;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.legal-main a.download-button:hover {
+  background: #e8e8e8;
+}
+
+.legal-main .download-note {
+  font-size: 13.5px;
+  color: #9a9a9a;
+}
+
+/* A phone visitor does not need the code: the button is enough. */
+@media (max-width: 720px) {
+  .download-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .download-qr {
+    display: none;
+  }
+}
