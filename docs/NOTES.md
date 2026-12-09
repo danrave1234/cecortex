@@ -389,3 +389,18 @@ Not done:
 - Not done: custom SMTP in Supabase. Until it is set, sign-up confirmation and password reset
   emails only reach the project's own team. Then switch the Supabase email templates to
   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=signup` (and `type=recovery&next=/login/reset`).
+
+## Prepaid credits (2026-12-10)
+
+- The trial and plan limits are replaced by prepaid credits: 1 credit = 1 peso of usage. Usage
+  cost (`usage_ledger.estimated_cost_usd_micros`) becomes credits at `CREDITS_PHP_PER_USD` (58)
+  times `CREDITS_MARKUP` (2); free Edge voices cost nothing. Logic: `packages/domain/src/credits.ts`.
+- Balance = sum of `credit_grants` minus usage since `tenant_quotas.credits_started_at`, read with
+  the `credit_summary` database function. Every workspace gets 25 starter credits from a trigger.
+- At zero the app shows the top-up screen (`Paywall.tsx`); requests return 402 `out_of_credits`.
+  Customers request top-ups by email; an admin adds them under Add credits in `/admin` (negative
+  amounts correct mistakes). Admins themselves are unlimited.
+- Measured: a short spoken reply (GPT-5.4 Mini + ElevenLabs) used about 0.13 credits.
+- Online payment is not connected. PayMongo needs a registered business (DTI + BIR) after 30
+  days; a merchant of record (Paddle, Lemon Squeezy) can pay out to an individual.
+- `tenant_quotas.plan_tier` and the trial columns are no longer used by the web app.

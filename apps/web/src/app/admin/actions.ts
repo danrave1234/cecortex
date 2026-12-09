@@ -6,8 +6,6 @@ import {
   isValidUsername,
   normalizeUsername,
   passwordProblem,
-  PLAN_TIERS,
-  type PlanTier,
 } from "@cecortex/domain";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "../../lib/admin/access";
@@ -40,54 +38,34 @@ async function audit(tenantId: string, actorUserId: string, action: string, summ
   if (result?.error) console.error("[admin] audit entry not written", { tenantId, action, error: result.error.message });
 }
 
-/** Moves a workspace to another plan. Moving off the trial lifts the paywall at once. */
-export async function setPlanAction(_previous: AdminFormState, form: FormData): Promise<AdminFormState> {
+/**
+ * Adds credits to a workspace, after its owner has paid (or takes them away, with a negative
+ * amount, to correct a mistake). Every change is a row in credit_grants and an audit entry.
+ */
+export async function addCreditsAction(_previous: AdminFormState, form: FormData): Promise<AdminFormState> {
   const actor = await requireAdmin();
   const tenantId = String(form.get("tenantId") ?? "");
-  const plan = String(form.get("plan") ?? "");
-  if (!UUID.test(tenantId) || !(PLAN_TIERS as readonly string[]).includes(plan)) return { error: "Choose a plan." };
-
-  const admin = createAdminClient();
-  if (!admin) return { error: "SUPABASE_SERVICE_ROLE_KEY is not set on this server." };
-  const { error } = await admin
-    .from("tenant_quotas")
-    .update({ plan_tier: plan as PlanTier, updated_by: actor.userId })
-    .eq("tenant_id", tenantId);
-  if (error) return { error: "The plan could not be changed." };
-
-  await audit(tenantId, actor.userId, "plan.changed", `Plan set to ${plan} from the admin dashboard`, { plan });
-  revalidatePath("/admin");
-  return { error: null, notice: `Plan set to ${plan}.` };
-}
-
-/** Sets how many model replies a workspace's trial allows; empty restores the plan's default. */
-export async function setTrialRepliesAction(_previous: AdminFormState, form: FormData): Promise<AdminFormState> {
-  const actor = await requireAdmin();
-  const tenantId = String(form.get("tenantId") ?? "");
-  const raw = String(form.get("replies") ?? "").trim();
+  const credits = Number(String(form.get("credits") ?? "").trim());
+  const reason = clampText(form.get("reason"), 200) || "Top-up";
   if (!UUID.test(tenantId)) return { error: "Unknown workspace." };
-  const replies = raw === "" ? null : Number(raw);
-  if (replies !== null && (!Number.isInteger(replies) || replies < 0 || replies > 100_000)) {
-    return { error: "Enter a whole number from 0 to 100000, or leave it empty for the default." };
+  if (!Number.isFinite(credits) || credits === 0 || Math.abs(credits) > 1_000_000) {
+    return { error: "Enter an amount of credits, for example 500 (or -50 to correct)." };
   }
+  const rounded = Math.round(credits * 100) / 100;
 
   const admin = createAdminClient();
   if (!admin) return { error: "SUPABASE_SERVICE_ROLE_KEY is not set on this server." };
   const { error } = await admin
-    .from("tenant_quotas")
-    .update({ trial_model_replies: replies, updated_by: actor.userId })
-    .eq("tenant_id", tenantId);
-  if (error) return { error: "The trial could not be changed." };
+    .from("credit_grants")
+    .insert({ tenant_id: tenantId, credits: rounded, reason, granted_by: actor.userId });
+  if (error) return { error: "The credits could not be added." };
 
-  await audit(
-    tenantId,
-    actor.userId,
-    "trial.changed",
-    replies === null ? "Trial replies reset to the plan default" : `Trial replies set to ${replies}`,
-    { trialModelReplies: replies },
-  );
+  await audit(tenantId, actor.userId, "credits.added", `${rounded > 0 ? "Added" : "Removed"} ${Math.abs(rounded)} credits: ${reason}`, {
+    credits: rounded,
+    reason,
+  });
   revalidatePath("/admin");
-  return { error: null, notice: replies === null ? "Trial reset to the default." : `Trial set to ${replies} replies.` };
+  return { error: null, notice: `${rounded > 0 ? "Added" : "Removed"} ${Math.abs(rounded)} credits.` };
 }
 
 /**
@@ -107,17 +85,15 @@ export async function createAccountAction(_previous: AdminFormState, form: FormD
   const businessName = clampText(form.get("businessName"), 120);
   const businessProfile = typeof form.get("businessProfile") === "string" ? String(form.get("businessProfile")).trim().slice(0, 4000) : "";
   const assistantPurpose = typeof form.get("assistantPurpose") === "string" ? String(form.get("assistantPurpose")).trim().slice(0, 2000) : "";
-  const plan = String(form.get("plan") ?? "starter");
-  const rawReplies = String(form.get("trialReplies") ?? "").trim();
-  const trialReplies = rawReplies === "" ? null : Number(rawReplies);
+  const rawCredits = String(form.get("extraCredits") ?? "").trim();
+  const extraCredits = rawCredits === "" ? 0 : Number(rawCredits);
 
   if (!isValidEmail(email)) return { error: "Enter a valid email address." };
   if (username !== null && !isValidUsername(username)) {
     return { error: "Usernames are 3 to 30 lower-case letters, numbers, dots or underscores." };
   }
-  if (!(PLAN_TIERS as readonly string[]).includes(plan)) return { error: "Choose a plan." };
-  if (trialReplies !== null && (!Number.isInteger(trialReplies) || trialReplies < 0 || trialReplies > 100_000)) {
-    return { error: "Trial replies must be a whole number from 0 to 100000, or empty for the default." };
+  if (!Number.isFinite(extraCredits) || extraCredits < 0 || extraCredits > 1_000_000) {
+    return { error: "Extra credits must be a number from 0 to 1000000, or empty." };
   }
   if (!businessName && (businessProfile || assistantPurpose)) {
     return { error: "Add the business name too, so the workspace can be created with its details." };
@@ -161,24 +137,23 @@ export async function createAccountAction(_previous: AdminFormState, form: FormD
       name: businessName,
       assistantName: "Cece",
       // The stored type names predate the product being for every business: one person, or a team.
-      tenantType: plan === "brokerage" || plan === "enterprise" ? "brokerage" : "independent_agent",
+      tenantType: "independent_agent",
       timezone: "Asia/Manila",
       businessProfile,
       assistantPurpose,
     });
-    const { error: quotaError } = await admin
-      .from("tenant_quotas")
-      .update({ plan_tier: plan as PlanTier, trial_model_replies: trialReplies, updated_by: actor.userId })
-      .eq("tenant_id", tenantId);
-    if (quotaError) {
-      revalidatePath("/admin");
-      return {
-        error: `Account and workspace created for ${email}, but the plan was not set. Set it in the table below.${unsaved}`,
-      };
+    // The workspace already has its starter credits; a paying customer's first top-up is added on top.
+    if (extraCredits > 0) {
+      const { error: grantError } = await admin
+        .from("credit_grants")
+        .insert({ tenant_id: tenantId, credits: Math.round(extraCredits * 100) / 100, reason: "Top-up at account creation", granted_by: actor.userId });
+      if (grantError) {
+        revalidatePath("/admin");
+        return { error: `Account and workspace created for ${email}, but the extra credits were not added. Add them in the table below.${unsaved}` };
+      }
     }
-    await audit(tenantId, actor.userId, "account.created", `Account and workspace created from the admin dashboard on the ${plan} plan`, {
-      plan,
-      trialModelReplies: trialReplies,
+    await audit(tenantId, actor.userId, "account.created", "Account and workspace created from the admin dashboard", {
+      extraCredits,
     });
   } catch (error) {
     const reason = error instanceof WorkspaceSetupError ? error.message : "the workspace could not be created";
@@ -187,5 +162,8 @@ export async function createAccountAction(_previous: AdminFormState, form: FormD
   }
 
   revalidatePath("/admin");
-  return { error: null, notice: `Account and workspace created for ${email} on the ${plan} plan. They can sign in now.${unsaved}` };
+  return {
+    error: null,
+    notice: `Account and workspace created for ${email} with ${25 + extraCredits} credits. They can sign in now.${unsaved}`,
+  };
 }

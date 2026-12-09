@@ -63,8 +63,6 @@ export interface CeceChatTurnResponse {
   audioMime?: string;
   voiceProvider?: string;
   memories?: CeceMemoryItem[];
-  /** Model replies the workspace has left in its trial or today; null when unlimited. */
-  repliesLeft?: number | null;
 }
 
 export interface CeceAppContextPayload {

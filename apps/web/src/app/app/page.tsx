@@ -33,8 +33,7 @@ export default async function LiveAssistantPage() {
         summary={{
           workspaceName: workspace.tenant.name,
           assistantName: workspace.assistant.assistantName,
-          repliesUsed: usage.used.modelReplies,
-          listeningMinutesUsed: Math.round(usage.used.serverListeningSeconds / 60),
+          balance: usage.credits.balance,
         }}
       />
     );
@@ -44,15 +43,7 @@ export default async function LiveAssistantPage() {
     <WorkspaceFoundationConsole
       workspaces={workspaces}
       viewer={{ fullName: user.fullName, email: user.email, isAdmin: isAdminUser(user) }}
-      plan={
-        usage && !admin
-          ? {
-              trial: usage.limits.period === "trial",
-              repliesLeft: usage.allowance.modelRepliesLeft,
-              repliesLimit: usage.limits.modelReplies,
-            }
-          : undefined
-      }
+      credits={usage && !admin ? { balance: usage.credits.balance } : undefined}
     />
   );
 }

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import "../../components/admin/admin.css";
-import { CreateAccountForm, PlanForm, TrialForm } from "../../components/admin/AdminForms";
+import { AddCreditsForm, CreateAccountForm } from "../../components/admin/AdminForms";
 import { requireAdmin } from "../../lib/admin/access";
-import { ASSISTANT_PLAN_LIMITS, loadAdminOverview } from "../../lib/admin/data";
+import { loadAdminOverview } from "../../lib/admin/data";
 
 export const metadata: Metadata = { title: "Admin | CeCortex", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -17,7 +17,6 @@ const minutes = (seconds: number) => `${Math.round(seconds / 6) / 10} min`;
 export default async function AdminPage() {
   const admin = await requireAdmin();
   const data = await loadAdminOverview();
-  const trialDefault = ASSISTANT_PLAN_LIMITS.starter.modelReplies ?? 0;
 
   return (
     <div className="adm-page">
@@ -46,7 +45,7 @@ export default async function AdminPage() {
         <section className="adm-stats" aria-label="Totals">
           <div><span>Workspaces</span><strong>{data.totals.workspaces}</strong></div>
           <div><span>Accounts</span><strong>{data.totals.users}</strong></div>
-          <div><span>Trials used up</span><strong>{data.totals.trialsLocked}</strong></div>
+          <div><span>Out of credits</span><strong>{data.totals.outOfCredits}</strong></div>
           <div><span>Model replies today</span><strong>{data.totals.repliesToday}</strong></div>
           <div>
             <span>Provider cost this month</span>
@@ -66,10 +65,9 @@ export default async function AdminPage() {
         <section className="adm-section">
           <h2>Workspaces</h2>
           <p className="adm-note">
-            The free trial allows {trialDefault} model replies and {minutes(ASSISTANT_PLAN_LIMITS.starter.serverListeningSeconds ?? 0)} of
-            server listening in total, speaks with ElevenLabs for its first{" "}
-            {(ASSISTANT_PLAN_LIMITS.starter.paidVoiceCharacters ?? 0).toLocaleString("en-US")} characters, then shows the paywall. Paid plans have daily limits instead. Costs are estimates
-            from provider prices.
+            Prepaid credits: one credit is one peso of usage. Every workspace starts with 25; replies, the ElevenLabs
+            voice and listening use them at provider cost (estimated) times the markup, and free voices use none. At
+            zero the workspace shows the top-up screen. Add credits here once the owner has paid.
           </p>
           <div className="adm-table-wrap">
             <table className="adm-table">
@@ -77,13 +75,13 @@ export default async function AdminPage() {
                 <tr>
                   <th>Workspace</th>
                   <th>Owner</th>
-                  <th>Plan</th>
-                  <th>Replies used</th>
-                  <th>Listening</th>
+                  <th>Credits left</th>
+                  <th>Replies (month)</th>
+                  <th>Listening (month)</th>
                   <th>Status</th>
                   <th>Cost (month / all)</th>
                   <th>Last active</th>
-                  <th>Trial replies</th>
+                  <th>Add credits</th>
                 </tr>
               </thead>
               <tbody>
@@ -97,30 +95,20 @@ export default async function AdminPage() {
                         <small>{w.slug} · {w.members} {w.members === 1 ? "member" : "members"}</small>
                       </td>
                       <td>{w.ownerEmail ?? "—"}</td>
-                      <td><PlanForm tenantId={w.tenantId} plan={w.plan} /></td>
                       <td className="adm-num">
-                        {w.used.modelReplies}
-                        {w.limits.modelReplies !== null ? ` / ${w.limits.modelReplies}` : ""}
-                        <small>{w.limits.period === "trial" ? "trial total" : "today"}</small>
+                        ₱{w.credits.balance.toFixed(2)}
+                        <small>of {w.credits.granted.toLocaleString("en-PH")} granted</small>
                       </td>
-                      <td className="adm-num">
-                        {minutes(w.used.serverListeningSeconds)}
-                        {w.limits.serverListeningSeconds !== null ? ` / ${minutes(w.limits.serverListeningSeconds)}` : ""}
-                      </td>
+                      <td className="adm-num">{w.used.modelReplies}</td>
+                      <td className="adm-num">{minutes(w.used.serverListeningSeconds)}</td>
                       <td>
-                        <span className="adm-status" data-state={w.allowance.locked ? "locked" : w.allowance.limited.length ? "limited" : "ok"}>
-                          {w.allowance.locked ? "Paywall" : w.allowance.limited.length ? "Limit reached" : "Active"}
+                        <span className="adm-status" data-state={w.allowance.locked ? "locked" : w.credits.balance < 5 ? "limited" : "ok"}>
+                          {w.allowance.locked ? "Out of credits" : w.credits.balance < 5 ? "Low" : "Active"}
                         </span>
                       </td>
                       <td className="adm-num">{usd(w.costThisMonthUsd)} / {usd(w.costAllTimeUsd)}</td>
                       <td>{when(w.lastActiveAt)}</td>
-                      <td>
-                        {w.plan === "starter" ? (
-                          <TrialForm tenantId={w.tenantId} replies={w.trialReplies} defaultReplies={trialDefault} />
-                        ) : (
-                          <small>Paid plan</small>
-                        )}
-                      </td>
+                      <td><AddCreditsForm tenantId={w.tenantId} /></td>
                     </tr>
                   ))
                 )}

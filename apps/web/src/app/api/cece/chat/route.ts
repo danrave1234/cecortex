@@ -636,7 +636,7 @@ export async function POST(request: Request) {
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "user_said");
     return NextResponse.json(
       await attachAudio(
-        { ...turn, actions, memories: updatedMemories, repliesLeft: allowance.modelRepliesLeft },
+        { ...turn, actions, memories: updatedMemories },
         includeAudio,
         null,
         allowance.paidVoice,
@@ -799,7 +799,6 @@ export async function POST(request: Request) {
       provider: "openai",
       model: chatModel,
       memories: updatedMemories,
-      repliesLeft: allowance.modelRepliesLeft === null ? null : Math.max(0, allowance.modelRepliesLeft - 1),
     };
 
     const matchingPending = startedTtsForText === spokenReply ? pendingTts : null;

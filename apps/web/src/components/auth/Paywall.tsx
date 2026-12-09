@@ -1,24 +1,24 @@
 import Link from "next/link";
 import { AuthShell } from "./AuthShell";
 
-const CONTACT = "mailto:danravekeh123@gmail.com";
+const CONTACT = "danravekeh123@gmail.com";
 
-/** Paid plans as the homepage prices them. Until billing exists, choosing one starts an email. */
-const PLANS = [
-  { name: "Solo", price: "$39", body: "One person, one business. Cece every day, with the premium voice.", subject: "CeCortex Solo" },
-  { name: "Pro", price: "$99", body: "Heavier daily use and longer listening for a busy owner.", subject: "CeCortex Pro" },
-  { name: "Team", price: "$299", body: "A workspace your team shares, with roles and permissions.", subject: "CeCortex Team" },
-] as const;
+/** Top-up amounts suggested in the email; any amount works. 1 credit = 1 peso of usage. */
+const TOP_UPS = [100, 500, 1000] as const;
 
-export interface TrialSummary {
+export interface CreditSummary {
   workspaceName: string;
   assistantName: string;
-  repliesUsed: number;
-  listeningMinutesUsed: number;
+  /** Credits left; zero or slightly below once used up. */
+  balance: number;
 }
 
-/** Shown in place of the app once a workspace's free trial is used up. */
-export function Paywall({ summary, email, isAdmin = false }: { summary: TrialSummary; email: string; isAdmin?: boolean }) {
+/** Shown in place of the app once a workspace's credits are used up. */
+export function Paywall({ summary, email, isAdmin = false }: { summary: CreditSummary; email: string; isAdmin?: boolean }) {
+  const mail = (amount: number) =>
+    `mailto:${CONTACT}?subject=${encodeURIComponent(`Add ₱${amount} of CeCortex credits to ${summary.workspaceName}`)}&body=${encodeURIComponent(
+      `Hi, please add ₱${amount} of credits to my workspace "${summary.workspaceName}" (account ${email}).`,
+    )}`;
   return (
     <AuthShell
       aside={
@@ -31,38 +31,34 @@ export function Paywall({ summary, email, isAdmin = false }: { summary: TrialSum
       }
     >
       <div className="auth-panel auth-wide auth-paywall">
-        <p className="auth-tag">Trial complete</p>
+        <p className="auth-tag">Out of credits</p>
         <h1 className="auth-title">
-          <span className="auth-serif">That was the preview.</span>
-          <span className="auth-fade">{summary.assistantName} is ready for more.</span>
+          <span className="auth-serif">Time to top up.</span>
+          <span className="auth-fade">{summary.assistantName} is ready when you are.</span>
         </h1>
         <p className="auth-lede">
-          {summary.workspaceName} used {summary.repliesUsed} {summary.repliesUsed === 1 ? "reply" : "replies"}
-          {summary.listeningMinutesUsed > 0 ? ` and ${summary.listeningMinutesUsed} min of listening` : ""} on the free
-          trial. Your workspace, its notes and settings are kept. Choose a plan to pick up where you left off.
+          {summary.workspaceName} has used its credits. Your workspace, its notes and settings are kept. Add credits to
+          pick up where you left off: you pay only for what you use, and one credit is one peso of usage.
         </p>
 
         <div className="auth-plans">
-          {PLANS.map((plan, index) => (
-            <article key={plan.name} className="auth-plan">
-              <h2>{plan.name}</h2>
+          {TOP_UPS.map((amount, index) => (
+            <article key={amount} className="auth-plan">
+              <h2>₱{amount.toLocaleString("en-PH")}</h2>
               <p className="auth-plan-price">
-                {plan.price}
-                <small> /month</small>
+                {amount.toLocaleString("en-PH")}
+                <small> credits</small>
               </p>
-              <p>{plan.body}</p>
-              <a
-                className={`auth-pill${index === 1 ? " auth-primary" : ""}`}
-                href={`${CONTACT}?subject=${encodeURIComponent(`${plan.subject} for ${summary.workspaceName}`)}`}
-              >
-                Choose {plan.name}
+              <a className={`auth-pill${index === 1 ? " auth-primary" : ""}`} href={mail(amount)}>
+                Request ₱{amount.toLocaleString("en-PH")}
               </a>
             </article>
           ))}
         </div>
 
         <p className="auth-fine auth-who">
-          Signed in as {email}. Online payment is coming; for now a plan is switched on by email.
+          Signed in as {email}. Online payment is coming; for now we send payment details by email and add the credits
+          once paid.
         </p>
       </div>
     </AuthShell>

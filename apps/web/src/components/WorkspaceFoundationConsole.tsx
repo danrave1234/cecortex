@@ -147,18 +147,18 @@ const CONVERSATION_MEMORY_MESSAGES = 24;
 export function WorkspaceFoundationConsole({
   workspaces: initialWorkspaces,
   viewer,
-  plan,
+  credits,
 }: {
   workspaces: WorkspaceSnapshot[];
   /** The workspace's plan and replies left; absent for admins, who have no limits. */
-  plan?: { trial: boolean; repliesLeft: number | null; repliesLimit: number | null };
+  credits?: { balance: number };
   /** The signed-in user. */
   viewer?: { fullName: string; email: string; isAdmin?: boolean };
 }) {
   // One workspace per account, so the first is the one on screen.
   const [workspaces, setWorkspaces] =
     useState<WorkspaceSnapshot[]>(initialWorkspaces);
-  const [repliesLeft, setRepliesLeft] = useState<number | null>(plan?.repliesLeft ?? null);
+  const [creditsLeft, setCreditsLeft] = useState<number | null>(credits?.balance ?? null);
   const [surface, setSurface] = useState<SurfaceMode>("evening");
   const [muted, setMuted] = useState(false);
 
@@ -814,7 +814,17 @@ export function WorkspaceFoundationConsole({
         const turn = (await res.json()) as CeceChatTurnResponse;
         if (seq !== turnSeqRef.current) return;
         if (openTurnRef.current) openTurnRef.current.inHistory = true;
-        if (turn.repliesLeft !== undefined) setRepliesLeft(turn.repliesLeft);
+        // Usage is recorded just after the reply is sent, so the balance is read a moment later.
+        if (creditsLeft !== null) {
+          window.setTimeout(() => {
+            void fetch(`/api/cece/credits?tenantId=${encodeURIComponent(activeWorkspace.tenant.slug)}`, { cache: "no-store" })
+              .then((res) => (res.ok ? (res.json() as Promise<{ balance: number | null }>) : null))
+              .then((data) => {
+                if (data && typeof data.balance === "number") setCreditsLeft(data.balance);
+              })
+              .catch(() => undefined);
+          }, 1500);
+        }
         if (Array.isArray(turn.memories)) {
           setMemories(turn.memories);
         }
@@ -1072,7 +1082,7 @@ export function WorkspaceFoundationConsole({
   const activeProviderBadge = useMemo(() => {
     const chosen = workspaceSettings?.settings;
     const voiceLabel = !chosen?.voiceEngine
-      ? "Plan voice"
+      ? "Default voice"
       : chosen.voiceEngine === "elevenlabs"
         ? (ceceConfig?.elevenlabs?.voices.find((v) => v.id === chosen.voiceId)?.name ?? "ElevenLabs")
         : (EDGE_VOICES.find((v) => v.id === chosen.voiceId)?.name ?? "Free voice");
@@ -1191,13 +1201,13 @@ export function WorkspaceFoundationConsole({
 
           {viewer ? (
             <>
-              {plan?.trial && repliesLeft !== null ? (
+              {creditsLeft !== null ? (
                 <span
                   className="home-back-pill trial-pill"
-                  data-low={repliesLeft <= 5 ? "true" : undefined}
-                  title="Replies written by the AI model on the free trial. Settings and notes do not use them."
+                  data-low={creditsLeft <= 5 ? "true" : undefined}
+                  title="One credit is one peso of usage: replies, the ElevenLabs voice and listening. Free voices, settings and notes use none."
                 >
-                  Free trial · {repliesLeft} of {plan.repliesLimit ?? "?"} replies left
+                  Credits · ₱{Math.max(0, creditsLeft).toFixed(2)} left
                 </span>
               ) : null}
               {viewer.isAdmin ? (
@@ -1472,10 +1482,10 @@ ${draft.body}` : draft.body;
                           type="button"
                           className="whisper-chip"
                           data-active={!workspaceSettings?.settings.voiceEngine}
-                          title="The voice that comes with your plan"
+                          title="The premium voice while you have credits, a free voice otherwise"
                           onClick={() => void saveWorkspacePatch({ voice: null })}
                         >
-                          Plan voice
+                          Default voice
                         </button>
                         {(ceceConfig?.elevenlabs?.voices ?? []).slice(0, 8).map((v) => (
                           <button
@@ -1509,9 +1519,7 @@ ${draft.body}` : draft.body;
                         ))}
                       </div>
                       <p className="memory-drawer-note">
-                        ElevenLabs voices count against your plan&apos;s voice allowance; voices marked Free are
-                        Microsoft Edge voices with no limit. When the allowance is used up, {assistantName} speaks
-                        with a free voice.
+                        ElevenLabs voices use credits; voices marked Free are Microsoft Edge voices that use none.
                       </p>
                     </div>
 

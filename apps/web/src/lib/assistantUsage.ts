@@ -1,13 +1,12 @@
 import { estimateModelCostUsdMicros } from "@cecortex/ai";
 import {
-  decideAssistantAllowance,
-  effectiveLimits,
+  creditBalance,
+  decideCreditAllowance,
+  DEFAULT_CREDIT_RULES,
   FREE_ONLY_ALLOWANCE,
-  PLAN_TIERS,
   UNLIMITED_ALLOWANCE,
   type AssistantAllowance,
-  type AssistantPlanLimits,
-  type PlanTier,
+  type CreditRules,
 } from "@cecortex/domain";
 import { after, NextResponse } from "next/server";
 import { isAdminUser } from "./admin/access";
@@ -29,72 +28,53 @@ export function isMemberWorkspace(workspace: CeceWorkspaceIdentity | null): work
   return workspace !== null && DATABASE_ID.test(workspace.tenantId);
 }
 
-function startOfUtcDay(now: Date): string {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+/**
+ * How credits are priced, from the environment when set: CREDITS_PHP_PER_USD (pesos per US
+ * dollar) and CREDITS_MARKUP (what customers pay over provider cost). Starter credits are
+ * granted by the database when a workspace is created.
+ */
+export function creditRules(): CreditRules {
+  const number = (raw: string | undefined, fallback: number) => {
+    const value = Number(raw);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  };
+  return {
+    phpPerUsd: number(process.env.CREDITS_PHP_PER_USD, DEFAULT_CREDIT_RULES.phpPerUsd),
+    markup: number(process.env.CREDITS_MARKUP, DEFAULT_CREDIT_RULES.markup),
+    starterCredits: DEFAULT_CREDIT_RULES.starterCredits,
+  };
 }
 
 export interface WorkspaceUsage {
-  plan: PlanTier;
-  limits: AssistantPlanLimits;
-  used: { modelReplies: number; serverListeningSeconds: number; paidVoiceCharacters: number };
+  credits: {
+    /** Every credit granted: starter credits and top-ups. */
+    granted: number;
+    /** Provider cost of usage since credits began, in USD micros. */
+    usedCostMicros: number;
+    /** Credits left; may sit slightly below zero after the last reply. */
+    balance: number;
+  };
   allowance: AssistantAllowance;
 }
 
 /**
- * A member workspace's plan, what it has used in the plan's period (everything ever on the
- * trial, today on a paid plan) and what it may still do. Null when it cannot be read.
+ * A workspace's credits and what they allow. Null when they cannot be read. The database sums
+ * grants and usage cost in one call, so the totals have no row limit.
  */
 export async function readWorkspaceUsage(tenantId: string): Promise<WorkspaceUsage | null> {
   const admin = createAdminClient();
   if (!admin) return null;
-
-  const quota = await admin
-    .from("tenant_quotas")
-    .select("plan_tier, trial_model_replies, trial_listening_seconds")
-    .eq("tenant_id", tenantId)
-    .maybeSingle();
-  if (quota.error || !quota.data) {
-    console.error("[usage] could not read quota", { tenantId, error: quota.error?.message });
+  const { data, error } = await admin.rpc("credit_summary", { p_tenant_id: tenantId });
+  const row = (Array.isArray(data) ? data[0] : data) as { granted?: number | string; used_cost_micros?: number | string } | null;
+  if (error || !row) {
+    console.error("[usage] could not read credits", { tenantId, error: error?.message });
     return null;
   }
-
-  const plan = (PLAN_TIERS as readonly string[]).includes(String(quota.data.plan_tier))
-    ? (quota.data.plan_tier as PlanTier)
-    : "starter";
-  const override = {
-    modelReplies: quota.data.trial_model_replies as number | null,
-    serverListeningSeconds: quota.data.trial_listening_seconds as number | null,
-  };
-  const limits = effectiveLimits(plan, override);
-  const since = limits.period === "trial" ? null : startOfUtcDay(new Date());
-
-  let replies = admin
-    .from("usage_ledger")
-    .select("id", { count: "exact", head: true })
-    .eq("tenant_id", tenantId)
-    .eq("category", "ai_tokens")
-    .eq("metadata->>source", "web_chat");
-  // Summed in the database: summing rows here stopped at the API's 1,000-row page.
-  const listening = admin.rpc("usage_totals", { p_tenant_id: tenantId, p_since: since });
-  if (since) replies = replies.gte("occurred_at", since);
-  const [repliesRes, listeningRes] = await Promise.all([replies, listening]);
-  if (repliesRes.error || listeningRes.error) {
-    console.error("[usage] could not read usage", {
-      tenantId,
-      replies: repliesRes.error?.message,
-      listening: listeningRes.error?.message,
-    });
-    return null;
-  }
-
-  const totals = (listeningRes.data ?? []) as Array<{ category: string; total: number | string }>;
-  const sumOf = (category: string) => Number(totals.find((row) => row.category === category)?.total ?? 0) || 0;
-  const usedNow = {
-    modelReplies: repliesRes.count ?? 0,
-    serverListeningSeconds: sumOf("stt_seconds"),
-    paidVoiceCharacters: sumOf("tts_characters"),
-  };
-  return { plan, limits, used: usedNow, allowance: decideAssistantAllowance(plan, usedNow, override) };
+  const rules = creditRules();
+  const granted = Number(row.granted) || 0;
+  const usedCostMicros = Number(row.used_cost_micros) || 0;
+  const balance = creditBalance(granted, usedCostMicros, rules);
+  return { credits: { granted, usedCostMicros, balance }, allowance: decideCreditAllowance(balance, rules) };
 }
 
 /**
@@ -115,10 +95,10 @@ export async function loadAssistantAllowance(
   return (await readWorkspaceUsage(workspace.tenantId))?.allowance ?? FREE_ONLY_ALLOWANCE;
 }
 
-/** The answer the assistant routes give once a workspace's trial is used up. */
+/** The answer the assistant routes give once a workspace's credits are used up. */
 export function trialEndedResponse(): NextResponse {
   return NextResponse.json(
-    { error: "trial_ended", message: "This workspace's free trial is used up. Choose a plan to keep going." },
+    { error: "out_of_credits", message: "This workspace is out of credits. Add credits to keep going." },
     { status: 402 },
   );
 }

@@ -1,13 +1,10 @@
 import {
-  ASSISTANT_PLAN_LIMITS,
-  decideAssistantAllowance,
-  effectiveLimits,
-  PLAN_TIERS,
+  creditBalance,
+  decideCreditAllowance,
   toUtcBillingMonth,
   type AssistantAllowance,
-  type AssistantPlanLimits,
-  type PlanTier,
 } from "@cecortex/domain";
+import { creditRules } from "../assistantUsage";
 import { createAdminClient } from "../supabase/server";
 
 /** Most rows the dashboard reads at once. Enough for early use; past it the totals are marked partial. */
@@ -22,11 +19,9 @@ export interface AdminWorkspaceRow {
   createdAt: string;
   ownerEmail: string | null;
   members: number;
-  plan: PlanTier;
-  limits: AssistantPlanLimits;
-  trialReplies: number | null;
-  trialListeningSeconds: number | null;
-  /** Usage in the plan's period: ever on the trial, today on a paid plan. */
+  /** Credits granted (starter credits and top-ups) and what is left. */
+  credits: { granted: number; balance: number };
+  /** Usage this month. */
   used: { modelReplies: number; serverListeningSeconds: number; paidVoiceCharacters: number };
   allowance: AssistantAllowance;
   costThisMonthUsd: number;
@@ -71,7 +66,7 @@ export interface AdminOverview {
   totals: {
     workspaces: number;
     users: number;
-    trialsLocked: number;
+    outOfCredits: number;
     costThisMonthUsd: number;
     repliesToday: number;
     /** This month's estimated cost per provider, largest first, with what it was spent on. */
@@ -84,7 +79,7 @@ export interface AdminOverview {
 const EMPTY: AdminOverview = {
   workspaces: [],
   users: [],
-  totals: { workspaces: 0, users: 0, trialsLocked: 0, costThisMonthUsd: 0, repliesToday: 0, costByProvider: [] },
+  totals: { workspaces: 0, users: 0, outOfCredits: 0, costThisMonthUsd: 0, repliesToday: 0, costByProvider: [] },
   partial: false,
   error: null,
 };
@@ -96,9 +91,8 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   const admin = createAdminClient();
   if (!admin) return { ...EMPTY, error: "SUPABASE_SERVICE_ROLE_KEY is not set on this server." };
 
-  const [tenants, quotas, memberships, profiles, ledger, authUsers] = await Promise.all([
+  const [tenants, memberships, profiles, ledger, authUsers] = await Promise.all([
     admin.from("tenants").select("id, name, slug, created_at, status").order("created_at", { ascending: false }).limit(ROW_LIMIT),
-    admin.from("tenant_quotas").select("tenant_id, plan_tier, trial_model_replies, trial_listening_seconds").limit(ROW_LIMIT),
     admin.from("tenant_memberships").select("tenant_id, user_id, role, status").limit(ROW_LIMIT),
     admin.from("profiles").select("id, email, username").limit(ROW_LIMIT),
     admin
@@ -109,7 +103,7 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     admin.auth.admin.listUsers({ page: 1, perPage: 200 }),
   ]);
 
-  const failed = [tenants, quotas, memberships, profiles, ledger].find((res) => res.error)?.error ?? authUsers.error;
+  const failed = [tenants, memberships, profiles, ledger].find((res) => res.error)?.error ?? authUsers.error;
   if (failed) return { ...EMPTY, error: `Could not read the database: ${failed.message}` };
 
   const month = toUtcBillingMonth();
@@ -117,15 +111,12 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   const dayStart = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
 
   const profileById = new Map((profiles.data ?? []).map((p) => [p.id as string, p]));
-  const quotaByTenant = new Map((quotas.data ?? []).map((q) => [q.tenant_id as string, q]));
 
   type Tally = {
-    repliesEver: number;
     repliesToday: number;
-    listeningEver: number;
-    listeningToday: number;
-    voiceEver: number;
-    voiceToday: number;
+    repliesMonth: number;
+    listeningMonth: number;
+    voiceMonth: number;
     costMonth: number;
     costAll: number;
     last: string | null;
@@ -134,21 +125,16 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   const byProvider = new Map<string, { micros: number; uses: Set<string> }>();
   for (const row of ledger.data ?? []) {
     const id = row.tenant_id as string;
-    const t = tally.get(id) ?? { repliesEver: 0, repliesToday: 0, listeningEver: 0, listeningToday: 0, voiceEver: 0, voiceToday: 0, costMonth: 0, costAll: 0, last: null };
+    const t = tally.get(id) ?? { repliesToday: 0, repliesMonth: 0, listeningMonth: 0, voiceMonth: 0, costMonth: 0, costAll: 0, last: null };
     const isToday = Date.parse(row.occurred_at as string) >= dayStart;
+    const thisMonth = row.billing_month === month;
     const source = (row.metadata as { source?: unknown } | null)?.source;
     if (row.category === "ai_tokens" && source === "web_chat") {
-      t.repliesEver += 1;
+      if (thisMonth) t.repliesMonth += 1;
       if (isToday) t.repliesToday += 1;
     }
-    if (row.category === "tts_characters") {
-      t.voiceEver += Number(row.quantity) || 0;
-      if (isToday) t.voiceToday += Number(row.quantity) || 0;
-    }
-    if (row.category === "stt_seconds") {
-      t.listeningEver += Number(row.quantity) || 0;
-      if (isToday) t.listeningToday += Number(row.quantity) || 0;
-    }
+    if (row.category === "tts_characters" && thisMonth) t.voiceMonth += Number(row.quantity) || 0;
+    if (row.category === "stt_seconds" && thisMonth) t.listeningMonth += Number(row.quantity) || 0;
     const cost = Number(row.estimated_cost_usd_micros) || 0;
     t.costAll += cost;
     if (row.billing_month === month) {
@@ -163,20 +149,22 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     tally.set(id, t);
   }
 
+  // Each workspace's credits, summed in the database (no row limit).
+  const rules = creditRules();
+  const creditRows = await Promise.all(
+    (tenants.data ?? []).map(async (tenant) => {
+      const { data } = await admin.rpc("credit_summary", { p_tenant_id: tenant.id as string });
+      const row = (Array.isArray(data) ? data[0] : data) as { granted?: number | string; used_cost_micros?: number | string } | null;
+      const granted = Number(row?.granted) || 0;
+      return [tenant.id as string, { granted, balance: creditBalance(granted, Number(row?.used_cost_micros) || 0, rules) }] as const;
+    }),
+  );
+  const creditsByTenant = new Map(creditRows);
+
   const workspaces: AdminWorkspaceRow[] = (tenants.data ?? []).map((tenant) => {
     const id = tenant.id as string;
-    const quota = quotaByTenant.get(id);
-    const plan = (PLAN_TIERS as readonly string[]).includes(String(quota?.plan_tier)) ? (quota!.plan_tier as PlanTier) : "starter";
-    const override = {
-      modelReplies: (quota?.trial_model_replies as number | null) ?? null,
-      serverListeningSeconds: (quota?.trial_listening_seconds as number | null) ?? null,
-    };
-    const limits = effectiveLimits(plan, override);
     const t = tally.get(id);
-    const used =
-      limits.period === "trial"
-        ? { modelReplies: t?.repliesEver ?? 0, serverListeningSeconds: t?.listeningEver ?? 0, paidVoiceCharacters: t?.voiceEver ?? 0 }
-        : { modelReplies: t?.repliesToday ?? 0, serverListeningSeconds: t?.listeningToday ?? 0, paidVoiceCharacters: t?.voiceToday ?? 0 };
+    const credits = creditsByTenant.get(id) ?? { granted: 0, balance: 0 };
     const members = (memberships.data ?? []).filter((m) => m.tenant_id === id && m.status === "active");
     const owner = members.find((m) => m.role === "owner");
     return {
@@ -186,12 +174,13 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
       createdAt: tenant.created_at as string,
       ownerEmail: owner ? ((profileById.get(owner.user_id as string)?.email as string | undefined) ?? null) : null,
       members: members.length,
-      plan,
-      limits,
-      trialReplies: override.modelReplies,
-      trialListeningSeconds: override.serverListeningSeconds,
-      used,
-      allowance: decideAssistantAllowance(plan, used, override),
+      credits,
+      used: {
+        modelReplies: t?.repliesMonth ?? 0,
+        serverListeningSeconds: t?.listeningMonth ?? 0,
+        paidVoiceCharacters: t?.voiceMonth ?? 0,
+      },
+      allowance: decideCreditAllowance(credits.balance, rules),
       costThisMonthUsd: toUsd(t?.costMonth ?? 0),
       costAllTimeUsd: toUsd(t?.costAll ?? 0),
       lastActiveAt: t?.last ?? null,
@@ -221,7 +210,7 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     totals: {
       workspaces: workspaces.length,
       users: users.length,
-      trialsLocked: workspaces.filter((w) => w.allowance.locked).length,
+      outOfCredits: workspaces.filter((w) => w.allowance.locked).length,
       costThisMonthUsd: Math.round(workspaces.reduce((sum, w) => sum + w.costThisMonthUsd, 0) * 1e6) / 1e6,
       repliesToday: [...tally.values()].reduce((sum, t) => sum + t.repliesToday, 0),
       costByProvider: [...byProvider.entries()]
@@ -233,4 +222,4 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   };
 }
 
-export { ASSISTANT_PLAN_LIMITS };
+

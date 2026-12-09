@@ -93,9 +93,9 @@ const PRINCIPLES = [
 ] as const;
 
 const PLANS = [
-  { name: "Solo", price: "$39", body: "One person owns the workspace.", subject: "CeCortex%20Solo%20plan" },
-  { name: "Pro", price: "$99", body: "Ask what's included when you write.", subject: "CeCortex%20Pro%20plan" },
-  { name: "Team", price: "$299", body: "For a business with more than one person. Ask about team access when you write.", subject: "CeCortex%20Team%20plan" },
+  { name: "Starter", price: "₱100", body: "100 credits. Enough to use Cece for everyday questions and notes.", subject: "Add%20%E2%82%B1100%20of%20CeCortex%20credits" },
+  { name: "Regular", price: "₱500", body: "500 credits for a business that talks to Cece every day.", subject: "Add%20%E2%82%B1500%20of%20CeCortex%20credits" },
+  { name: "Busy", price: "₱1,000", body: "1,000 credits for heavy daily use with the premium voice.", subject: "Add%20%E2%82%B11%2C000%20of%20CeCortex%20credits" },
 ] as const;
 
 // The marquee's two lanes; the second runs the other way.
@@ -651,7 +651,7 @@ export function CeCortexLandingPage() {
           <button ref={slotRef} className="ccx-orb-slot" type="button" aria-label="Tap Cece" onClick={() => stageRef.current?.poke()} />
           <div className="ccx-hero-title">
             <h1><span className="ccx-serif" data-in="mask" style={delay(750)}>Meet Cece.</span><span className="ccx-fade" data-in="mask" style={delay(900)}>Your business voice assistant.</span></h1>
-            <Link className="ccx-pill" data-in="up" style={delay(1150)} href="/login">Start free trial <ArrowIcon /></Link>
+            <Link className="ccx-pill" data-in="up" style={delay(1150)} href="/login">Start free <ArrowIcon /></Link>
           </div>
         </section>
 
@@ -706,12 +706,12 @@ export function CeCortexLandingPage() {
             <p className="ccx-tag" data-in="up">About Cece</p>
             <Reveal text="Cece is a voice assistant for any business. Tell her what yours does, and she answers from that. She remembers what you ask her to, and says so when she doesn't know." />
             <dl className="ccx-stats">
-              <div className="ccx-stat ccx-lit" data-in="up" style={delay(0)}><dt>AI replies in the free trial</dt><dd><span data-count="30">30</span><small>Enough to try her on your own business.</small></dd></div>
-              <div className="ccx-stat" data-in="up" style={delay(120)}><dt>Minutes of listening in the trial</dt><dd><span data-count="10">10</span> min<small>Time she spends hearing you by voice.</small></dd></div>
+              <div className="ccx-stat ccx-lit" data-in="up" style={delay(0)}><dt>Free starter credits</dt><dd><span data-count="25">25</span><small>Enough to try her on your own business.</small></dd></div>
+              <div className="ccx-stat" data-in="up" style={delay(120)}><dt>Pesos of usage per credit</dt><dd><span data-count="1">1</span><small>Pay only for what you use. No subscription.</small></dd></div>
               <div className="ccx-stat" data-in="up" style={delay(240)}><dt>Ways to talk to her</dt><dd><span data-count="3">3</span><small>Say “Hey Cece”, tap her, or type.</small></dd></div>
               <div className="ccx-stat" data-in="up" style={delay(360)}><dt>Private workspace per business</dt><dd>1<small>Your notes and settings stay in it.</small></dd></div>
             </dl>
-            <p className="ccx-src" data-in="up">The free trial is one time. After it, plans are activated by email.</p>
+            <p className="ccx-src" data-in="up">Replies, the premium voice and listening use credits; free voices use none. Top up by email for now.</p>
           </div>
         </section>
 
@@ -825,14 +825,14 @@ export function CeCortexLandingPage() {
 
         <section className="ccx-solid ccx-sec" id="pricing" style={NO_TOP_PADDING}>
           <div className="ccx-wrap">
-            <p className="ccx-tag ccx-mid" data-in="up">Monthly pricing</p>
-            <h2 className="ccx-big"><span data-in="mask" style={INLINE_BLOCK}><span className="ccx-serif">Three plans,</span> one Cece</span></h2>
+            <p className="ccx-tag ccx-mid" data-in="up">Pay as you go</p>
+            <h2 className="ccx-big"><span data-in="mask" style={INLINE_BLOCK}><span className="ccx-serif">Prepaid credits,</span> no subscription</span></h2>
             <div className="ccx-plans">
               {PLANS.map((plan, i) => (
-                <article key={plan.name} className="ccx-plan" data-in="up" style={delay(i * 120)}><h3>{plan.name}</h3><div className="ccx-price">{plan.price}<small> /month</small></div><p>{plan.body}</p><a className="ccx-pill" href={`${MAIL}?subject=${plan.subject}`}>Email to upgrade <ArrowIcon /></a></article>
+                <article key={plan.name} className="ccx-plan" data-in="up" style={delay(i * 120)}><h3>{plan.name}</h3><div className="ccx-price">{plan.price}<small> one-time</small></div><p>{plan.body}</p><a className="ccx-pill" href={`${MAIL}?subject=${plan.subject}`}>Request credits <ArrowIcon /></a></article>
               ))}
             </div>
-            <p className="ccx-fine" data-in="up">Start with the free trial: 30 AI replies and 10 minutes of listening, one time. Plans are activated by email for now.</p>
+            <p className="ccx-fine" data-in="up">Every workspace starts with 25 free credits. One credit is one peso of usage. For now, email us to top up and we add the credits once paid.</p>
           </div>
         </section>
 
@@ -856,10 +856,10 @@ export function CeCortexLandingPage() {
           <div className="ccx-wrap">
             <div className="ccx-inner">
               <h2><span className="ccx-serif" data-in="mask" style={INLINE_BLOCK}>Try Cece on your business</span></h2>
-              <p data-in="up" style={delay(150)}>Sign up with email, a username or Google. The free trial includes 30 AI replies and 10 minutes of listening, one time. After that, plans are activated by email.</p>
+              <p data-in="up" style={delay(150)}>Sign up with email, a username or Google. Every workspace starts with 25 free credits. After that, top up by email and pay only for what you use.</p>
               <div className="ccx-row" data-in="up" style={delay(300)}>
-                <Link className="ccx-pill" href="/login">Start free trial <ArrowIcon /></Link>
-                <a className="ccx-pill" href={ACCESS_HREF}>Email to upgrade <ArrowIcon /></a>
+                <Link className="ccx-pill" href="/login">Start free <ArrowIcon /></Link>
+                <a className="ccx-pill" href={ACCESS_HREF}>Email to top up <ArrowIcon /></a>
               </div>
             </div>
           </div>

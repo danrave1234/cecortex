@@ -80,7 +80,7 @@ export interface TrialOverride {
   serverListeningSeconds?: number | null;
 }
 
-export type AssistantLimitReason = "trial_ended" | "replies" | "listening" | "voice";
+export type AssistantLimitReason = "trial_ended" | "out_of_credits" | "replies" | "listening" | "voice";
 
 export interface AssistantAllowance {
   /** The trial is used up: nothing works until the workspace moves to a paid plan. */

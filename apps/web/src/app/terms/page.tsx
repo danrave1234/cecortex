@@ -19,11 +19,13 @@ export default function TermsPage() {
         account. You are responsible for what happens in your workspace.
       </p>
 
-      <h2>The free trial and plans</h2>
+      <h2>Credits and payment</h2>
       <p>
-        Every new workspace starts with a one-time free trial of 30 AI replies and 10 minutes of listening. After it,
-        a paid plan is needed to keep using Cece. Plans are activated by email for now, and each plan has the limits
-        shown when you sign up. Prices can change; we tell you before a change applies to you.
+        Every new workspace starts with 25 free credits. One credit is one peso of usage: replies, the premium voice
+        and listening use credits at their cost to us plus our margin, and free voices use none. When credits run
+        out, Cece pauses until more are added. Credits are bought in advance; for now you request them by email and
+        we add them once paid. There is no subscription. Prices can change; we tell you before a change applies to
+        you.
       </p>
 
       <h2>Using Cece well</h2>

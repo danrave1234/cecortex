@@ -34,14 +34,14 @@ export default function PrivacyPage() {
         </li>
         <li>
           <b>Usage:</b> how many replies, seconds of listening and characters of speech your workspace has used, so we
-          can apply your plan&apos;s limits and see what the service costs.
+          can keep your credit balance and see what the service costs.
         </li>
       </ul>
 
       <h2>How we use it</h2>
       <p>
         To run Cece for your business: to answer you, remember what you ask her to, speak her replies, keep your
-        workspace private to its members, apply your plan, and keep the service secure. We do not sell your
+        workspace private to its members, keep your credit balance, and keep the service secure. We do not sell your
         information, and we do not use it for advertising.
       </p>
 
@@ -49,7 +49,8 @@ export default function PrivacyPage() {
       <ul>
         <li>Supabase stores accounts, workspaces, notes and usage, in Singapore.</li>
         <li>Vercel hosts the website and the server code that runs Cece.</li>
-        <li>OpenAI writes Cece&apos;s replies, and may transcribe speech and speak replies.</li>
+        <li>OpenAI writes Cece&apos;s replies, and may transcribe speech.</li>
+        <li>Microsoft speaks replies when a free voice is used: the reply text is sent to its speech service.</li>
         <li>ElevenLabs may transcribe speech and speak replies, depending on your voice and listening settings.</li>
         <li>Google and Facebook, only if you choose to sign in with them.</li>
       </ul>
