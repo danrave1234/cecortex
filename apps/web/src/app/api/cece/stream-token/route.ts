@@ -1,0 +1,63 @@
+import { NextResponse } from "next/server";
+import { loadAssistantAllowance, trialEndedResponse } from "../../../../lib/assistantUsage";
+import { authorizeCeceRequest, resolveWorkspace, unknownWorkspaceResponse } from "../../../../lib/ceceAccess";
+import { getCeceServerConfig } from "../../../../lib/ceceServerConfig";
+import { readWorkspaceSettings, STREAM_SESSION_MAX_SECONDS } from "../../../../lib/workspaceSettings";
+
+export const runtime = "nodejs";
+
+/**
+ * A single-use ElevenLabs token for streaming one utterance to its realtime transcription,
+ * straight from the browser. The ElevenLabs key never leaves the server. Only a workspace that
+ * chose streaming, and that still has listening time, gets one; the app uploads clips otherwise.
+ */
+export async function POST(request: Request) {
+  const access = await authorizeCeceRequest(request, "listen");
+  if (!access.ok) return access.response;
+
+  let body: Record<string, unknown>;
+  try {
+    body = ((await request.json()) ?? {}) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+  const workspace = await resolveWorkspace(body.tenantId, access);
+  if (!workspace) return unknownWorkspaceResponse();
+
+  const [allowance, settings] = await Promise.all([
+    loadAssistantAllowance(workspace, access),
+    readWorkspaceSettings(workspace.tenantId),
+  ]);
+  if (allowance.locked) return trialEndedResponse();
+  if (settings.listeningEngine !== "streaming") {
+    return NextResponse.json({ error: "streaming_off" }, { status: 409 });
+  }
+  if (!allowance.serverListening) {
+    return NextResponse.json({ error: "listening_limit" }, { status: 429 });
+  }
+
+  const apiKey = getCeceServerConfig().elevenLabsApiKey;
+  if (!apiKey) return NextResponse.json({ error: "streaming_unavailable" }, { status: 503 });
+
+  try {
+    const res = await fetch(
+      `https://api.elevenlabs.io/v1/single-use-token/realtime_scribe?max_session_duration_seconds=${STREAM_SESSION_MAX_SECONDS}`,
+      { method: "POST", headers: { "xi-api-key": apiKey }, signal: AbortSignal.timeout(5000), cache: "no-store" },
+    );
+    if (!res.ok) {
+      console.error("[elevenlabs] realtime token refused", { status: res.status, detail: (await res.text()).slice(0, 300) });
+      return NextResponse.json({ error: "streaming_unavailable" }, { status: 503 });
+    }
+    const data = (await res.json()) as { token?: unknown };
+    if (typeof data.token !== "string" || !data.token) {
+      return NextResponse.json({ error: "streaming_unavailable" }, { status: 503 });
+    }
+    return NextResponse.json(
+      { token: data.token, maxSeconds: STREAM_SESSION_MAX_SECONDS },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    console.error("[elevenlabs] realtime token failed", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "streaming_unavailable" }, { status: 503 });
+  }
+}

@@ -28,6 +28,18 @@ export interface WorkspaceSettings {
   businessProfile: string;
   /** What the business uses Cece for. */
   assistantPurpose: string;
+  /** How speech becomes text: uploaded clips, or streamed while the user talks. */
+  listeningEngine: ListeningEngine;
+}
+
+export const LISTENING_ENGINES = ["standard", "streaming"] as const;
+
+/** Longest one streamed session may run: a request is far shorter, and this caps what one token can cost. */
+export const STREAM_SESSION_MAX_SECONDS = 90;
+export type ListeningEngine = (typeof LISTENING_ENGINES)[number];
+
+export function isListeningEngine(value: unknown): value is ListeningEngine {
+  return typeof value === "string" && (LISTENING_ENGINES as readonly string[]).includes(value);
 }
 
 export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
@@ -36,6 +48,7 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
   chatModel: null,
   businessProfile: "",
   assistantPurpose: "",
+  listeningEngine: "standard",
 };
 
 /** Trims and caps a profile text to what the database accepts. */
@@ -69,7 +82,7 @@ export async function readWorkspaceSettings(tenantId: string): Promise<Workspace
   if (!client) return DEFAULT_WORKSPACE_SETTINGS;
   const { data, error } = await client
     .from("tenant_assistant_settings")
-    .select("voice_provider, voice_id, chat_model, business_profile, assistant_purpose")
+    .select("voice_provider, voice_id, chat_model, business_profile, assistant_purpose, listening_engine")
     .eq("tenant_id", tenantId)
     .maybeSingle();
   if (error) {
@@ -84,6 +97,7 @@ export async function readWorkspaceSettings(tenantId: string): Promise<Workspace
     chatModel: isChatModel(data.chat_model) ? data.chat_model : null,
     businessProfile: typeof data.business_profile === "string" ? data.business_profile : "",
     assistantPurpose: typeof data.assistant_purpose === "string" ? data.assistant_purpose : "",
+    listeningEngine: isListeningEngine(data.listening_engine) ? data.listening_engine : "standard",
   };
 }
 
@@ -99,6 +113,7 @@ export async function saveWorkspaceSettings(
     chatModel?: ChatModel | null;
     businessProfile?: string;
     assistantPurpose?: string;
+    listeningEngine?: ListeningEngine;
   },
 ): Promise<WorkspaceSettings> {
   const client = createAdminClient();
@@ -111,6 +126,7 @@ export async function saveWorkspaceSettings(
   if (patch.chatModel !== undefined) row.chat_model = patch.chatModel;
   if (patch.businessProfile !== undefined) row.business_profile = patch.businessProfile;
   if (patch.assistantPurpose !== undefined) row.assistant_purpose = patch.assistantPurpose;
+  if (patch.listeningEngine !== undefined) row.listening_engine = patch.listeningEngine;
   const { error } = await client.from("tenant_assistant_settings").upsert(row, { onConflict: "tenant_id" });
   if (error) throw new Error("Could not save the workspace settings.");
   return readWorkspaceSettings(tenantId);

@@ -5,6 +5,7 @@ import {
   CHAT_MODELS,
   cleanProfileText,
   isChatModel,
+  isListeningEngine,
   isVoiceId,
   isWorkspaceVoiceEngine,
   readUserRole,
@@ -83,6 +84,12 @@ export async function POST(request: Request) {
   if (businessProfile !== null) patch.businessProfile = businessProfile;
   const assistantPurpose = cleanProfileText(body.assistantPurpose, "assistantPurpose");
   if (assistantPurpose !== null) patch.assistantPurpose = assistantPurpose;
+  if (body.listeningEngine !== undefined) {
+    if (!isListeningEngine(body.listeningEngine)) {
+      return NextResponse.json({ error: "Unknown listening engine." }, { status: 400 });
+    }
+    patch.listeningEngine = body.listeningEngine;
+  }
   const userRole = typeof body.userRole === "string" ? body.userRole : null;
 
   if (Object.keys(patch).length === 0 && userRole === null) {

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120"><title>CeCortex</title><defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="8.0 8.0 104.0 104.0" width="120" height="120"><title>CeCortex</title><defs>
 <radialGradient id="glassBody" gradientUnits="userSpaceOnUse" cx="60.0" cy="56.88" r="52.0">
 <stop offset="0" stop-color="#000"/><stop offset=".62" stop-color="#010101"/><stop offset=".86" stop-color="#0d0d0d"/><stop offset=".96" stop-color="#262626"/><stop offset="1" stop-color="#6a6a6a"/></radialGradient>
 <linearGradient id="glassRim" gradientUnits="userSpaceOnUse" x1="8.0" y1="8.0" x2="112.0" y2="112.0">
@@ -7,4 +7,4 @@
 <stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
 <clipPath id="disc"><circle cx="60.0" cy="60.0" r="52.0"/></clipPath>
 <filter id="lit" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-</defs><circle cx="60.0" cy="60.0" r="52.0" fill="url(#glassBody)"/><circle cx="60.0" cy="60.0" r="50.4" fill="none" stroke="url(#glassRim)" stroke-width="3.2"/><g fill="#d9f3ff"><circle cx="43.88" cy="43.88" r="6.53"/><circle cx="43.88" cy="60.00" r="6.53"/><circle cx="76.12" cy="60.00" r="6.53"/><circle cx="92.24" cy="60.00" r="6.53"/></g></svg>
+</defs><circle cx="60.0" cy="60.0" r="52.0" fill="url(#glassBody)"/><circle cx="60.0" cy="60.0" r="50.0" fill="none" stroke="url(#glassRim)" stroke-width="4.0"/><g fill="#d9f3ff"><circle cx="41.28" cy="41.28" r="9.55"/><circle cx="41.28" cy="60.00" r="9.55"/><circle cx="78.72" cy="60.00" r="9.55"/><circle cx="97.44" cy="60.00" r="9.55"/></g></svg>

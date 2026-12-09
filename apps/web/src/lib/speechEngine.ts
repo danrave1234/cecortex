@@ -1,6 +1,7 @@
 "use client";
 
 import { requireOnDevice, type OnDeviceSpeechStatus } from "./onDeviceSpeech";
+import { downsampleTo16kPcm, prepareStreamingToken, StreamingTranscriber } from "./streamingStt";
 import { normalizeCeceTranscript, parseWakeUtterance } from "./wakeWord";
 
 export type WakeWatchStatus =
@@ -91,34 +92,6 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-function downsampleTo16kPcm(chunks: Float32Array[], inputSampleRate: number): Int16Array {
-  let totalLen = 0;
-  for (const c of chunks) totalLen += c.length;
-  const targetRate = 16000;
-  const ratio = Math.max(1, inputSampleRate / targetRate);
-  const outLen = Math.max(1, Math.floor(totalLen / ratio));
-  const merged = new Float32Array(totalLen);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.length;
-  }
-  const out = new Int16Array(outLen);
-  for (let i = 0; i < outLen; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.min(totalLen, Math.floor((i + 1) * ratio));
-    let sum = 0;
-    let count = 0;
-    for (let j = start; j < end; j++) {
-      sum += merged[j] ?? 0;
-      count++;
-    }
-    const sample = Math.max(-1, Math.min(1, count > 0 ? sum / count : 0));
-    out[i] = sample < 0 ? Math.round(sample * 0x8000) : Math.round(sample * 0x7fff);
-  }
-  return out;
-}
-
 function encode16kWavBlob(pcm16: Int16Array): Blob {
   const sampleRate = 16000;
   const byteLength = pcm16.length * 2;
@@ -170,6 +143,22 @@ class CeceSpeechController {
 
   setWorkspace(workspaceId: string | null): void {
     this.workspaceId = workspaceId?.trim() || null;
+    if (this.listeningEngine === "streaming" && this.workspaceId) prepareStreamingToken(this.workspaceId);
+  }
+
+  /** How speech becomes text: uploaded clips, or streamed to ElevenLabs while the user talks. */
+  private listeningEngine: "standard" | "streaming" = "standard";
+
+  setListeningEngine(engine: "standard" | "streaming"): void {
+    this.listeningEngine = engine;
+    if (engine === "streaming" && this.workspaceId) prepareStreamingToken(this.workspaceId);
+  }
+
+  /** A new streamed utterance, or null when the workspace uses uploaded clips. */
+  private startStream(): StreamingTranscriber | null {
+    return this.listeningEngine === "streaming" && this.workspaceId
+      ? StreamingTranscriber.start(this.workspaceId)
+      : null;
   }
 
   /** Adds the workspace to a transcription upload, so the server can check and charge its allowance. */
@@ -994,6 +983,8 @@ class CeceSpeechController {
         let voicedFrames = 0;
         let chunks: Float32Array[] = [];
         let checkingWake = false;
+        // The utterance being streamed, when the workspace streams; null while uploading clips.
+        let wakeStream: StreamingTranscriber | null = null;
 
         proc.onaudioprocess = (ev) => {
           if (
@@ -1040,10 +1031,13 @@ class CeceSpeechController {
               capturing = true;
               clipStartedAt = now;
               lastVoiceAt = now;
+              voicedFrames = voicedCount;
               peakRms = windowPeakRms;
               chunks = preRoll.slice();
               preRoll = [];
               recentRms = [];
+              wakeStream = this.startStream();
+              wakeStream?.push(chunks, ctx.sampleRate);
             } else if (rms <= speechThreshold) {
               noiseFloor = Math.min(
                 0.05,
@@ -1054,6 +1048,7 @@ class CeceSpeechController {
           }
 
           chunks.push(frameCopy);
+          wakeStream?.push([frameCopy], ctx.sampleRate);
           peakRms = Math.max(peakRms, rms);
           if (rms > Math.max(0.013, speechThreshold * 0.7)) {
             lastVoiceAt = now;
@@ -1068,6 +1063,8 @@ class CeceSpeechController {
             const capturedChunks = chunks;
             const clipPeak = peakRms;
             const clipVoicedFrames = voicedFrames;
+            const clipStream = wakeStream;
+            wakeStream = null;
             capturing = false;
             peakRms = 0;
             voicedFrames = 0;
@@ -1077,26 +1074,33 @@ class CeceSpeechController {
 
             // A knock, a cough or a door is short; "Hey Cece" is at least ~0.4 s of voice. Those
             // clips could never wake her and would only use up listening time.
-            if (capturedChunks.length < 6 || clipPeak < 0.018 || clipVoicedFrames < 9) return;
+            if (capturedChunks.length < 6 || clipPeak < 0.018 || clipVoicedFrames < 9) {
+              clipStream?.cancel();
+              return;
+            }
             checkingWake = true;
-            const pcm16 = downsampleTo16kPcm(capturedChunks, ctx.sampleRate);
-            const wav = encode16kWavBlob(pcm16);
+
+            /** The clip's text by upload: the standard engine, and streaming's fallback. */
+            const uploadClip = async (): Promise<string> => {
+              const fd = new FormData();
+              fd.append("file", encode16kWavBlob(downsampleTo16kPcm(capturedChunks, ctx.sampleRate)), "wake.wav");
+              const res = await fetch("/api/cece/transcribe", {
+                method: "POST",
+                body: this.withWorkspace(fd),
+                // A cold server start plus transcription can pass 6 s; giving up then dropped
+                // a correctly heard "Hey Cece" without a word.
+                signal: AbortSignal.timeout(15000),
+              });
+              if (!res.ok) return "";
+              const data = (await res.json()) as { text?: string };
+              return data.text ?? "";
+            };
 
             void (async () => {
               try {
-                const fd = new FormData();
-                fd.append("file", wav, "wake.wav");
-                const res = await fetch("/api/cece/transcribe", {
-                  method: "POST",
-                  body: this.withWorkspace(fd),
-                  // A cold server start plus transcription can pass 6 s; giving up then dropped
-                  // a correctly heard "Hey Cece" without a word.
-                  signal: AbortSignal.timeout(15000),
-                });
-                if (!res.ok || !this.wakeVadActive) return;
-                const data = (await res.json()) as { text?: string };
-                const transcript = (data.text ?? "").trim();
-                if (!transcript) return;
+                const streamed = clipStream ? await clipStream.finish() : null;
+                const transcript = (streamed ?? (await uploadClip())).trim();
+                if (!this.wakeVadActive || !transcript) return;
                 const parsed = parseWakeUtterance(transcript);
                 if (parsed.matched && this.wakeVadActive) {
                   this.wakeCallbacks?.onWakeInterim?.();
@@ -1285,6 +1289,9 @@ class CeceSpeechController {
     let inFlightInterim: Promise<string> | null = null;
     let inFlightSnapshotEndIndex = 0;
     let sampleRate = 48000;
+    // The utterance being streamed, when the workspace streams. Its partial text replaces the
+    // uploaded caption snapshots, and its final text replaces the final upload.
+    let liveStream: StreamingTranscriber | null = null;
 
     const uploadWav = async (slice: Float32Array[]): Promise<{
       text: string;
@@ -1316,14 +1323,32 @@ class CeceSpeechController {
       this.isCommandListening = false;
 
       if (cancelled) {
+        liveStream?.cancel();
         endSession();
         return;
       }
 
       if (!heardSpeech || finalChunks.length < 2) {
+        liveStream?.cancel();
         options.onSilenceTimeout?.();
         endSession();
         return;
+      }
+
+      if (liveStream) {
+        const streamed = await liveStream.finish();
+        // Null means streaming failed: fall through to the upload below, so nothing is lost.
+        if (streamed !== null) {
+          const cleaned = normalizeCeceTranscript(streamed);
+          if (cleaned) {
+            const parsed = parseWakeUtterance(cleaned);
+            options.onFinal(parsed.matched && parsed.commandAfterWake ? parsed.commandAfterWake : cleaned);
+          } else {
+            options.onSilenceTimeout?.();
+          }
+          endSession();
+          return;
+        }
       }
 
       // If an interim snapshot ALREADY captured all voiced frames, reuse it for 0ms extra wait!
@@ -1476,6 +1501,15 @@ class CeceSpeechController {
               lastInterimSentAt = now;
               chunks.push(...preRoll);
               preRoll = [];
+              liveStream = this.startStream();
+              if (liveStream) {
+                liveStream.onPartial = (text) => {
+                  if (finished) return;
+                  lastInterimText = normalizeCeceTranscript(text);
+                  options.onInterim?.(lastInterimText);
+                };
+                liveStream.push(chunks, sampleRate);
+              }
               recentRms = [];
               lastVoiceChunkIndex = chunks.length;
             } else if (rms <= speechThreshold) {
@@ -1486,6 +1520,7 @@ class CeceSpeechController {
             }
           } else {
             chunks.push(frameCopy);
+            liveStream?.push([frameCopy], sampleRate);
             if (rms > Math.max(0.013, speechThreshold * 0.7)) {
               lastVoiceAt = now;
               lastVoiceChunkIndex = chunks.length;
@@ -1496,6 +1531,7 @@ class CeceSpeechController {
           // are spaced out: every one is a full transcription, billed and waited on like the last.
           if (
             heardSpeech &&
+            !liveStream &&
             !inFlightInterim &&
             chunks.length >= 12 &&
             now - lastInterimSentAt >= 1800 &&

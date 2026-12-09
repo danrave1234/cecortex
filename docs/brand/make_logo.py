@@ -50,18 +50,20 @@ def glass(rim_width: float = 1.8, highlight: bool = True) -> str:
     )
 
 
-def dots(rows: list[str], lit_scale: float, show_dim: bool, glow: bool, fill: str = LIT) -> str:
+def dots(
+    rows: list[str], lit_scale: float, show_dim: bool, glow: bool, fill: str = LIT, spread: float = SPREAD
+) -> str:
     n = len(rows)
     cell = 2 / (n - 1)
-    lit_r = SPREAD * cell * 0.3 * lit_scale
-    dim_r = SPREAD * cell * 0.3 * 0.45
+    lit_r = spread * cell * 0.3 * lit_scale
+    dim_r = spread * cell * 0.3 * 0.45
     dim_dots, lit_dots = "", ""
     for r, row in enumerate(rows):
         for c, mark in enumerate(row):
             u, v = -1 + c * cell, -1 + r * cell
             if (u * u + v * v) ** 0.5 > 1.12:  # the corners fall outside the round display
                 continue
-            x, y = CX + u * SPREAD, CY + v * SPREAD
+            x, y = CX + u * spread, CY + v * spread
             if mark == "#":
                 lit_dots += f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{lit_r:.2f}"/>'
             elif show_dim:
@@ -81,9 +83,13 @@ def svg(body: str, view: str = "0 0 120 120", size: int = 120) -> str:
 # The full logo: glass, highlight, the unlit dots and the glowing wink. For 64 px and up.
 MARK = glass() + dots(TALL_EYE_7, lit_scale=1.0, show_dim=True, glow=True)
 
-# The same wink for 16 to 48 px: fewer, larger dots and no glow or unlit dots, which turn to
-# grey mush at that size. The glass and rim stay so it is still recognisably the same disc.
-MARK_SMALL = glass(rim_width=3.2, highlight=False) + dots(TALL_EYE_5, lit_scale=1.35, show_dim=False, glow=False)
+# The same wink for 16 to 48 px, such as a browser tab: fewer dots, spread wider and drawn so
+# large that neighbours touch, so the eyes read as a tall bar and a flat bar rather than specks.
+# No glow or unlit dots, which turn to grey mush at that size. The glass and rim stay so it is
+# still recognisably the same disc, and the file is cropped to the disc so it fills the tab.
+MARK_SMALL = glass(rim_width=4.0, highlight=False) + dots(
+    TALL_EYE_5, lit_scale=1.7, show_dim=False, glow=False, spread=R * 0.72
+)
 
 # One colour, no glass: for Android's themed icons, print and anywhere only a silhouette works.
 MONO = (
@@ -100,7 +106,7 @@ def on_black_square(body: str, scale: float) -> str:
 
 FILES = {
     "cecortex-logo.svg": svg(MARK),
-    "cecortex-logo-small.svg": svg(MARK_SMALL),
+    "cecortex-logo-small.svg": svg(MARK_SMALL, view=f"{CX - R} {CY - R} {2 * R} {2 * R}"),
     "cecortex-logo-mono.svg": svg(MONO),
     # iOS, the web app manifest's maskable icon and apple-touch-icon: the platform rounds the corners.
     "cecortex-app-icon.svg": svg(on_black_square(MARK, 0.78)),

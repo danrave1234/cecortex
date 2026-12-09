@@ -23,7 +23,9 @@ export default async function LiveAssistantPage() {
   if (!workspace) redirect("/app/setup");
 
   const usage = await readWorkspaceUsage(workspace.tenant.id);
-  if (usage?.allowance.locked) {
+  // Admins are never limited, so they never see the paywall or a trial counter.
+  const admin = isAdminEmail(user.email);
+  if (usage?.allowance.locked && !admin) {
     return (
       <Paywall
         email={user.email}
@@ -44,7 +46,7 @@ export default async function LiveAssistantPage() {
       initialView="focus"
       viewer={{ fullName: user.fullName, email: user.email, isAdmin: isAdminEmail(user.email) }}
       plan={
-        usage
+        usage && !admin
           ? {
               trial: usage.limits.period === "trial",
               repliesLeft: usage.allowance.modelRepliesLeft,

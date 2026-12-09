@@ -97,6 +97,7 @@ interface WorkspaceSettingsState {
     chatModel: string | null;
     businessProfile: string;
     assistantPurpose: string;
+    listeningEngine: "standard" | "streaming";
   };
   userRole: string;
   canChangeModel: boolean;
@@ -109,6 +110,7 @@ type WorkspaceSettingsPatch = {
   businessProfile?: string;
   assistantPurpose?: string;
   userRole?: string;
+  listeningEngine?: "standard" | "streaming";
 };
 
 interface EphemeralBanner {
@@ -207,6 +209,10 @@ export function WorkspaceFoundationConsole({
   const [leads, setLeads] = useState<BuyerLead[]>([]);
   const [activeLeadId, setActiveLeadId] = useState<BuyerId>("");
   const [workspaceSettings, setWorkspaceSettings] = useState<WorkspaceSettingsState | null>(null);
+  const listeningEngine = workspaceSettings?.settings.listeningEngine ?? "standard";
+  useEffect(() => {
+    ceceSpeech.setListeningEngine(listeningEngine);
+  }, [listeningEngine]);
 
   const [agentState, setAgentState] = useState<AgentState>(null);
   const [lookId, setLookId] = useState<LookId>(DEFAULT_LOOK);
@@ -1976,6 +1982,27 @@ ${draft.body}` : draft.body;
                       <p className="memory-drawer-note">
                         Your choice is saved for this workspace. When a plan&apos;s voice allowance is used up,
                         Cece speaks with the free standard voice.
+                      </p>
+                    </div>
+
+                    <div className="drawer-group">
+                      <span className="drawer-label">Listening</span>
+                      <div className="segmented">
+                        {(["standard", "streaming"] as const).map((engine) => (
+                          <button
+                            key={engine}
+                            type="button"
+                            data-active={listeningEngine === engine}
+                            onClick={() => void saveWorkspacePatch({ listeningEngine: engine })}
+                          >
+                            {engine === "standard" ? "Standard" : "Streaming"}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="memory-drawer-note">
+                        {listeningEngine === "streaming"
+                          ? "Your words are sent to ElevenLabs while you talk, so Cece has them the moment you stop. If streaming fails, she uses Standard."
+                          : "A short clip is sent after you stop talking. Choose Streaming for faster replies."}
                       </p>
                     </div>
 

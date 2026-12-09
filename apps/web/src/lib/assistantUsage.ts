@@ -10,6 +10,7 @@ import {
   type PlanTier,
 } from "@cecortex/domain";
 import { NextResponse } from "next/server";
+import { isAdminEmail } from "./admin/access";
 import type { CeceAccess, CeceWorkspaceIdentity } from "./ceceAccess";
 import { createAdminClient } from "./supabase/server";
 
@@ -111,6 +112,9 @@ export async function loadAssistantAllowance(
   workspace: CeceWorkspaceIdentity | null,
   access: GrantedAccess,
 ): Promise<AssistantAllowance> {
+  // CeCortex admins run the service: no trial, paywall or daily limit applies to them. Their
+  // use is still recorded in the workspace's ledger, so its cost stays visible.
+  if (isAdminEmail(access.user.email)) return UNLIMITED_ALLOWANCE;
   if (!isMemberWorkspace(workspace)) {
     return access.localDevelopment ? UNLIMITED_ALLOWANCE : FREE_ONLY_ALLOWANCE;
   }
