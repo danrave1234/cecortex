@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CeceClientAction, DraftKind } from "../lib/ceceActions";
 import { CheckIcon, CloseIcon } from "./icons";
 
@@ -399,6 +399,52 @@ export function ActionCardContent({
   );
 }
 
+/** How long the "done" moment plays before the card shrinks to one line. */
+const DONE_MOMENT_MS = 1700;
+
+/** True once the person's approval went through: the event is on the calendar, the draft is in Gmail. */
+function isDone(card: ActionCard): boolean {
+  return (card.kind === "event" && card.calendar.state === "saved") || (card.kind === "draft" && card.gmail?.state === "saved");
+}
+
+function doneLabel(card: ActionCard): string {
+  return card.kind === "event" ? "Added to Calendar" : card.kind === "draft" ? "Saved to Gmail drafts" : "Done";
+}
+
+function doneLink(card: ActionCard): string | null {
+  if (card.kind === "event") return card.calendar.link ?? null;
+  if (card.kind === "draft") return card.gmail?.link ?? "https://mail.google.com/mail/u/0/#drafts";
+  return null;
+}
+
+/**
+ * The moment an approval goes through, drawn over the card: an envelope flies off for an email,
+ * a calendar page drops in for an event, then a tick draws and the words rise into view.
+ */
+function DoneMoment({ card }: { card: ActionCard }) {
+  const email = card.kind === "draft";
+  return (
+    <div className="done-moment" data-kind={email ? "email" : "event"} role="status">
+      <svg className="done-moment-art" viewBox="0 0 64 64" aria-hidden="true">
+        {email ? (
+          <g className="done-moment-envelope">
+            <rect x="12" y="20" width="40" height="26" rx="4" />
+            <path d="M13 22 L32 35 L51 22" />
+          </g>
+        ) : (
+          <g className="done-moment-calendar">
+            <rect x="14" y="16" width="36" height="34" rx="5" />
+            <path d="M14 26 H50 M23 12 V20 M41 12 V20" />
+          </g>
+        )}
+        <circle className="done-moment-ring" cx="32" cy="32" r="22" />
+        <path className="done-moment-tick" d="M22 33 L29 40 L43 25" />
+      </svg>
+      <span className="done-moment-label">{email ? "Saved to your Gmail drafts" : "Added to your calendar"}</span>
+    </div>
+  );
+}
+
 /** How many cards a column shows before the rest fold away. */
 const VISIBLE_PER_COLUMN = 3;
 
@@ -424,17 +470,45 @@ export function ActionCardColumn({
   const newestFirst = [...cards].sort((a, b) => b.at - a.at);
   const shown = showAll ? newestFirst : newestFirst.slice(0, VISIBLE_PER_COLUMN);
   const hidden = newestFirst.length - shown.length;
-  // One card is open at a time, so the column fits the screen: the newest, until another is picked.
-  // The others fold to their title, like a stack.
+
+  // A card the person approved plays its "done" moment, then shrinks to one line.
+  const [celebrating, setCelebrating] = useState<Set<string>>(() => new Set());
+  const [compact, setCompact] = useState<Set<string>>(() => new Set(cards.filter(isDone).map((c) => c.id)));
+  const seenDone = useRef<Set<string>>(new Set(cards.filter(isDone).map((c) => c.id)));
+
+  // One card is open at a time, so the column fits the screen: the newest one still waiting on
+  // the person, until another is picked. The others fold to their title, like a stack.
+  const pendingId = (skip?: string) => newestFirst.find((c) => c.id !== skip && isDeliverable(c) && !isDone(c))?.id ?? null;
+  const newestPending = pendingId();
+  const [openId, setOpenId] = useState<string | null>(newestPending);
   const newestId = newestFirst[0]?.id ?? null;
-  const [openId, setOpenId] = useState<string | null>(newestId);
-  useEffect(() => setOpenId(newestId), [newestId]);
-  const openCard = shown.some((c) => c.id === openId) ? openId : newestId;
+  useEffect(() => setOpenId(newestPending ?? newestId), [newestId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    for (const card of cards) {
+      if (!isDone(card) || seenDone.current.has(card.id)) continue;
+      seenDone.current.add(card.id);
+      setCelebrating((prev) => new Set(prev).add(card.id));
+      window.setTimeout(() => {
+        setCelebrating((prev) => {
+          const next = new Set(prev);
+          next.delete(card.id);
+          return next;
+        });
+        setCompact((prev) => new Set(prev).add(card.id));
+        // The next card still waiting on the person opens by itself.
+        setOpenId((current) => (current === card.id ? pendingId(card.id) : current));
+      }, DONE_MOMENT_MS);
+    }
+  }, [cards]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openCard = shown.some((c) => c.id === openId) ? openId : (newestPending ?? newestId);
   return (
     <div className={`action-cards action-cards-${side}`} aria-label={side === "right" ? "What Cece made" : "What Cece did"}>
       <AnimatePresence initial={false} mode="popLayout">
         {shown.map((card) => {
-          const folded = card.id !== openCard && isDeliverable(card);
+          const done = compact.has(card.id) && !celebrating.has(card.id);
+          const folded = !done && card.id !== openCard && isDeliverable(card);
           return (
           <motion.article
             key={card.id}
@@ -442,6 +516,7 @@ export function ActionCardColumn({
             className="action-card"
             data-kind={card.kind}
             data-folded={folded ? "true" : undefined}
+            data-done={done ? "true" : celebrating.has(card.id) ? "moment" : undefined}
             data-ok={
               card.kind === "page"
                 ? String(card.ok)
@@ -456,27 +531,49 @@ export function ActionCardColumn({
             exit={{ opacity: 0, x: side === "right" ? 16 : -16, scale: 0.98 }}
             transition={{ type: "spring", stiffness: 320, damping: 30 }}
           >
-            <header className="action-card-head">
-              <span className="action-card-label">
-                {card.kind === "note" && card.saved ? <CheckIcon size={12} /> : null}
-                {cardLabel(card)}
-              </span>
-              <button
-                type="button"
-                className="action-card-close"
-                aria-label="Dismiss card"
-                onClick={() => onDismiss(card.id)}
-              >
-                <CloseIcon size={12} />
-              </button>
-            </header>
-            {folded ? (
-              <button type="button" className="action-card-unfold" onClick={() => setOpenId(card.id)}>
-                {cardTitle(card)}
-              </button>
+            {done ? (
+              <div className="action-card-doneline">
+                <span className="action-card-donecheck" aria-hidden="true">
+                  <CheckIcon size={12} />
+                </span>
+                <span className="action-card-donetext">
+                  <b>{doneLabel(card)}</b> · {cardTitle(card)}
+                </span>
+                {doneLink(card) ? (
+                  <a className="action-card-donelink" href={doneLink(card)!} target="_blank" rel="noopener noreferrer" aria-label="Open it">
+                    ↗
+                  </a>
+                ) : null}
+                <button type="button" className="action-card-close" aria-label="Dismiss card" onClick={() => onDismiss(card.id)}>
+                  <CloseIcon size={12} />
+                </button>
+              </div>
             ) : (
-              <ActionCardContent card={card} assistantName={assistantName} onExpand={onExpand} onOpenNotes={onOpenNotes} google={google} />
+              <>
+                <header className="action-card-head">
+                  <span className="action-card-label">
+                    {card.kind === "note" && card.saved ? <CheckIcon size={12} /> : null}
+                    {cardLabel(card)}
+                  </span>
+                  <button
+                    type="button"
+                    className="action-card-close"
+                    aria-label="Dismiss card"
+                    onClick={() => onDismiss(card.id)}
+                  >
+                    <CloseIcon size={12} />
+                  </button>
+                </header>
+                {folded ? (
+                  <button type="button" className="action-card-unfold" onClick={() => setOpenId(card.id)}>
+                    {cardTitle(card)}
+                  </button>
+                ) : (
+                  <ActionCardContent card={card} assistantName={assistantName} onExpand={onExpand} onOpenNotes={onOpenNotes} google={google} />
+                )}
+              </>
             )}
+            {celebrating.has(card.id) ? <DoneMoment card={card} /> : null}
           </motion.article>
           );
         })}
