@@ -66,6 +66,12 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    // Calls from Cece ring through Firebase Cloud Messaging. Without google-services.json the app
+    // builds and runs as before and reports that it cannot ring.
+    implementation platform("com.google.firebase:firebase-bom:$firebaseBomVersion")
+    implementation "com.google.firebase:firebase-messaging"
+    // Google and Facebook sign-ins open in a Custom Tab, since both refuse app web views.
+    implementation "androidx.browser:browser:$androidxBrowserVersion"
     testImplementation "junit:junit:$junitVersion"
     // Android's own org.json is a stub on the JVM; the real one lets UpdateManifest be unit tested.
     testImplementation "org.json:json:20260814"

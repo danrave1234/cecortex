@@ -7,6 +7,7 @@ import {
   consumeEventQueueBatch,
   runScheduledHealthAndRetrySweep,
   type EventQueueMessage,
+  type RingMemberForEvent,
 } from "./event-processor.js";
 
 export interface WorkerRuntimeEnv extends Env {
@@ -20,6 +21,26 @@ export interface WorkerRuntimeEnv extends Env {
   FACEBOOK_APP_SECRET?: string;
   FACEBOOK_WEBHOOK_VERIFY_TOKEN?: string;
   CUSTOM_WEBHOOK_SECRET?: string;
+  /** The web app's origin, e.g. https://cecortex.vercel.app, which rings phones for urgent events. */
+  CECORTEX_WEB_URL?: string;
+  /** Shared with the web app; at least 32 characters. */
+  CECORTEX_CALLS_SECRET?: string;
+}
+
+/** Calls from Cece ring through the web app, which holds the push keys. Off until both values are set. */
+function buildRingMember(env: WorkerRuntimeEnv): RingMemberForEvent | undefined {
+  const base = (env.CECORTEX_WEB_URL ?? "").trim().replace(/\/+$/, "");
+  const secret = (env.CECORTEX_CALLS_SECRET ?? "").trim();
+  if (!base.startsWith("https://") || secret.length < 32) return undefined;
+  return async (input) => {
+    const res = await fetch(`${base}/api/calls/event`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${secret}` },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw new Error(`The web app did not ring (status ${res.status}).`);
+  };
 }
 
 function buildRuntimeDeps(env: WorkerRuntimeEnv) {
@@ -109,6 +130,7 @@ export default {
     await consumeEventQueueBatch(batch.messages, {
       repository: deps.repository,
       modelRouter: deps.modelRouter,
+      ringMember: buildRingMember(env),
     });
   },
 

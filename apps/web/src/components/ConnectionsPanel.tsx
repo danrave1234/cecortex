@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
+import { connectInSystemBrowser, isNativeApp } from "../lib/nativeShell";
 
 interface AutoActions {
   sendEmail: boolean;
@@ -133,6 +134,21 @@ export function ConnectionsPanel({
   const facebook = state?.facebook;
   const fb = facebook?.status;
 
+  // In the phone app the sign-in opens in the system browser, because Google and Facebook refuse app web views.
+  const connectFromApp = (event: MouseEvent<HTMLAnchorElement>, provider: "google" | "facebook") => {
+    if (!isNativeApp()) return;
+    event.preventDefault();
+    const href = event.currentTarget.href;
+    setError(null);
+    setBusy(provider);
+    void connectInSystemBrowser(provider, tenantSlug)
+      .then((handled) => {
+        if (!handled) window.location.assign(href);
+      })
+      .catch(() => setError("The sign-in could not be opened. Try again."))
+      .finally(() => setBusy(null));
+  };
+
   const disconnect = async (provider: "google" | "facebook") => {
     setBusy(provider);
     setError(null);
@@ -199,6 +215,7 @@ export function ConnectionsPanel({
                 <a
                   className="drawer-primary-btn draft-open"
                   href={`/api/connections/google/start?tenantId=${encodeURIComponent(tenantSlug)}`}
+                  onClick={(e) => connectFromApp(e, "google")}
                 >
                   {status?.connected ? "Connect again" : "Connect Google"}
                 </a>
@@ -247,6 +264,7 @@ export function ConnectionsPanel({
                 <a
                   className="drawer-primary-btn draft-open"
                   href={`/api/connections/facebook/start?tenantId=${encodeURIComponent(tenantSlug)}`}
+                  onClick={(e) => connectFromApp(e, "facebook")}
                 >
                   {fb?.connected ? "Connect again" : "Connect Facebook Page"}
                 </a>

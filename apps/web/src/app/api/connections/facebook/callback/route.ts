@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { completeFacebookConnection, facebookConfig } from "../../../../../lib/connections/facebook";
+import { handBackToApp } from "../../../../../lib/connections/appReturn";
 import { cookieValue, FACEBOOK_COOKIE, facebookRedirectUri } from "../../../../../lib/connections/routes";
 import { getSessionUser } from "../../../../../lib/session";
 import { findMemberWorkspace } from "../../../../../lib/userWorkspaces";
@@ -18,6 +19,9 @@ function back(request: Request, outcome: string): NextResponse {
  * by the state in the HttpOnly cookie set at the start, and to the person by their own session.
  */
 export async function GET(request: Request) {
+  // Started in the phone app and answered in the system browser: pass the answer back to the app.
+  const toApp = handBackToApp(request, "facebook", FACEBOOK_COOKIE);
+  if (toApp) return toApp;
   const url = new URL(request.url);
   if (url.searchParams.get("error")) return back(request, "facebook_declined");
 

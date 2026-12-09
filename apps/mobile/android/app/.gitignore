@@ -1,2 +1,5 @@
 /build/*
 !/build/.npmkeep
+
+# Firebase config for calls from Cece. Kept out of git; CI writes it from a secret.
+google-services.json
