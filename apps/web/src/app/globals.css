@@ -85,6 +85,39 @@ input:focus-visible {
   background: var(--canvas);
 }
 
+/* Scroll bars inside the app: slim, rounded and in the surface's own colours, instead of the
+   browser's white block. Firefox uses the two standard properties; Chrome, Edge and Safari the
+   ::-webkit rules. */
+.voice-stage,
+.voice-stage * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.voice-stage ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.voice-stage ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.voice-stage ::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+}
+
+.voice-stage ::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-tertiary);
+}
+
+.voice-stage ::-webkit-scrollbar-button,
+.voice-stage ::-webkit-scrollbar-corner {
+  display: none;
+  background: transparent;
+}
+
 /* Top Bar */
 .voice-topbar {
   width: 100%;
