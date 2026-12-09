@@ -26,7 +26,7 @@ const COST_PER_1K: Record<LabCandidate["provider"], string> = {
   voicebox: "Free (local)",
 };
 
-const DEFAULT_LINE = "Good morning. Carlo would like to view the Oakwood three-bedroom at two. Shall I confirm it?";
+const DEFAULT_LINE = "Good morning. One message is waiting for you. Shall I read it?";
 
 export function VoiceLab({ candidates }: { candidates: LabCandidate[] }) {
   const [line, setLine] = useState(DEFAULT_LINE);

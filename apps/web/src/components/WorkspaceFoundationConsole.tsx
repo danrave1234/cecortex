@@ -183,8 +183,11 @@ export function WorkspaceFoundationConsole({
   const initialFirstName =
     initialWorkspaces[0]?.members[0]?.profile.fullName.split(" ")[0] ?? "Maria";
 
+  // A signed-in workspace starts with no inquiries: until a real channel is connected there
+  // is nothing waiting, and sample customers would be read to Cece as if they were real.
+  // Only the public demo, which has no viewer, shows sample inquiries.
   const [leads, setLeads] = useState<BuyerLead[]>(() =>
-    createInitialLeads(initialFirstName),
+    viewer ? [] : createInitialLeads(initialFirstName),
   );
   const [activeLeadId, setActiveLeadId] = useState<BuyerId>("carlo");
 
@@ -250,7 +253,7 @@ export function WorkspaceFoundationConsole({
   );
 
   const activeLead = useMemo(
-    () => leads.find((l) => l.id === activeLeadId) ?? leads[0]!,
+    (): BuyerLead | undefined => leads.find((l) => l.id === activeLeadId) ?? leads[0],
     [leads, activeLeadId],
   );
 
@@ -672,12 +675,12 @@ export function WorkspaceFoundationConsole({
               const target =
                 stateRef.current.leads.find((l) => l.id === targetId) ??
                 stateRef.current.leads[0];
+              // Nothing to ring about: never stage a call from a customer who does not exist.
+              if (!target) break;
               ceceSpeech.playRingChime(stateRef.current.muted);
               setAgentState("ringing");
               setStatusCue("Incoming call");
-              if (target) {
-                setCaption(`${target.property} · ${target.buyerName}`);
-              }
+              setCaption(`${target.property} · ${target.buyerName}`);
             } else if (action.operation === "answer") {
               ceceSpeech.playConnectChime(stateRef.current.muted);
               showBanner(
@@ -897,7 +900,7 @@ export function WorkspaceFoundationConsole({
               surface: stateRef.current.surface,
               viewMode: stateRef.current.viewMode,
               orbState: stateRef.current.agentState ?? "idle",
-              activeLeadId: stateRef.current.activeLeadId,
+              activeLeadId: stateRef.current.leads.length > 0 ? stateRef.current.activeLeadId : "",
               leads: stateRef.current.leads.map((l) => ({
                 id: l.id,
                 buyerName: l.buyerName,
@@ -1114,7 +1117,7 @@ export function WorkspaceFoundationConsole({
   const handleOrbOrMicTap = useCallback(() => {
     ceceSpeech.unlockAudio();
 
-    if (agentState === "ringing") {
+    if (agentState === "ringing" && activeLead) {
       setInConversation(true);
       executeActions([
         { type: "call_action", operation: "answer", buyerId: activeLead.id },
@@ -1138,17 +1141,24 @@ export function WorkspaceFoundationConsole({
 
   const handleDeclineCall = useCallback(() => {
     ceceSpeech.stop();
-    executeActions([
-      { type: "call_action", operation: "decline", buyerId: activeLead.id },
-    ]);
+    if (activeLead) {
+      executeActions([
+        { type: "call_action", operation: "decline", buyerId: activeLead.id },
+      ]);
+    } else {
+      setAgentState(null);
+    }
     setStatusCue(`Say "Hey Cece"`);
     setCaption("Saved for when you're ready");
-  }, [activeLead.id, executeActions]);
+  }, [activeLead, executeActions]);
 
   const handleRingIncomingCall = useCallback(() => {
     ceceSpeech.unlockAudio();
-    const nextWaiting =
-      leads.find((l) => l.status !== "approved") ?? leads[0]!;
+    const nextWaiting = leads.find((l) => l.status !== "approved") ?? leads[0];
+    if (!nextWaiting) {
+      setCaption("No inquiries yet. A call rings when one comes in.");
+      return;
+    }
     executeActions([
       { type: "call_action", operation: "ring", buyerId: nextWaiting.id },
     ]);
@@ -1279,7 +1289,7 @@ export function WorkspaceFoundationConsole({
 
   const ephemeralLead =
     ephemeral?.kind === "lead"
-      ? leads.find((l) => l.id === ephemeral.leadId) ?? activeLead
+      ? leads.find((l) => l.id === ephemeral.leadId) ?? activeLead ?? null
       : null;
 
   const renderCoreAssistant = (compactMobile: boolean) => (
@@ -1351,7 +1361,7 @@ export function WorkspaceFoundationConsole({
       {/* Ephemeral Call Controls OR Contextual Action / Lead Pill */}
       <div className="cece-ephemeral-slot">
         <AnimatePresence mode="wait">
-          {agentState === "ringing" ? (
+          {agentState === "ringing" && activeLead ? (
             <motion.div
               key="ringing-dock"
               className="cece-call-dock"
@@ -1498,10 +1508,6 @@ export function WorkspaceFoundationConsole({
 
           {viewer ? (
             <>
-              {/* The inquiries below are samples until a real channel is connected; the workspace, its members and its memory are real. */}
-              <span className="home-back-pill" title="Sample inquiries for testing. Your workspace and its memory are your own.">
-                Sample inquiries
-              </span>
               {plan?.trial && repliesLeft !== null ? (
                 <span
                   className="home-back-pill trial-pill"
