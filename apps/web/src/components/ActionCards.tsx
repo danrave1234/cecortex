@@ -27,7 +27,7 @@ export type ActionCard = { id: string; at: number } & (
       description?: string;
       calendar: GoogleSave;
     }
-  | { kind: "tool"; tool: "calendar" | "gmail" | "other"; label: string; detail?: string; failed?: boolean }
+  | { kind: "tool"; tool: "calendar" | "gmail" | "facebook" | "other"; label: string; detail?: string; failed?: boolean }
   | { kind: "answer"; title: string; body: string }
   | { kind: "note"; title: string; body: string; saved: boolean }
   | { kind: "page"; url: string; ok: boolean; title?: string; reason?: string }
@@ -122,7 +122,13 @@ function cardLabel(card: ActionCard): string {
     case "event":
       return card.calendar.state === "saved" ? "Added to Google Calendar" : "Event to add";
     case "tool":
-      return card.tool === "calendar" ? "Google Calendar" : card.tool === "gmail" ? "Gmail" : "Tool";
+      return card.tool === "calendar"
+        ? "Google Calendar"
+        : card.tool === "gmail"
+          ? "Gmail"
+          : card.tool === "facebook"
+            ? "Facebook Page"
+            : "Connections";
   }
 }
 

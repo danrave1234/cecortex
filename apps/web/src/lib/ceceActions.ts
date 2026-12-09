@@ -60,7 +60,7 @@ export type CeceClientAction =
   | {
       /** Made by the server: a tool she used during the turn, such as reading the calendar. */
       type: "used_tool";
-      tool: "calendar" | "gmail" | "other";
+      tool: "calendar" | "gmail" | "facebook" | "other";
       label: string;
       detail?: string;
       failed?: boolean;

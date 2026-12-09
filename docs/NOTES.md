@@ -467,3 +467,23 @@ Not done:
   `INTEGRATIONS_ENCRYPTION_KEY` (32 random bytes, base64) and `OPENAI_PRIVATE_API_KEY`. Also
   enable the Calendar and Gmail APIs in the Google Cloud project, and add the callback URLs to the
   OAuth client.
+
+## Facebook Page connection (2026-12-10)
+
+- People connect their Pages from **Connections** through Facebook Login
+  (`/api/connections/facebook/start`, then `/callback`), on Graph API `v25.0`. The scopes are
+  read-only: `pages_show_list`, `pages_read_engagement`, `pages_read_user_content` and
+  `read_insights`. The long-lived user token and each Page token are sealed in
+  `user_connections` (`provider = 'facebook'`, Pages in `metadata.pages`), and every call sends an
+  `appsecret_proof`. Disconnecting deletes the app's permissions on Facebook as well.
+- Tools: `page_posts` lists recent posts with their reactions, comments and shares, plus views
+  for the five most engaged. `page_post` reads one post with its top comments. Views use Meta's
+  newer `post_media_view` and `post_total_media_view_unique`; the old `post_impressions*`
+  metrics were removed in 2026. When Meta reports no views, they show as null instead of failing.
+  As with Google, turns use `OPENAI_PRIVATE_API_KEY`, and open/search/copy actions are dropped
+  after Page content is read.
+- Setup: Vercel needs `FACEBOOK_APP_ID` (1955477088772296) and `FACEBOOK_APP_SECRET`. The Meta app
+  needs the Pages use case with those permissions, and
+  `https://cecortex.vercel.app/api/connections/facebook/callback` as a valid OAuth redirect URI.
+  While the app is unpublished, only people with a role on the app can connect. Everyone else
+  needs App Review and business verification first.

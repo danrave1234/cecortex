@@ -14,6 +14,8 @@ import type {
   DraftKind,
 } from "../../../../lib/ceceActions";
 import { googleSetupMissing, googleStatus, privateOpenAiKey } from "../../../../lib/connections/google";
+import { facebookSetupMissing, facebookStatus } from "../../../../lib/connections/facebook";
+import { FACEBOOK_TOOLS, isFacebookTool, runFacebookTool } from "../../../../lib/connections/facebookTools";
 import { GOOGLE_TOOLS, MAX_TOOL_ROUNDS, runGoogleTool, type ToolCall } from "../../../../lib/connections/googleTools";
 import { isTimeZone } from "../../../../lib/connections/routes";
 import { readLinkedPages } from "../../../../lib/pageReader";
@@ -768,7 +770,7 @@ export async function POST(request: Request) {
   const cfg = getCeceServerConfig();
   // The person's own time zone, so "tomorrow at three" means their tomorrow.
   const timeZone = isTimeZone(raw.timeZone) ? raw.timeZone : "Asia/Manila";
-  const [memories, allowance, settings, userRole, recentNotes, pages, google] = await Promise.all([
+  const [memories, allowance, settings, userRole, recentNotes, pages, google, facebook] = await Promise.all([
     listClientMemories(tenantId),
     loadAssistantAllowance(workspace, access),
     readWorkspaceSettings(tenantId),
@@ -781,8 +783,14 @@ export async function POST(request: Request) {
     googleSetupMissing().length === 0
       ? googleStatus(access.user.userId, tenantId).catch(() => null)
       : Promise.resolve(null),
+    // Their Facebook Pages, likewise.
+    facebookSetupMissing().length === 0
+      ? facebookStatus(access.user.userId, tenantId).catch(() => null)
+      : Promise.resolve(null),
   ]);
   const googleOn = google?.connected === true && google.status === "active";
+  const facebookOn = facebook?.connected === true && facebook.status === "active" && facebook.pages.length > 0;
+  const connectedTools = [...(googleOn ? GOOGLE_TOOLS : []), ...(facebookOn ? FACEBOOK_TOOLS : [])];
   // Every page she tried shows as a card, read or not, so the user sees what she looked at.
   const pageActions: CeceClientAction[] = pages.map((p) =>
     p.ok
@@ -848,7 +856,7 @@ export async function POST(request: Request) {
     userRole,
     businessProfile: settings.businessProfile,
     assistantPurpose: settings.assistantPurpose,
-  }, { notes: recentNotes, pages, now: localNow(timeZone), google: googleOn ? { email: google?.email ?? null } : null });
+  }, { notes: recentNotes, pages, now: localNow(timeZone), google: googleOn ? { email: google?.email ?? null } : null, facebook: facebookOn ? { pages: facebook!.pages.map((p) => p.name) } : null });
 
   // Stable prefix first so the provider's prompt cache can reuse it across turns.
   const messages = [
@@ -885,7 +893,7 @@ export async function POST(request: Request) {
   };
   // Someone with Google connected may have their calendar or email in this conversation, so every
   // one of their turns goes to the OpenAI project that does not share traffic (see connections/google.ts).
-  const openAiKey = googleOn ? privateOpenAiKey() : cfg.openAiApiKey;
+  const openAiKey = googleOn || facebookOn ? privateOpenAiKey() : cfg.openAiApiKey;
   const toolCards: CeceClientAction[] = [];
   let emailWasRead = false;
   try {
@@ -900,8 +908,8 @@ export async function POST(request: Request) {
     // answers is the reply. The last round offers no tools, so a turn always ends.
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const body: Record<string, unknown> = { ...openAiBody, messages: conversation };
-      if (googleOn && round < MAX_TOOL_ROUNDS) {
-        body.tools = GOOGLE_TOOLS;
+      if (connectedTools.length > 0 && round < MAX_TOOL_ROUNDS) {
+        body.tools = connectedTools;
         // Chat Completions refuses function tools together with a reasoning effort on GPT-5 models.
         if (isReasoningModel) body.reasoning_effort = "none";
       }
@@ -997,7 +1005,9 @@ export async function POST(request: Request) {
         content: content || null,
         tool_calls: ready.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })),
       });
-      const outcomes = await Promise.all(ready.map((c) => runGoogleTool(c, userId, tenantId, timeZone)));
+      const outcomes = await Promise.all(
+        ready.map((c) => (isFacebookTool(c.name) ? runFacebookTool(c, userId, tenantId) : runGoogleTool(c, userId, tenantId, timeZone))),
+      );
       outcomes.forEach((outcome, i) => {
         toolCards.push(outcome.card);
         if (outcome.readEmail) emailWasRead = true;

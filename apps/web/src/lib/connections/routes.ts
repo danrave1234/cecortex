@@ -11,6 +11,24 @@ export function googleRedirectUri(request: Request): string {
 
 export const OAUTH_COOKIE = "cecortex_google_oauth";
 
+/** Where Facebook sends the person back: this machine in development, the public site otherwise. */
+export function facebookRedirectUri(request: Request): string {
+  const host = request.headers.get("host") ?? "";
+  const base = isLocalDevelopment(request) ? `http://${host}` : siteUrl();
+  return `${base}/api/connections/facebook/callback`;
+}
+
+export const FACEBOOK_COOKIE = "cecortex_facebook_oauth";
+
+/** The value of one cookie from a request, or undefined. */
+export function cookieValue(request: Request, name: string): string | undefined {
+  return request.headers
+    .get("cookie")
+    ?.split(/;\s*/)
+    .find((c) => c.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
+}
+
 /** The signed-in caller and the workspace they named, or the response to send instead. */
 export async function callerAndWorkspace(
   request: Request,

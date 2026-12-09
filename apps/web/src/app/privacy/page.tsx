@@ -37,7 +37,7 @@ export default function PrivacyPage() {
           from it. We do not keep the page.
         </li>
         <li>
-          <b>Your Google account, if you connect it:</b> see &ldquo;Google account data&rdquo; below.
+          <b>Your Google account or Facebook Page, if you connect them:</b> see &ldquo;Google account data&rdquo; and &ldquo;Facebook Page data&rdquo; below.
         </li>
         <li>
           <b>Usage:</b> how many replies, seconds of listening and characters of speech your workspace has used, so we
@@ -82,6 +82,28 @@ export default function PrivacyPage() {
         </a>
         , including the Limited Use requirements.
       </p>
+
+      <h2>Facebook Page data</h2>
+      <p>
+        If you connect a Facebook Page in Connections, Cece can read that Page&apos;s posts, their reactions, comments,
+        shares and view counts when you ask how a post did. She cannot post, reply or message on Facebook. We ask Meta
+        for these permissions: list your Pages, read their posts and engagement, read comments on them, and read their
+        insights.
+      </p>
+      <ul>
+        <li>
+          We use Page data only to answer you at the moment you ask. We store the Page&apos;s name and the access token
+          Meta gives us, encrypted; we do not store posts or comments.
+        </li>
+        <li>
+          The parts Cece reads are sent to OpenAI under an account that does not share data with OpenAI for training.
+        </li>
+        <li>
+          You can disconnect at any time in Connections, which also removes our permissions at Facebook, or remove
+          CeCortex in Facebook under Settings, then Business integrations. See the{" "}
+          <Link href="/data-deletion">data deletion page</Link> to have everything deleted.
+        </li>
+      </ul>
 
       <h2>Who processes it for us</h2>
       <ul>

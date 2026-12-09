@@ -492,9 +492,17 @@ export function WorkspaceFoundationConsole({
       google_signed_out: ["Google was not connected", "Sign in again, then connect."],
       google_unavailable: ["Google is not available yet"],
       google_failed: ["Google was not connected", "Something went wrong. Try again from Connections."],
+      facebook_connected: ["Connected your Facebook Page", "Ask how a post did, or why one went viral."],
+      facebook_no_pages: ["Facebook connected, but no Page was shared", "Connect again and choose your Page."],
+      facebook_declined: ["Facebook was not connected", "Access was not allowed."],
+      facebook_expired: ["Facebook was not connected", "That took too long. Try again from Connections."],
+      facebook_signed_out: ["Facebook was not connected", "Sign in again, then connect."],
+      facebook_unavailable: ["Facebook Page is not available yet"],
+      facebook_failed: ["Facebook was not connected", "Something went wrong. Try again from Connections."],
     };
     const [label, detail] = messages[outcome] ?? ["Connections updated"];
-    addCard({ id: newCardId(), at: Date.now(), kind: "tool", tool: "other", label, detail, failed: outcome !== "google_connected" });
+    const ok = outcome === "google_connected" || outcome === "facebook_connected";
+    addCard({ id: newCardId(), at: Date.now(), kind: "tool", tool: outcome.startsWith("facebook") ? "facebook" : "other", label, detail, failed: !ok });
     url.searchParams.delete("connection");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
   }, [addCard]);
@@ -1482,11 +1490,17 @@ export function WorkspaceFoundationConsole({
             type="button"
             className="memory-pill"
             onClick={() => setActiveDrawer("connections")}
-            title="Connect Google so Cece can check your calendar and email"
+            title="Connect Google and your Facebook Page"
           >
             <span>
               Connections
-              {connections?.google.status?.connected && connections.google.status.status === "active" ? " · Google" : ""}
+              {[
+                connections?.google.status?.connected && connections.google.status.status === "active" ? "Google" : "",
+                connections?.facebook?.status?.connected && connections.facebook.status.status === "active" ? "Facebook" : "",
+              ]
+                .filter(Boolean)
+                .map((name) => ` · ${name}`)
+                .join("")}
             </span>
           </button>
           <button
