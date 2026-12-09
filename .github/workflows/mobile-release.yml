@@ -78,7 +78,10 @@ jobs:
 
       - name: Unit tests
         working-directory: apps/mobile/android
-        run: ./gradlew --no-daemon testReleaseUnitTest
+        # Commits made on Windows can drop the executable bit, so it is set here as well.
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon testReleaseUnitTest
 
       - name: Build the signed APK
         working-directory: apps/mobile/android
