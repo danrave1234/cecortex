@@ -60,7 +60,8 @@ interface RawSchemaAction {
     | "memory_action"
     | "show_draft"
     | "show_answer"
-    | "save_note";
+    | "save_note"
+    | "close_cards";
   theme: "daylight" | "evening" | null;
   look: LookId | null;
   palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber" | null;
@@ -93,6 +94,7 @@ interface RawSchemaAction {
   answerBody: string | null;
   noteTitle: string | null;
   noteBody: string | null;
+  closeWhich: "all" | "made" | "did" | null;
 }
 
 function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
@@ -166,6 +168,9 @@ function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
         if (item.noteBody || item.noteTitle) {
           actions.push({ type: "save_note", title: item.noteTitle ?? "", body: item.noteBody ?? "" });
         }
+        break;
+      case "close_cards":
+        actions.push({ type: "close_cards", which: item.closeWhich ?? "all" });
         break;
       case "memory_action":
         if (item.memoryOp) {
@@ -301,6 +306,15 @@ function matchLocalIntent(
   memories: ClientMemoryFact[],
 ): CeceChatTurnResponse | null {
   const lower = message.trim().toLowerCase();
+
+  // "Close those", "clear the screen": tidying the cards beside her needs no model.
+  if (
+    /^(?:hey\s+cece[,\s]+)?(?:please\s+)?(?:close|clear|dismiss|hide)\s+(?:all\s+)?(?:of\s+)?(?:the\s+|those\s+|these\s+|them|it|that|everything|my\s+)?(?:cards?|pop-?\s?ups?|panels?|screen|windows?)?\s*(?:please)?[.!]?$/i.test(
+      message.trim(),
+    )
+  ) {
+    return localTurn("Done.", [{ type: "close_cards", which: "all" }]);
+  }
 
   // "Note this down: call the printer on Friday" works without the model, so it costs nothing.
   const noteMatch = message.match(
@@ -450,6 +464,7 @@ const RESPONSE_JSON_SCHEMA = {
             "answerBody",
             "noteTitle",
             "noteBody",
+            "closeWhich",
           ],
           properties: {
             type: {
@@ -465,6 +480,7 @@ const RESPONSE_JSON_SCHEMA = {
                 "show_draft",
                 "show_answer",
                 "save_note",
+                "close_cards",
               ],
             },
             theme: { type: ["string", "null"], enum: ["daylight", "evening", null] },
@@ -521,6 +537,7 @@ const RESPONSE_JSON_SCHEMA = {
             answerBody: { type: ["string", "null"] },
             noteTitle: { type: ["string", "null"] },
             noteBody: { type: ["string", "null"] },
+            closeWhich: { type: ["string", "null"], enum: ["all", "made", "did", null] },
           },
         },
       },

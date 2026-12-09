@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { CeceClientAction, DraftKind } from "../lib/ceceActions";
 import { CheckIcon, CloseIcon } from "./icons";
 
@@ -87,6 +87,22 @@ function hostOf(url: string): string {
     return new URL(url, "https://x.invalid").hostname.replace(/^www\./, "") || url;
   } catch {
     return url;
+  }
+}
+
+/** A card's one-line title, shown when it is folded. */
+function cardTitle(card: ActionCard): string {
+  switch (card.kind) {
+    case "draft":
+      return card.subject || card.body.split("\n")[0] || "Draft";
+    case "answer":
+    case "note":
+      return card.title || card.body.split("\n")[0] || "Untitled";
+    case "page":
+      return card.title || hostOf(card.url);
+    case "opened":
+    case "activity":
+      return card.label;
   }
 }
 
@@ -263,15 +279,24 @@ export function ActionCardColumn({
   const newestFirst = [...cards].sort((a, b) => b.at - a.at);
   const shown = showAll ? newestFirst : newestFirst.slice(0, VISIBLE_PER_COLUMN);
   const hidden = newestFirst.length - shown.length;
+  // One card is open at a time, so the column fits the screen: the newest, until another is picked.
+  // The others fold to their title, like a stack.
+  const newestId = newestFirst[0]?.id ?? null;
+  const [openId, setOpenId] = useState<string | null>(newestId);
+  useEffect(() => setOpenId(newestId), [newestId]);
+  const openCard = shown.some((c) => c.id === openId) ? openId : newestId;
   return (
     <div className={`action-cards action-cards-${side}`} aria-label={side === "right" ? "What Cece made" : "What Cece did"}>
-      <AnimatePresence initial={false}>
-        {shown.map((card) => (
+      <AnimatePresence initial={false} mode="popLayout">
+        {shown.map((card) => {
+          const folded = card.id !== openCard && isDeliverable(card);
+          return (
           <motion.article
             key={card.id}
             layout
             className="action-card"
             data-kind={card.kind}
+            data-folded={folded ? "true" : undefined}
             data-ok={card.kind === "page" ? String(card.ok) : card.kind === "note" ? String(card.saved) : undefined}
             initial={{ opacity: 0, x: side === "right" ? 24 : -24, scale: 0.98 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
@@ -292,9 +317,16 @@ export function ActionCardColumn({
                 <CloseIcon size={12} />
               </button>
             </header>
-            <ActionCardContent card={card} assistantName={assistantName} onExpand={onExpand} onOpenNotes={onOpenNotes} />
+            {folded ? (
+              <button type="button" className="action-card-unfold" onClick={() => setOpenId(card.id)}>
+                {cardTitle(card)}
+              </button>
+            ) : (
+              <ActionCardContent card={card} assistantName={assistantName} onExpand={onExpand} onOpenNotes={onOpenNotes} />
+            )}
           </motion.article>
-        ))}
+          );
+        })}
       </AnimatePresence>
       {hidden > 0 || showAll ? (
         <button type="button" className="action-cards-more" onClick={() => setShowAll((v) => !v)}>

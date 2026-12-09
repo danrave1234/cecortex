@@ -244,6 +244,9 @@ export function guardActions(actions: readonly CeceClientAction[]): CeceClientAc
       case "read_page":
         // Only the server makes these, after reading the page; one from the model is dropped.
         break;
+      case "close_cards":
+        guarded.push({ type: "close_cards", which: action.which === "made" || action.which === "did" ? action.which : "all" });
+        break;
       default:
         guarded.push(action);
     }

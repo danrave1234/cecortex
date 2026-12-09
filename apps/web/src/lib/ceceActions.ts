@@ -47,6 +47,11 @@ export type CeceClientAction =
       failed?: boolean;
     }
   | {
+      /** Closes cards beside her: everything, what she made (right), or what she did (left). */
+      type: "close_cards";
+      which: "all" | "made" | "did";
+    }
+  | {
       /** Made by the server, never the model: a page the user linked, read or not. */
       type: "read_page";
       url: string;

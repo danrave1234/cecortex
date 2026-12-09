@@ -772,6 +772,12 @@ export function WorkspaceFoundationConsole({
             break;
           }
 
+          case "close_cards":
+            setCards((prev) =>
+              action.which === "all" ? [] : prev.filter((c) => (action.which === "made" ? !isDeliverable(c) : isDeliverable(c))),
+            );
+            break;
+
           case "save_note": {
             const card = cardForAction(action);
             if (card) addCard(card);
@@ -953,6 +959,9 @@ export function WorkspaceFoundationConsole({
           { role: "user", content: commandText },
           { role: "assistant", content: turn.spokenReply },
         ]);
+
+        // A finished conversation leaves only what she made; the log of what she did is cleared.
+        if (turn.endConversation) setCards((prev) => prev.filter(isDeliverable));
 
         // Sync script reveal + app/theme actions to the exact millisecond audio begins!
         speakLine(turn.spokenReply, {
