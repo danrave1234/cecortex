@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { completeGoogleConnection, googleConfig } from "../../../../../lib/connections/google";
+import { handBackToApp } from "../../../../../lib/connections/appReturn";
 import { googleRedirectUri, OAUTH_COOKIE } from "../../../../../lib/connections/routes";
 import { getSessionUser } from "../../../../../lib/session";
 import { findMemberWorkspace } from "../../../../../lib/userWorkspaces";
@@ -25,6 +26,9 @@ function sameText(a: string, b: string): boolean {
  * and to the person by their own session.
  */
 export async function GET(request: Request) {
+  // Started in the phone app and answered in the system browser: pass the answer back to the app.
+  const toApp = handBackToApp(request, "google", OAUTH_COOKIE);
+  if (toApp) return toApp;
   const url = new URL(request.url);
   if (url.searchParams.get("error")) return back(request, "google_declined");
 

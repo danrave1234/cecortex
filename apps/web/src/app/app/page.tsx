@@ -1,3 +1,4 @@
+import type { Viewport } from "next";
 import { redirect } from "next/navigation";
 import { Paywall } from "../../components/auth/Paywall";
 import { WorkspaceFoundationConsole } from "../../components/WorkspaceFoundationConsole";
@@ -9,6 +10,15 @@ import { loadUserWorkspaces } from "../../lib/userWorkspaces";
 
 // Rendered per request: what it shows depends on who is signed in.
 export const dynamic = "force-dynamic";
+
+// Edge to edge on phones (the page pads itself for notches and system bars, CeceCall.css), and
+// the page shrinks above the on-screen keyboard so the message bar stays visible.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+};
 
 /** Cece for the signed-in user's own business. */
 export default async function LiveAssistantPage() {

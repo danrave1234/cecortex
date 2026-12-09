@@ -54,6 +54,8 @@ import {
   type GoogleCardActions,
 } from "./ActionCards";
 import { AppUpdateSettings } from "./AppUpdateSettings";
+import { CallBar, CallsControl, useCeceCalls } from "./CeceCall";
+import { onNativeBack } from "../lib/nativeShell";
 import { ConnectionsPanel, type ConnectionsState } from "./ConnectionsPanel";
 import { NotesPanel } from "./NotesPanel";
 import { CeceLook, type AgentState, type CeceLookCue } from "./CeceLook";
@@ -65,7 +67,6 @@ import {
   LedgerIcon,
   MicIcon,
   OpenAiSparkIcon,
-  PhoneRingIcon,
   QuietMoonIcon,
   SlidersIcon,
   SunDaylightIcon,
@@ -1347,6 +1348,36 @@ export function WorkspaceFoundationConsole({
     startCommandListening();
   }, [agentState, muted, startCommandListening]);
 
+  // Calls from Cece (CeceCall.tsx): answering one starts a conversation with her opening line.
+  const beginCallConversation = useCallback(
+    (opener: string) => {
+      ceceSpeech.unlockAudio();
+      setInConversation(true);
+      setHistory((prev) => [...prev.slice(-(CONVERSATION_MEMORY_MESSAGES - 1)), { role: "assistant", content: opener }]);
+      speakLine(opener, { forceListenAfter: true, nextIdleCaption: opener });
+    },
+    [speakLine],
+  );
+  const { activeCall, hangUp } = useCeceCalls({
+    tenantSlug: activeWorkspace.tenant.slug,
+    inConversation,
+    beginConversation: beginCallConversation,
+    endConversation: handleEndConversation,
+    onNotice: (text) => showBanner({ label: text }, 6000),
+  });
+
+  // Android Back closes the open sheet before it leaves the app.
+  useEffect(
+    () =>
+      activeDrawer === "none"
+        ? undefined
+        : onNativeBack(() => {
+            setActiveDrawer("none");
+            return true;
+          }),
+    [activeDrawer],
+  );
+
   const handleWhisperSubmit = useCallback(
     (e: FormEvent) => {
       e.preventDefault();
@@ -1681,6 +1712,8 @@ export function WorkspaceFoundationConsole({
         </div>
       </header>
 
+      {activeCall ? <CallBar call={activeCall} assistantName={assistantName} onHangUp={hangUp} /> : null}
+
       {/* Main Center-Stage Cece Experience */}
       <main className="cece-main">
         <div className="focus-stage">
@@ -1748,15 +1781,13 @@ export function WorkspaceFoundationConsole({
               End
             </button>
           ) : (
-            <button
-              type="button"
-              className="conv-ring-btn"
-              disabled
-              aria-label={`Calls from ${assistantName}: coming soon`}
-              title={`Coming soon: ${assistantName} calls you when a connected channel brings in something urgent`}
-            >
-              <PhoneRingIcon size={16} />
-            </button>
+            <CallsControl
+              tenantSlug={activeWorkspace.tenant.slug}
+              assistantName={assistantName}
+              preferences={activeWorkspace.preferences}
+              isAdmin={Boolean(viewer?.isAdmin)}
+              onTalkHere={handleOrbOrMicTap}
+            />
           )}
         </form>
       </footer>
