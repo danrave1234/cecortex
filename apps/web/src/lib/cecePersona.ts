@@ -3,6 +3,7 @@ import {
   buildCeceTurnBlock,
   buildCeceWorkspaceBlock,
   type CeceMemoryFactLike,
+  type CeceTurnExtras,
   type CeceWorkspaceProfile,
 } from "@cecortex/domain";
 import type { CeceAppContextPayload } from "./ceceActions";
@@ -14,7 +15,7 @@ const RULES_CORE = buildCeceRulesCore(LOOK_IDS);
 export interface CecePromptParts {
   /** Rules core and workspace profile. Identical across a workspace's turns, so the provider can cache it. */
   stablePrefix: string;
-  /** Selected memory, open inquiries and app state for this turn only. */
+  /** Selected memory, recent notes, linked pages, open inquiries and app state for this turn only. */
   turnContext: string;
 }
 
@@ -27,6 +28,7 @@ export function buildCecePrompt(
   context: CeceAppContextPayload,
   selectedFacts: readonly CeceMemoryFactLike[],
   profile: Pick<CeceWorkspaceProfile, "userFullName" | "userRole" | "businessProfile" | "assistantPurpose"> = {},
+  extras: CeceTurnExtras = {},
 ): CecePromptParts {
   return {
     stablePrefix: `${RULES_CORE}\n${buildCeceWorkspaceBlock({ ...context, ...profile })}`,
@@ -39,6 +41,7 @@ export function buildCecePrompt(
         inquiries: context.leads,
       },
       selectedFacts,
+      extras,
     ),
   };
 }

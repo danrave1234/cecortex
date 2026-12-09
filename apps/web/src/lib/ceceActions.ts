@@ -7,7 +7,7 @@ export type CeceClientAction =
       type: "set_palette";
       palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber";
     }
-  | { type: "set_drawer"; drawer: "settings" | "voice" | "memory" | "none" }
+  | { type: "set_drawer"; drawer: "settings" | "voice" | "memory" | "notes" | "none" }
   | {
       type: "memory_action";
       operation: "remember" | "forget" | "open_drawer";
@@ -25,11 +25,34 @@ export type CeceClientAction =
       ttsProvider?: "elevenlabs" | "edge";
     }
   | {
-      /** A draft email or message shown to the user in a side panel. She never sends it. */
+      /** A draft shown to the user in a card beside her. She never sends or posts it. */
       type: "show_draft";
+      kind: DraftKind;
       to?: string;
       subject: string;
       body: string;
+    }
+  | {
+      /** A written answer too long to say aloud, shown in a card beside her. */
+      type: "show_answer";
+      title: string;
+      body: string;
+    }
+  | {
+      /** A note saved to the user's Notes. The server saves it and fills in `noteId`, or `failed`. */
+      type: "save_note";
+      title: string;
+      body: string;
+      noteId?: string;
+      failed?: boolean;
+    }
+  | {
+      /** Made by the server, never the model: a page the user linked, read or not. */
+      type: "read_page";
+      url: string;
+      ok: boolean;
+      title?: string;
+      reason?: string;
     }
   | {
       type: "browser_action";
@@ -43,6 +66,8 @@ export type CeceClientAction =
         | "reload";
       target?: string;
     };
+
+export type DraftKind = "email" | "message" | "post" | "document";
 
 export interface CeceMemoryItem {
   id: string;

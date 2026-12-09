@@ -222,12 +222,28 @@ export function guardActions(actions: readonly CeceClientAction[]): CeceClientAc
         const to = clampText(action.to, 254);
         guarded.push({
           type: "show_draft",
+          kind: action.kind === "message" || action.kind === "post" || action.kind === "document" ? action.kind : "email",
           to: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to) ? to : undefined,
           subject: clampText(action.subject, 200),
           body,
         });
         break;
       }
+      case "show_answer": {
+        const body = typeof action.body === "string" ? action.body.trim().slice(0, 6000) : "";
+        if (body) guarded.push({ type: "show_answer", title: clampText(action.title, 120) || "Answer", body });
+        break;
+      }
+      case "save_note": {
+        // Saved by the chat route, which cleans and caps it again; anything empty is dropped here.
+        const body = typeof action.body === "string" ? action.body.trim().slice(0, 4000) : "";
+        const title = clampText(action.title, 120);
+        if (body || title) guarded.push({ type: "save_note", title, body });
+        break;
+      }
+      case "read_page":
+        // Only the server makes these, after reading the page; one from the model is dropped.
+        break;
       default:
         guarded.push(action);
     }

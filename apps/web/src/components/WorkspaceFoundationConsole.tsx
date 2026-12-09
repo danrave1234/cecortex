@@ -42,7 +42,18 @@ import { EDGE_VOICES } from "../lib/voiceOptions";
 import { ceceSpeech, type WakeWatchStatus } from "../lib/speechEngine";
 import { runRadialViewTransition, type SurfaceMode } from "../lib/viewTransition";
 import { normalizeCeceTranscript, parseWakeUtterance } from "../lib/wakeWord";
+import {
+  ACTIVITY_CARD_MS,
+  ActionCardColumn,
+  ActionCardContent,
+  cardForAction,
+  cardStays,
+  isDeliverable,
+  newCardId,
+  type ActionCard,
+} from "./ActionCards";
 import { AppUpdateSettings } from "./AppUpdateSettings";
+import { NotesPanel } from "./NotesPanel";
 import { CeceLook, type AgentState, type CeceLookCue } from "./CeceLook";
 import { LiveWaveform } from "./elevenlabs-ui/live-waveform";
 import { ShimmeringText } from "./elevenlabs-ui/shimmering-text";
@@ -182,11 +193,14 @@ export function WorkspaceFoundationConsole({
   const [muted, setMuted] = useState(false);
 
   const [activeDrawer, setActiveDrawer] = useState<
-    "none" | "settings" | "voice" | "memory" | "draft" | "usage"
+    "none" | "settings" | "voice" | "memory" | "notes" | "card" | "usage"
   >("none");
-  // The last draft Cece wrote: shown beside her, never sent by her.
-  const [draft, setDraft] = useState<{ to?: string; subject: string; body: string } | null>(null);
-  const [draftCopied, setDraftCopied] = useState(false);
+  // What she did and made, shown as cards beside her; one is opened in full in the "card" drawer.
+  const [cards, setCards] = useState<ActionCard[]>([]);
+  const [expandedCard, setExpandedCard] = useState<ActionCard | null>(null);
+  // Bumped when she saves a note, so the Notes list and count re-read.
+  const [notesRefresh, setNotesRefresh] = useState(0);
+  const [notesCount, setNotesCount] = useState<number | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
   const [ceceConfig, setCeceConfig] = useState<CeceConfigState | null>(null);
   const [memories, setMemories] = useState<CeceMemoryItem[]>([]);
@@ -419,6 +433,43 @@ export function WorkspaceFoundationConsole({
     [],
   );
 
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(`/api/cece/notes?tenantId=${encodeURIComponent(activeWorkspace.tenant.slug)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<{ notes?: unknown[] }>) : null))
+      .then((data) => {
+        if (!cancelled && data?.notes) setNotesCount(data.notes.length);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace.tenant.slug, notesRefresh]);
+
+  const dismissCard = useCallback((id: string) => {
+    setCards((prev) => prev.filter((c) => c.id !== id));
+  }, []);
+
+  /** Shows a card beside her; small activity cards fade on their own. */
+  const addCard = useCallback(
+    (card: ActionCard) => {
+      // A long session keeps the newest twenty.
+      setCards((prev) => [...prev, card].slice(-20));
+      if (!cardStays(card)) window.setTimeout(() => dismissCard(card.id), ACTIVITY_CARD_MS);
+    },
+    [dismissCard],
+  );
+
+  const addActivity = useCallback(
+    (label: string, detail?: string) => addCard({ id: newCardId(), at: Date.now(), kind: "activity", label, detail }),
+    [addCard],
+  );
+
+  const expandCard = useCallback((card: ActionCard) => {
+    setExpandedCard(card);
+    setActiveDrawer("card");
+  }, []);
+
   const updateActiveWorkspace = useCallback(
     (updater: (ws: WorkspaceSnapshot) => WorkspaceSnapshot) => {
       setWorkspaces((prev) =>
@@ -646,15 +697,12 @@ export function WorkspaceFoundationConsole({
         switch (action.type) {
           case "switch_theme":
             applyTheme(action.theme);
-            showBanner({
-                            label:
-                action.theme === "evening" ? "Evening surface" : "Daylight surface",
-            });
+            addActivity(action.theme === "evening" ? "Switched to evening" : "Switched to daylight");
             break;
 
           case "set_look":
             chooseLook(action.look);
-            showBanner({ label: `Look: ${lookById(action.look).name}` });
+            addActivity(`Changed my look to ${lookById(action.look).name}`);
             break;
 
           case "set_palette": {
@@ -668,7 +716,7 @@ export function WorkspaceFoundationConsole({
                   accentColor: sw.accent,
                 },
               }));
-              showBanner({ label: `Tone: ${sw.name}` });
+              addActivity(`Changed the colours to ${sw.name}`);
             }
             break;
           }
@@ -681,13 +729,9 @@ export function WorkspaceFoundationConsole({
             if (action.operation === "open_drawer") {
               setActiveDrawer("memory");
             } else if (action.operation === "remember") {
-              showBanner({
-                                label: `Remembered · ${action.clientName || "Client"}`,
-              });
+              addActivity(`Remembered about ${action.clientName || "the business"}`, action.fact);
             } else if (action.operation === "forget") {
-              showBanner({
-                                label: `Updated memory · ${action.clientName || "Client"}`,
-              });
+              addActivity(`Forgot about ${action.clientName || "that"}`, action.fact);
             }
             break;
 
@@ -713,59 +757,52 @@ export function WorkspaceFoundationConsole({
             // Asked for a voice by name: saved for the workspace, like a choice in settings.
             if (action.voice && (action.ttsProvider === "elevenlabs" || action.ttsProvider === "edge")) {
               void saveWorkspacePatch({ voice: { engine: action.ttsProvider, id: action.voice } });
+              addActivity("Changed my voice");
             }
+            if (action.muted !== undefined) addActivity(action.muted ? "Muted my voice" : "Unmuted my voice");
+            if (action.quietHours !== undefined) addActivity(action.quietHours ? "Quiet hours on" : "Quiet hours off");
+            if (action.proactiveCalls !== undefined) addActivity(action.proactiveCalls ? "Calls from me on" : "Calls from me off");
             break;
 
           case "show_draft":
-            setDraft({ to: action.to, subject: action.subject, body: action.body });
-            setDraftCopied(false);
-            setActiveDrawer("draft");
+          case "show_answer":
+          case "read_page": {
+            const card = cardForAction(action);
+            if (card) addCard(card);
             break;
+          }
+
+          case "save_note": {
+            const card = cardForAction(action);
+            if (card) addCard(card);
+            if (action.noteId) setNotesRefresh((n) => n + 1);
+            break;
+          }
 
           case "browser_action": {
             // The server already checks the address; checking again here keeps a bad one from ever reaching window.open.
             const target =
               action.operation === "open_url" ? (safeBrowserTarget(action.target) ?? "") : (action.target ?? "");
+            // Opening something shows a card with the link, which stays when the browser blocked the tab.
+            const openInTab = (url: string, label: string) => {
+              const win = window.open(url, "_blank", "noopener,noreferrer");
+              addCard({ id: newCardId(), at: Date.now(), kind: "opened", label, url, blocked: !win });
+            };
             if (action.operation === "open_url" && target) {
-              const win = window.open(target, "_blank", "noopener,noreferrer");
-              showBanner(
-                {
-                                    label: win
-                    ? `Opened ${target.replace(/^https?:\/\//, "")}`
-                    : `Open ${target.replace(/^https?:\/\//, "")}`,
-                  url: target,
-                },
-                win ? 6000 : 14000,
-              );
+              openInTab(target, target.replace(/^https?:\/\//, "").replace(/\/$/, ""));
             } else if (action.operation === "web_search" && target) {
-              const url = `https://www.google.com/search?q=${encodeURIComponent(target)}`;
-              const win = window.open(url, "_blank", "noopener,noreferrer");
-              showBanner(
-                {
-                                    label: win ? `Searching: ${target}` : `Open Google: ${target}`,
-                  url,
-                },
-                win ? 6000 : 14000,
-              );
+              openInTab(`https://www.google.com/search?q=${encodeURIComponent(target)}`, `Searched Google for ${target}`);
             } else if (action.operation === "google_maps" && target) {
-              const url = `https://www.google.com/maps/search/${encodeURIComponent(target)}`;
-              const win = window.open(url, "_blank", "noopener,noreferrer");
-              showBanner(
-                {
-                                    label: win ? `Google Maps: ${target}` : `Open Maps: ${target}`,
-                  url,
-                },
-                win ? 6000 : 14000,
-              );
+              openInTab(`https://www.google.com/maps/search/${encodeURIComponent(target)}`, `Maps for ${target}`);
             } else if (action.operation === "copy_clipboard" && target) {
               void navigator.clipboard?.writeText(target).catch(() => {});
-              showBanner({ label: "Copied to clipboard" });
+              addActivity("Copied to your clipboard", target.length > 80 ? `${target.slice(0, 80)}…` : target);
             } else if (action.operation === "fullscreen") {
               void document.documentElement.requestFullscreen?.().catch(() => {});
-              showBanner({ label: "Fullscreen active" });
+              addActivity("Full screen on");
             } else if (action.operation === "exit_fullscreen") {
               void document.exitFullscreen?.().catch(() => {});
-              showBanner({ label: "Exited fullscreen" });
+              addActivity("Full screen off");
             } else if (action.operation === "reload") {
               window.setTimeout(() => window.location.reload(), 900);
             }
@@ -775,9 +812,10 @@ export function WorkspaceFoundationConsole({
       }
     },
     [
+      addActivity,
+      addCard,
       applyTheme,
       saveWorkspacePatch,
-      showBanner,
       updateActiveWorkspace,
     ],
   );
@@ -1321,6 +1359,14 @@ export function WorkspaceFoundationConsole({
           </button>
           <button
             type="button"
+            className="memory-pill"
+            onClick={() => setActiveDrawer("notes")}
+            title={`Notes ${assistantName} wrote down for you, and your own`}
+          >
+            <span>Notes{notesCount !== null ? ` (${notesCount})` : ""}</span>
+          </button>
+          <button
+            type="button"
             className="wake-pill"
             data-status={wakeStatus}
             onClick={() => {
@@ -1408,7 +1454,25 @@ export function WorkspaceFoundationConsole({
 
       {/* Main Center-Stage Cece Experience */}
       <main className="cece-main">
-        <div className="focus-stage">{renderCoreAssistant()}</div>
+        <div className="focus-stage">
+          <ActionCardColumn
+            side="left"
+            cards={cards.filter((c) => !isDeliverable(c))}
+            assistantName={assistantName}
+            onDismiss={dismissCard}
+            onExpand={expandCard}
+            onOpenNotes={() => setActiveDrawer("notes")}
+          />
+          {renderCoreAssistant()}
+          <ActionCardColumn
+            side="right"
+            cards={cards.filter(isDeliverable)}
+            assistantName={assistantName}
+            onDismiss={dismissCard}
+            onExpand={expandCard}
+            onOpenNotes={() => setActiveDrawer("notes")}
+          />
+        </div>
       </main>
 
       {/* Minimal Floating Conversation Bar */}
@@ -1481,8 +1545,10 @@ export function WorkspaceFoundationConsole({
               className="drawer-sheet"
               role="dialog"
               aria-label={
-                activeDrawer === "draft"
-                  ? "Draft"
+                activeDrawer === "card"
+                  ? "Card"
+                  : activeDrawer === "notes"
+                  ? "Notes"
                   : activeDrawer === "usage"
                   ? "Credits and usage"
                   : activeDrawer === "voice"
@@ -1499,8 +1565,14 @@ export function WorkspaceFoundationConsole({
             >
               <div className="drawer-header">
                 <strong>
-                  {activeDrawer === "draft"
-                    ? "Draft"
+                  {activeDrawer === "card"
+                    ? expandedCard?.kind === "draft"
+                      ? "Draft"
+                      : expandedCard?.kind === "note"
+                        ? "Note"
+                        : "Answer"
+                    : activeDrawer === "notes"
+                    ? "Notes"
                     : activeDrawer === "usage"
                     ? "Credits"
                     : activeDrawer === "voice"
@@ -1624,46 +1696,22 @@ export function WorkspaceFoundationConsole({
                       </>
                     ) : null}
                   </div>
-                ) : activeDrawer === "draft" && draft ? (
-                  <div className="draft-preview">
-                    {draft.to ? (
-                      <div className="draft-field">
-                        <span className="drawer-label">To</span>
-                        <span>{draft.to}</span>
-                      </div>
-                    ) : null}
-                    <div className="draft-field">
-                      <span className="drawer-label">Subject</span>
-                      <strong>{draft.subject || "No subject"}</strong>
-                    </div>
-                    <div className="draft-body">{draft.body}</div>
-                    <p className="memory-drawer-note">
-                      {assistantName} wrote this for you to check. Nothing has been sent.
-                    </p>
-                    <div className="drawer-row-actions">
-                      <button
-                        type="button"
-                        className="drawer-test-btn"
-                        onClick={() => {
-                          const text = draft.subject ? `Subject: ${draft.subject}
-
-${draft.body}` : draft.body;
-                          void navigator.clipboard.writeText(text).then(
-                            () => setDraftCopied(true),
-                            () => setDraftCopied(false),
-                          );
-                        }}
-                      >
-                        {draftCopied ? "Copied" : "Copy"}
-                      </button>
-                      <a
-                        className="drawer-primary-btn draft-open"
-                        href={`mailto:${encodeURIComponent(draft.to ?? "")}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`}
-                      >
-                        Open in email app
-                      </a>
-                    </div>
+                ) : activeDrawer === "card" && expandedCard ? (
+                  <div className="action-card action-card-full" data-kind={expandedCard.kind}>
+                    <ActionCardContent
+                      card={expandedCard}
+                      assistantName={assistantName}
+                      full
+                      onOpenNotes={() => setActiveDrawer("notes")}
+                    />
                   </div>
+                ) : activeDrawer === "notes" ? (
+                  <NotesPanel
+                    tenantSlug={activeWorkspace.tenant.slug}
+                    assistantName={assistantName}
+                    refreshKey={notesRefresh}
+                    onCountChange={setNotesCount}
+                  />
                 ) : activeDrawer === "voice" ? (
                   <>
                     <div className="drawer-group">

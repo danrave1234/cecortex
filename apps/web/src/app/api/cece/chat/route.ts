@@ -11,7 +11,10 @@ import type {
   CeceAppContextPayload,
   CeceChatTurnResponse,
   CeceClientAction,
+  DraftKind,
 } from "../../../../lib/ceceActions";
+import { readLinkedPages } from "../../../../lib/pageReader";
+import { createNote, listNotes, type WorkspaceNote } from "../../../../lib/workspaceNotes";
 import {
   chatCostUsdMicros,
   loadAssistantAllowance,
@@ -55,11 +58,13 @@ interface RawSchemaAction {
     | "update_pref"
     | "browser_action"
     | "memory_action"
-    | "show_draft";
+    | "show_draft"
+    | "show_answer"
+    | "save_note";
   theme: "daylight" | "evening" | null;
   look: LookId | null;
   palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber" | null;
-  drawer: "settings" | "voice" | "memory" | "none" | null;
+  drawer: "settings" | "voice" | "memory" | "notes" | "none" | null;
   proactiveCalls: boolean | null;
   quietHours: boolean | null;
   urgency: "urgent" | "important" | null;
@@ -80,9 +85,14 @@ interface RawSchemaAction {
   clientName: string | null;
   memoryFact: string | null;
   memoryCategory: ClientMemoryCategory | null;
+  draftKind: DraftKind | null;
   draftTo: string | null;
   draftSubject: string | null;
   draftBody: string | null;
+  answerTitle: string | null;
+  answerBody: string | null;
+  noteTitle: string | null;
+  noteBody: string | null;
 }
 
 function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
@@ -130,10 +140,31 @@ function normalizeSchemaActions(raw: RawSchemaAction[]): CeceClientAction[] {
         if (item.draftBody) {
           actions.push({
             type: "show_draft",
+            kind: item.draftKind ?? "email",
             to: item.draftTo ?? undefined,
             subject: item.draftSubject ?? "",
             body: item.draftBody,
           });
+        }
+        break;
+      case "show_answer":
+        if (item.answerBody) {
+          actions.push({ type: "show_answer", title: item.answerTitle ?? "", body: item.answerBody });
+        }
+        break;
+      case "save_note":
+        if (item.noteBody || item.noteTitle) {
+          actions.push({ type: "save_note", title: item.noteTitle ?? "", body: item.noteBody ?? "" });
+        }
+        break;
+      case "show_answer":
+        if (item.answerBody) {
+          actions.push({ type: "show_answer", title: item.answerTitle ?? "", body: item.answerBody });
+        }
+        break;
+      case "save_note":
+        if (item.noteBody || item.noteTitle) {
+          actions.push({ type: "save_note", title: item.noteTitle ?? "", body: item.noteBody ?? "" });
         }
         break;
       case "memory_action":
@@ -271,6 +302,15 @@ function matchLocalIntent(
 ): CeceChatTurnResponse | null {
   const lower = message.trim().toLowerCase();
 
+  // "Note this down: call the printer on Friday" works without the model, so it costs nothing.
+  const noteMatch = message.match(
+    /^(?:hey\s+cece[,\s]+)?(?:please\s+)?(?:note(?:\s+(?:this|that|it))?\s+down|take\s+a\s+note|make\s+a\s+note|write\s+(?:this|that)\s+down)\s*[:,-]?\s+(.{3,})$/i,
+  );
+  if (noteMatch?.[1]) {
+    const body = noteMatch[1].trim();
+    return localTurn("Noted.", [{ type: "save_note", title: body.split(/[.!?\n]/)[0]!.slice(0, 60), body }]);
+  }
+
   const rememberMatch = message.match(/\bremember(?:\s+that)?\s+(.+)$/i);
   if (rememberMatch?.[1]) {
     const rawFact = rememberMatch[1].trim();
@@ -372,7 +412,7 @@ const RESPONSE_JSON_SCHEMA = {
       spokenReply: {
         type: "string",
         description:
-          "What she says aloud: one or two short spoken sentences, answer first. No markdown, lists, emoji, symbols, dashes or abbreviations.",
+          "What she says aloud: one or two short spoken sentences, at most about sixty words, answer first. No markdown, lists, emoji, symbols, dashes or abbreviations. Anything longer goes in a show_answer or show_draft action.",
       },
       endConversation: {
         type: "boolean",
@@ -402,9 +442,14 @@ const RESPONSE_JSON_SCHEMA = {
             "clientName",
             "memoryFact",
             "memoryCategory",
+            "draftKind",
             "draftTo",
             "draftSubject",
             "draftBody",
+            "answerTitle",
+            "answerBody",
+            "noteTitle",
+            "noteBody",
           ],
           properties: {
             type: {
@@ -418,6 +463,8 @@ const RESPONSE_JSON_SCHEMA = {
                 "browser_action",
                 "memory_action",
                 "show_draft",
+                "show_answer",
+                "save_note",
               ],
             },
             theme: { type: ["string", "null"], enum: ["daylight", "evening", null] },
@@ -428,7 +475,7 @@ const RESPONSE_JSON_SCHEMA = {
             },
             drawer: {
               type: ["string", "null"],
-              enum: ["settings", "voice", "memory", "none", null],
+              enum: ["settings", "voice", "memory", "notes", "none", null],
             },
             proactiveCalls: { type: ["boolean", "null"] },
             quietHours: { type: ["boolean", "null"] },
@@ -466,9 +513,14 @@ const RESPONSE_JSON_SCHEMA = {
               type: ["string", "null"],
               enum: ["preference", "budget", "product", "timeline", "note", null],
             },
+            draftKind: { type: ["string", "null"], enum: ["email", "message", "post", "document", null] },
             draftTo: { type: ["string", "null"] },
             draftSubject: { type: ["string", "null"] },
             draftBody: { type: ["string", "null"] },
+            answerTitle: { type: ["string", "null"] },
+            answerBody: { type: ["string", "null"] },
+            noteTitle: { type: ["string", "null"] },
+            noteBody: { type: ["string", "null"] },
           },
         },
       },
@@ -529,6 +581,44 @@ async function applyServerMemoryActions(
     }
   }
   return listClientMemories(tenantId);
+}
+
+/**
+ * Saves the notes a turn's actions ask for and marks each action with the saved note's id, or as
+ * failed, so the card beside her says truthfully whether it was saved.
+ */
+async function applyNoteActions(
+  tenantId: string,
+  userId: string,
+  actions: CeceClientAction[],
+): Promise<CeceClientAction[]> {
+  const result: CeceClientAction[] = [];
+  for (const action of actions) {
+    if (action.type !== "save_note") {
+      result.push(action);
+      continue;
+    }
+    try {
+      const note = await createNote({ tenantId, userId, title: action.title, body: action.body, source: "assistant" });
+      result.push(note ? { ...action, title: note.title, body: note.body, noteId: note.id } : { ...action, failed: true });
+    } catch (error) {
+      console.error("[chat] note not saved", error instanceof Error ? error.message : error);
+      result.push({ ...action, failed: true });
+    }
+  }
+  return result;
+}
+
+/**
+ * Her spoken reply, cut at the end of a sentence when it runs past the limit, so she never stops
+ * mid-word. Anything longer belongs in a written card.
+ */
+function speakable(text: unknown): string {
+  const full = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
+  if (full.length <= TURN_LIMITS.speechChars) return full;
+  const cut = full.slice(0, TURN_LIMITS.speechChars);
+  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "), cut.lastIndexOf("! "));
+  return end > TURN_LIMITS.speechChars / 3 ? cut.slice(0, end + 1) : clampText(full, TURN_LIMITS.speechChars);
 }
 
 /** The usage block OpenAI sends in the final stream chunk when `include_usage` is set. */
@@ -601,12 +691,22 @@ export async function POST(request: Request) {
 
   const includeAudio = raw.includeAudio === true;
   const cfg = getCeceServerConfig();
-  const [memories, allowance, settings, userRole] = await Promise.all([
+  const [memories, allowance, settings, userRole, recentNotes, pages] = await Promise.all([
     listClientMemories(tenantId),
     loadAssistantAllowance(workspace, access),
     readWorkspaceSettings(tenantId),
     readUserRole(access.user.userId),
+    // Notes help her answer "what did I note"; without them she still works.
+    listNotes(tenantId, 12).catch((): WorkspaceNote[] => []),
+    // Links in the message are read before she answers, so she can answer from the page.
+    readLinkedPages(message),
   ]);
+  // Every page she tried shows as a card, read or not, so the user sees what she looked at.
+  const pageActions: CeceClientAction[] = pages.map((p) =>
+    p.ok
+      ? { type: "read_page", url: p.url, ok: true, title: p.title }
+      : { type: "read_page", url: p.url, ok: false, reason: p.reason },
+  );
   const userId = access.user.userId;
   if (allowance.locked) return trialEndedResponse();
   // The workspace's own voice wins; without one, the plan's voice (the trial's ElevenLabs), unless
@@ -632,7 +732,7 @@ export async function POST(request: Request) {
 
   /** Answers from the rules, with the same action checks as a model turn. */
   const replyLocally = async (turn: CeceChatTurnResponse) => {
-    const actions = guardActions(turn.actions);
+    const actions = [...pageActions, ...(await applyNoteActions(tenantId, userId, guardActions(turn.actions)))];
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "user_said");
     return NextResponse.json(
       await attachAudio(
@@ -646,8 +746,9 @@ export async function POST(request: Request) {
     );
   };
 
-  // Rules first: a plain request that a rule answers never reaches the model.
-  const quick = cfg.openAiApiKey && isPlainRequest(message)
+  // Rules first: a plain request that a rule answers never reaches the model. A message with a
+  // link goes to the model, which has the page.
+  const quick = cfg.openAiApiKey && pages.length === 0 && isPlainRequest(message)
     ? matchLocalIntent(message, context, memories)
     : null;
   if (!cfg.openAiApiKey || quick) {
@@ -665,7 +766,7 @@ export async function POST(request: Request) {
     userRole,
     businessProfile: settings.businessProfile,
     assistantPurpose: settings.assistantPurpose,
-  });
+  }, { notes: recentNotes, pages });
 
   // Stable prefix first so the provider's prompt cache can reuse it across turns.
   const messages = [
@@ -790,11 +891,16 @@ export async function POST(request: Request) {
       actions?: unknown;
     };
 
-    const spokenReply = clampText(parsed.spokenReply, TURN_LIMITS.speechChars) || "Done.";
+    const spokenReply = speakable(parsed.spokenReply) || "Done.";
     const endConversation = parsed.endConversation === true;
-    const actions = guardActions(
-      normalizeSchemaActions(Array.isArray(parsed.actions) ? (parsed.actions as RawSchemaAction[]) : []),
-    );
+    const actions = [
+      ...pageActions,
+      ...(await applyNoteActions(
+        tenantId,
+        userId,
+        guardActions(normalizeSchemaActions(Array.isArray(parsed.actions) ? (parsed.actions as RawSchemaAction[]) : [])),
+      )),
+    ];
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "assistant_inferred");
 
     const turn: CeceChatTurnResponse = {

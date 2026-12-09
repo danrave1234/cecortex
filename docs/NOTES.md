@@ -423,3 +423,24 @@ Not done:
 - To decide later: (a) keep sharing and say so in `/privacy` and at sign-up, or (b) move customer
   traffic to a project that does not share (customer replies then billed normally) and keep the
   free tokens for testing.
+
+## Cards beside Cece, Notes and link reading (2026-12-10)
+
+- Every action shows as a card beside her (`apps/web/src/components/ActionCards.tsx`): drafts,
+  written answers and saved notes on the right and stay until dismissed; pages read or opened,
+  memory saved and settings changed on the left, fading after 12 seconds unless they need a
+  click. On narrow screens the cards stack under her.
+- Spoken replies stay short. A longer answer goes in a `show_answer` card, and a reply that still
+  runs past `TURN_LIMITS.speechChars` is cut at a sentence end, never mid-word.
+- Drafts carry a kind (email, message, post, document). Only email drafts offer "Open in email app".
+- Notes live in `public.workspace_notes` (migration `20261210000200_workspace_notes.sql`). They
+  are read and written only by the web server with the service role, after the workspace check.
+  The limits are 500 notes per workspace, 120-character titles and 4,000-character bodies. "Note
+  this down: ..." is answered by a local rule without the model; the 12 newest notes go in her
+  prompt.
+- Links in a message (at most two) are read on the server by `apps/web/src/lib/pageReader.ts`
+  before she answers. It allows only http and https on ports 80 and 443. Private, loopback and
+  link-local addresses are refused, and they are checked again after every redirect (up to
+  three). Reads time out after 6 seconds and stop at 1.5 MB, and only HTML or text is read.
+  Facebook, Instagram, X and LinkedIn are not fetched, because they show a sign-in wall; reading
+  those needs a connected account.
