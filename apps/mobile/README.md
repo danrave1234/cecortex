@@ -2,7 +2,13 @@
 
 A native Android and iOS shell (Capacitor 8) around the Cece web app. The app loads the
 hosted web app's `/app` page (its phone layout), so the UI and the server API always ship together. The
-native layer adds the microphone permission and, on Android, an in-app updater.
+native layer adds:
+- the microphone permission;
+- calls from Cece: the phone rings like a call, even when the app is closed (see
+  [docs/CALLS.md](../../docs/CALLS.md));
+- Google and Facebook sign-in in the system browser, because both refuse app web views;
+- the Back button, which closes an open sheet before leaving the app;
+- on Android, an in-app updater.
 
 | Platform | Status |
 | --- | --- |
@@ -81,9 +87,40 @@ the emulator or phone reconnects. Release builds refuse plain http.
 
 ## The phone screen
 
-The app opens `/app`, the signed-in app (its phone layout).
-The earlier phone-only screen ran on sample data and was removed on 2026-12-09; a phone screen
-for real workspaces is still to be built.
+The app opens `/app`, the signed-in app. The phone app gets the same features as the web app:
+cards (stacked under Cece on narrow screens), Notes, Connections, the microphone and "Hey
+Cece", Credit saver, and calls.
+- The page draws edge to edge. It pads itself for the status bar, notch and gesture bar using
+  the `--safe-area-inset-*` values that Capacitor's SystemBars sets.
+- The message bar stays at the bottom of the screen, above the keyboard.
+
+### What needs a new app build
+
+The web side updates with each web deploy, and an app already installed picks it up. These
+changes are native code, so each needs a new APK (Android) or a new App Store build (iOS):
+- calls: the push service, ringing screen, call notification, microphone service and permissions;
+- the system-browser sign-in and the `com.cecortex.app://oauth` return address;
+- the Back button asking the page first.
+
+An older app still works with the new web app:
+- Connections falls back to the old in-app link, which Google and Facebook refuse.
+- The calls panel says the app needs an update.
+
+Android build:
+
+```
+pnpm --filter @cecortex/mobile sync:android
+cd apps/mobile/android
+./gradlew testDebugUnitTest lintDebug assembleDebug   # JDK 21
+```
+
+Release builds go through the tag workflow below. For calls, add `google-services.json` first
+(docs/CALLS.md). iOS needs a Mac:
+
+```
+pnpm --filter @cecortex/mobile sync:ios
+pnpm --filter @cecortex/mobile open:ios   # then build and run from Xcode
+```
 
 Permissions are asked when they are needed and explained first:
 - **Microphone:** on first launch, with what it is for and a "Not now, I'll type" choice; again
@@ -92,5 +129,9 @@ Permissions are asked when they are needed and explained first:
 - **Install updates:** only when an update is about to be installed (see above).
 - "Hey Cece" listening is off by default on phones, because it keeps the microphone busy; it
   can be turned on in Settings.
+- **Notifications** (Android 13+): asked from Calls from Cece, so calls can ring.
+- **Full-screen calls** (Android 14+): if Android does not allow them, Calls from Cece opens the
+  setting. Without it, a call rings as a heads-up notification instead of filling the lock
+  screen.
 
 Capacitor is pinned to 8.x because Capacitor 9 needs Node 24; the repository runs on Node 22.

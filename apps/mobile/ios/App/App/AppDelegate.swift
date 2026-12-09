@@ -7,7 +7,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // Calls from Cece: a VoIP push that arrives while the app is closed launches it in the
+        // background, and is only delivered when PushKit is set up again during launch.
+        CeceCallCenter.shared.start()
         return true
     }
 

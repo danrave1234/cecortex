@@ -1,6 +1,8 @@
 package com.cecortex.app;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
@@ -8,6 +10,9 @@ import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.RequiresApi;
+import com.cecortex.app.calls.CallController;
+import com.cecortex.app.calls.CeceCallsPlugin;
 import com.cecortex.app.update.AppUpdatePlugin;
 import com.cecortex.app.update.UpdateController;
 import com.getcapacitor.BridgeActivity;
@@ -20,24 +25,56 @@ public class MainActivity extends BridgeActivity {
         // Local plugins must be registered before the bridge starts in super.onCreate.
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(CeceDevicePlugin.class);
+        registerPlugin(CeceCallsPlugin.class);
+        // BridgeActivity passes the launch intent to onNewIntent below, which picks up an answered call.
         super.onCreate(savedInstanceState);
         getBridge().setWebViewClient(new RecoveringWebViewClient(this));
-        // Back steps back through the page first (it closes the top sheet there), and leaves the
-        // app only when the page has nothing left to go back to.
+        // Back asks the page first, which closes its open sheet (lib/nativeShell.ts, onNativeBack);
+        // then it steps back through the page's history, and leaves the app only when there is none.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
                 WebView webView = getBridge().getWebView();
-                if (webView != null && webView.canGoBack()) {
-                    webView.goBack();
+                if (webView == null) {
+                    leave(this);
                     return;
                 }
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
-                setEnabled(true);
+                webView.evaluateJavascript(
+                    "(function(){try{return !!(window.__ceceNativeBack&&window.__ceceNativeBack());}catch(e){return false;}})()",
+                    handled -> {
+                        if ("true".equals(handled)) return;
+                        if (webView.canGoBack()) {
+                            webView.goBack();
+                        } else {
+                            leave(this);
+                        }
+                    }
+                );
             }
         });
         UpdateController.get(this).checkOnLaunch(this);
+    }
+
+    private void leave(OnBackPressedCallback callback) {
+        callback.setEnabled(false);
+        getOnBackPressedDispatcher().onBackPressed();
+        callback.setEnabled(true);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openAnsweredCall(intent);
+    }
+
+    /** Opened by Answer on a call from Cece: show over the lock screen and hand the call to the page. */
+    private void openAnsweredCall(Intent intent) {
+        if (!CallController.isAnswerIntent(intent)) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
+        CallController.answered(this, intent);
     }
 
     @Override
@@ -64,6 +101,8 @@ public class MainActivity extends BridgeActivity {
             this.activity = activity;
         }
 
+        // Android only calls this from version 8 (API 26) on.
+        @RequiresApi(Build.VERSION_CODES.O)
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             long now = SystemClock.elapsedRealtime();

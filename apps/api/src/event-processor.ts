@@ -26,6 +26,16 @@ export type ProcessEventOutcome =
   | "retry_scheduled"
   | "dead_letter";
 
+/**
+ * Rings the member when an event qualifies for a call: the web app's /api/calls/event, which
+ * checks the member's call preferences again (with its cooldown) and rings their phones.
+ */
+export type RingMemberForEvent = (input: {
+  tenantId: string;
+  userId: string;
+  event: { id: string; category: string; urgency: "digest" | "important" | "urgent"; summary: string; occurredAt?: string };
+}) => Promise<void>;
+
 export interface ProcessEventResult {
   outcome: ProcessEventOutcome;
   retryDelaySeconds?: number;
@@ -58,6 +68,7 @@ export async function processCloudEventById(input: {
   attemptNumber: number;
   repository: FoundationRepository;
   modelRouter: HybridModelRouter;
+  ringMember?: RingMemberForEvent;
 }): Promise<ProcessEventResult> {
   const { eventId, tenantId, repository, modelRouter } = input;
   const startedAt = Date.now();
@@ -321,6 +332,32 @@ export async function processCloudEventById(input: {
       lastError: null,
     });
 
+    // A failed ring must not fail the event: the triage is saved and the news is in the inbox.
+    if (callDecision?.shouldCall && ownerMember && input.ringMember) {
+      try {
+        await input.ringMember({
+          tenantId,
+          userId: ownerMember.userId,
+          event: {
+            id: eventId,
+            category: triageOut.classification,
+            urgency: analysis.urgency,
+            summary: analysis.summary,
+            occurredAt: event.occurredAt,
+          },
+        });
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            level: "error",
+            eventId,
+            tenantId,
+            message: error instanceof Error ? error.message : "Ringing the member failed",
+          }),
+        );
+      }
+    }
+
     if (event.integrationId) {
       await repository.updateIntegrationHealth(tenantId, event.integrationId, {
         status: "active",
@@ -410,6 +447,7 @@ export async function consumeEventQueueBatch(
   deps: {
     repository: FoundationRepository;
     modelRouter: HybridModelRouter;
+    ringMember?: RingMemberForEvent;
   },
 ): Promise<void> {
   for (const msg of messages) {
@@ -420,6 +458,7 @@ export async function consumeEventQueueBatch(
         attemptNumber: msg.attempts,
         repository: deps.repository,
         modelRouter: deps.modelRouter,
+        ringMember: deps.ringMember,
       });
 
       if (result.outcome === "retry_scheduled") {

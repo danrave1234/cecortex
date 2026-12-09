@@ -99,9 +99,11 @@ export function useCeceCalls(input: {
       await register();
       const pending = await plugin.takeAnsweredCall().catch(() => ({}) as Partial<{ callId: string; tenant: string }>);
       if (!cancelled && pending.callId) void answer(pending.callId, pending.tenant);
-      for (const event of ["callAnswered", "tokenChanged"] as const) {
+      for (const event of ["callAnswered", "hangUp", "tokenChanged"] as const) {
         const listener = await plugin.addListener(event, (data) => {
           if (event === "tokenChanged") void register();
+          // "End" on the phone's ongoing-call notification.
+          else if (event === "hangUp") hangUp();
           else if (typeof data.callId === "string") {
             void answer(data.callId, typeof data.tenant === "string" ? data.tenant : undefined);
           }
@@ -114,7 +116,7 @@ export function useCeceCalls(input: {
       cancelled = true;
       for (const l of listeners) void l.remove();
     };
-  }, [answer, input.tenantSlug]);
+  }, [answer, hangUp, input.tenantSlug]);
 
   // Back does not drop a call by accident; the red button ends it.
   useEffect(() => (activeCall ? onNativeBack(() => true) : undefined), [activeCall]);

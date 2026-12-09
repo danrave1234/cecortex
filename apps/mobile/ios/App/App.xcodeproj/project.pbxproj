@@ -16,6 +16,10 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		C3CE00022FF0000100A1B201 /* CeceBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3CE00012FF0000100A1B201 /* CeceBridgeViewController.swift */; };
+		C3CE00042FF0000100A1B201 /* CeceDevicePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3CE00032FF0000100A1B201 /* CeceDevicePlugin.swift */; };
+		C3CE00062FF0000100A1B201 /* CeceCallCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3CE00052FF0000100A1B201 /* CeceCallCenter.swift */; };
+		C3CE00082FF0000100A1B201 /* CeceCallsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3CE00072FF0000100A1B201 /* CeceCallsPlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +34,11 @@
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
+		C3CE00012FF0000100A1B201 /* CeceBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CeceBridgeViewController.swift; sourceTree = "<group>"; };
+		C3CE00032FF0000100A1B201 /* CeceDevicePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CeceDevicePlugin.swift; sourceTree = "<group>"; };
+		C3CE00052FF0000100A1B201 /* CeceCallCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CeceCallCenter.swift; sourceTree = "<group>"; };
+		C3CE00072FF0000100A1B201 /* CeceCallsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CeceCallsPlugin.swift; sourceTree = "<group>"; };
+		C3CE00092FF0000100A1B201 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -67,6 +76,11 @@
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
+				C3CE00012FF0000100A1B201 /* CeceBridgeViewController.swift */,
+				C3CE00032FF0000100A1B201 /* CeceDevicePlugin.swift */,
+				C3CE00052FF0000100A1B201 /* CeceCallCenter.swift */,
+				C3CE00072FF0000100A1B201 /* CeceCallsPlugin.swift */,
+				C3CE00092FF0000100A1B201 /* App.entitlements */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -160,6 +174,10 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				C3CE00022FF0000100A1B201 /* CeceBridgeViewController.swift in Sources */,
+				C3CE00042FF0000100A1B201 /* CeceDevicePlugin.swift in Sources */,
+				C3CE00062FF0000100A1B201 /* CeceCallCenter.swift in Sources */,
+				C3CE00082FF0000100A1B201 /* CeceCallsPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -299,6 +317,7 @@
 			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;
@@ -321,6 +340,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;

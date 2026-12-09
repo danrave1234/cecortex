@@ -298,9 +298,11 @@ describe("@cecortex/api Phase 2 Webhook Gateway, Queue Consumer & Hybrid AI Pipe
       retry: () => retried.push(ev.id),
     }));
 
+    const ringMember = vi.fn().mockResolvedValue(undefined);
     await consumeEventQueueBatch(batch, {
       repository: fixtures.repository,
       modelRouter,
+      ringMember,
     });
 
     expect(acked.length).toBe(3);
@@ -323,6 +325,99 @@ describe("@cecortex/api Phase 2 Webhook Gateway, Queue Consumer & Hybrid AI Pipe
     expect(savedInquiry?.triage?.mainProvider).toBe("openai");
     expect(savedInquiry?.triage?.triageProvider).toBe("cloudflare_workers_ai");
     expect(savedInquiry?.triage?.proactiveCallDecision?.shouldCall).toBe(true);
+    // Only the urgent inquiry rings the owner's phone; the echo and the comment do not.
+    expect(ringMember).toHaveBeenCalledTimes(1);
+    expect(ringMember).toHaveBeenCalledWith({
+      tenantId: fixtures.tenants.independentTenantId,
+      userId: expect.any(String),
+      event: expect.objectContaining({
+        id: inquiryEvt.event.id,
+        category: "high_intent_inquiry",
+        urgency: "urgent",
+        summary: "Cash buyer wants to view Oakwood 3BR tomorrow.",
+      }),
+    });
+  });
+
+  it("keeps an event processed when ringing the owner fails", async () => {
+    const inquiry = await fixtures.repository.ingestCloudEvent({
+      tenantId: fixtures.tenants.independentTenantId,
+      integrationId: null,
+      source: "webhook",
+      provider: "facebook_page",
+      externalEventId: "mid_ring_fails",
+      eventType: "messenger.message",
+      signatureVerified: true,
+      occurredAt: "2026-12-08T06:30:00.000Z",
+      payload: {},
+      normalized: {
+        externalAccountId: "fb_page_maria_santos_01",
+        externalEventId: "mid_ring_fails",
+        eventType: "messenger.message",
+        senderId: "fb_user_buyer_9",
+        senderName: "Dana",
+        text: "Is the Oakwood 3BR available? I can pay cash and view tomorrow.",
+        isEcho: false,
+        referralPostId: null,
+        referralAdId: null,
+        occurredAt: "2026-12-08T06:30:00.000Z",
+        rawSnippet: {},
+      },
+    });
+    const modelRouter = new HybridModelRouter({
+      openAiApiKey: "sk-test",
+      workersAi: {
+        run: vi.fn().mockResolvedValue({
+          response: JSON.stringify({
+            classification: "high_intent_inquiry",
+            urgency: "urgent",
+            confidence: 0.97,
+            propertyHint: null,
+            summary: "Cash buyer requesting a viewing.",
+          }),
+        }),
+      } satisfies WorkersAiBinding,
+      fetchImpl: vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    intent: "viewing_request",
+                    urgency: "urgent",
+                    summary: "Cash buyer wants a viewing.",
+                    extractedQuestions: [],
+                    matchedPropertyRef: null,
+                    suggestedReplyDraft: null,
+                  }),
+                },
+              },
+            ],
+            usage: { prompt_tokens: 100, completion_tokens: 40 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ) as unknown as typeof fetch,
+    });
+    const acked: string[] = [];
+    const failingRing = vi.fn().mockRejectedValue(new Error("web app down"));
+    await consumeEventQueueBatch(
+      [
+        {
+          id: inquiry.event.id,
+          attempts: 1,
+          body: { eventId: inquiry.event.id, tenantId: inquiry.event.tenantId, correlationId: null },
+          ack: () => acked.push(inquiry.event.id),
+          retry: () => {},
+        },
+      ],
+      { repository: fixtures.repository, modelRouter, ringMember: failingRing },
+    );
+    expect(failingRing).toHaveBeenCalledTimes(1);
+    expect(acked).toEqual([inquiry.event.id]);
+    const saved = await fixtures.repository.getCloudEvent(fixtures.tenants.independentTenantId, inquiry.event.id);
+    expect(saved?.status).toBe("processed");
   });
 
   it("supports replaying a dead-lettered cloud event via POST /v1/tenants/:tenantId/events/:eventId/replay", async () => {

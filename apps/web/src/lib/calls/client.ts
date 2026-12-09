@@ -36,7 +36,7 @@ interface CeceCallsPlugin {
   callStarted(options: { callId: string }): Promise<void>;
   callEnded(options: { callId: string }): Promise<void>;
   addListener(
-    event: "callAnswered" | "callDeclined" | "tokenChanged",
+    event: "callAnswered" | "hangUp" | "tokenChanged",
     handler: (data: Record<string, unknown>) => void,
   ): Promise<PluginListener>;
 }
