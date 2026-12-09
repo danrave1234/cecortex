@@ -328,3 +328,18 @@ Not done:
   (`tenant_quotas.trial_model_replies`; empty means the default), and create confirmed
   email-and-password accounts. Plan and trial changes are written to the workspace's audit log.
 - It reads at most 5,000 rows per table and says so when it hits that.
+
+## Voices and the voice lab (measured 2026-12-09)
+
+- Voice engines: OpenAI `gpt-4o-mini-tts` (paid), ElevenLabs Flash v2.5 (paid, `ELEVENLABS_API_KEY`,
+  chosen in the app's settings as "ElevenLabs Flash"), Microsoft Edge neural (free; the trial's
+  voice and the fallback), Voicebox (free, only on a machine running it).
+- `/admin/voices` speaks one line with every voice in turn and times each from request to the
+  whole clip, with playback.
+- Two runs on this machine, line of 92 characters, time to full audio:
+  - ElevenLabs Flash: 805 to 4,396 ms in the first run, 372 to 563 ms in the second.
+  - OpenAI gpt-4o-mini-tts: 1,409 to 2,453 ms, then 1,649 to 2,214 ms.
+  - Edge neural: 838 to 1,304 ms when it worked; 3 of 8 requests failed.
+- List prices per 1,000 characters: OpenAI about $0.017, ElevenLabs Flash about $0.05, Edge free.
+- The trial uses Edge, so a failed Edge request means a silent reply; worth retrying or adding a
+  second free engine before real users rely on it.

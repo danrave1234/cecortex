@@ -1,6 +1,11 @@
 import { Constants, EdgeTTS } from "@andresaya/edge-tts";
-import { prepareForSpeech } from "@cecortex/domain";
 import {
+  ELEVENLABS_USD_MICROS_PER_CHARACTER,
+  PAID_VOICE_USD_MICROS_PER_CHARACTER,
+  prepareForSpeech,
+} from "@cecortex/domain";
+import {
+  ELEVENLABS_DEFAULT_VOICE_ID,
   getCeceServerConfig,
   mapToEdgeNeuralVoice,
   mapToOpenAiVoice,
@@ -17,7 +22,88 @@ export interface SynthesizedClip {
 
 /** True when a clip came from a paid voice and was made for this request, so it costs money. */
 export function isPaidFreshClip(clip: SynthesizedClip): boolean {
-  return clip.provider.startsWith("openai") && !clip.cacheHit;
+  return (clip.provider.startsWith("openai") || clip.provider.startsWith("elevenlabs")) && !clip.cacheHit;
+}
+
+/** Estimated cost of a paid spoken reply, in USD micros. */
+export function paidVoiceCostMicros(provider: string, characters: number): number {
+  const rate = provider.startsWith("elevenlabs") ? ELEVENLABS_USD_MICROS_PER_CHARACTER : PAID_VOICE_USD_MICROS_PER_CHARACTER;
+  return Math.max(0, characters) * rate;
+}
+
+/** OpenAI's voice names; anything else stored as the voice is taken to be an ElevenLabs voice id. */
+const OPENAI_VOICE_NAMES = new Set([
+  "marin", "cedar", "coral", "sage", "nova", "shimmer", "ash", "alloy", "ballad", "echo", "fable", "onyx", "verse",
+]);
+
+async function synthesizeElevenLabs(
+  apiKey: string,
+  text: string,
+  requestedVoice: string,
+): Promise<Omit<SynthesizedClip, "cacheHit"> | null> {
+  if (!apiKey) return null;
+  const voiceId = /^[A-Za-z0-9]{16,32}$/.test(requestedVoice) && !OPENAI_VOICE_NAMES.has(requestedVoice.toLowerCase())
+    ? requestedVoice
+    : ELEVENLABS_DEFAULT_VOICE_ID;
+  // Flash is ElevenLabs' low-latency model, the one meant for live conversation.
+  const res = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
+    {
+      method: "POST",
+      headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
+      body: JSON.stringify({ text, model_id: "eleven_flash_v2_5" }),
+      signal: AbortSignal.timeout(10000),
+    },
+  );
+  if (!res.ok) return null;
+  const arr = new Uint8Array(await res.arrayBuffer());
+  if (arr.byteLength < 256) return null;
+  return { buffer: arr, contentType: "audio/mpeg", provider: `elevenlabs-flash:${voiceId}` };
+}
+
+export type LabProvider = "openai" | "elevenlabs" | "edge" | "voicebox";
+
+export interface LabResult {
+  provider: LabProvider;
+  voice: string;
+  ok: boolean;
+  /** Milliseconds from sending the request to having the whole clip. */
+  ms: number;
+  bytes: number;
+  contentType: string | null;
+  audioBase64: string | null;
+  servedBy: string | null;
+}
+
+/**
+ * Speaks one line with one named engine and voice, without the cache or fallbacks, timing it.
+ * Used by the admin voice lab to compare engines side by side.
+ */
+export async function synthesizeForLab(provider: LabProvider, text: string, voice: string): Promise<LabResult> {
+  const cfg = getCeceServerConfig();
+  const line = prepareForSpeech(text).slice(0, 600);
+  const plain = prepareForSpeech(text, { respell: { Cece: "See-see" } }).slice(0, 600);
+  const started = performance.now();
+  let clip: Omit<SynthesizedClip, "cacheHit"> | null = null;
+  try {
+    if (provider === "openai") clip = await synthesizeOpenAi(cfg.openAiApiKey, line, voice);
+    else if (provider === "elevenlabs") clip = await synthesizeElevenLabs(cfg.elevenLabsApiKey, plain, voice);
+    else if (provider === "voicebox") clip = await synthesizeVoicebox(cfg.voiceboxUrl, plain, voice);
+    else clip = await synthesizeEdgeFallback(plain, voice);
+  } catch {
+    clip = null;
+  }
+  const ms = Math.round(performance.now() - started);
+  return {
+    provider,
+    voice,
+    ok: clip !== null,
+    ms,
+    bytes: clip?.buffer.byteLength ?? 0,
+    contentType: clip?.contentType ?? null,
+    audioBase64: clip ? Buffer.from(clip.buffer).toString("base64") : null,
+    servedBy: clip?.provider ?? null,
+  };
 }
 
 const globalCache = globalThis as unknown as {
@@ -122,7 +208,8 @@ async function synthesizeEdgeFallback(
   requestedVoice: string,
 ): Promise<Omit<SynthesizedClip, "cacheHit"> | null> {
   try {
-    const edgeVoice = mapToEdgeNeuralVoice(requestedVoice);
+    // A full Edge voice name (the voice lab passes these) is used as given.
+    const edgeVoice = /Neural$/.test(requestedVoice) ? requestedVoice : mapToEdgeNeuralVoice(requestedVoice);
     const tts = new EdgeTTS();
     const result = await Promise.race([
       tts.generate(text, edgeVoice, {
@@ -173,6 +260,11 @@ export async function synthesizeCeceSpeech(
 
   if (!allowPaid) {
     clip = await synthesizeVoicebox(cfg.voiceboxUrl, plainVoiceText, voice).catch(() => null);
+  } else if (providerPref === "elevenlabs") {
+    // ElevenLabs reads her name from the respelt text; OpenAI is the backup when it fails.
+    clip =
+      (await synthesizeElevenLabs(cfg.elevenLabsApiKey, plainVoiceText, voice).catch(() => null)) ??
+      (await synthesizeOpenAi(cfg.openAiApiKey, text, voice).catch(() => null));
   } else if (providerPref === "voicebox" || providerPref === "auto") {
     clip =
       (await synthesizeVoicebox(cfg.voiceboxUrl, plainVoiceText, voice).catch(() => null)) ??

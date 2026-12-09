@@ -1,13 +1,11 @@
-import { clampText, PAID_VOICE_USD_MICROS_PER_CHARACTER, TURN_LIMITS } from "@cecortex/domain";
+import { clampText, TURN_LIMITS } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, isVoiceName, resolveWorkspace } from "../../../../lib/ceceAccess";
-import type { TtsProviderPreference } from "../../../../lib/ceceServerConfig";
-import { isPaidFreshClip, synthesizeCeceSpeech } from "../../../../lib/ceceTtsServer";
+import { TTS_PROVIDER_PREFERENCES } from "../../../../lib/ceceServerConfig";
+import { isPaidFreshClip, paidVoiceCostMicros, synthesizeCeceSpeech } from "../../../../lib/ceceTtsServer";
 
 export const runtime = "nodejs";
-
-const PROVIDERS: readonly TtsProviderPreference[] = ["openai", "voicebox", "auto"];
 
 export async function POST(request: Request) {
   const access = await authorizeCeceRequest(request, "speech");
@@ -33,7 +31,7 @@ export async function POST(request: Request) {
 
   const clip = await synthesizeCeceSpeech(text, {
     voice: isVoiceName(body.voice) ? body.voice.trim() : undefined,
-    provider: PROVIDERS.find((p) => p === body.provider),
+    provider: TTS_PROVIDER_PREFERENCES.find((p) => p === body.provider),
     allowPaid: allowance.paidVoice,
   });
   if (clip && isPaidFreshClip(clip)) {
@@ -41,7 +39,7 @@ export async function POST(request: Request) {
       category: "tts_characters",
       provider: clip.provider,
       quantity: text.length,
-      estimatedCostUsdMicros: text.length * PAID_VOICE_USD_MICROS_PER_CHARACTER,
+      estimatedCostUsdMicros: paidVoiceCostMicros(clip.provider, text.length),
       source: "web_voice",
     });
   }

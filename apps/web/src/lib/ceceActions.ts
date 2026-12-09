@@ -26,7 +26,7 @@ export type CeceClientAction =
       urgency?: "urgent" | "important";
       muted?: boolean;
       voice?: string;
-      ttsProvider?: "openai" | "voicebox" | "auto";
+      ttsProvider?: "openai" | "elevenlabs" | "voicebox" | "auto";
     }
   | {
       type: "call_action";

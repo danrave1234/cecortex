@@ -1,7 +1,6 @@
 import {
   CECE_RULES_VERSION,
   clampText,
-  PAID_VOICE_USD_MICROS_PER_CHARACTER,
   redactSensitive,
   sanitizeChatHistory,
   selectRelevantFacts,
@@ -41,6 +40,7 @@ import { buildCecePrompt } from "../../../../lib/cecePersona";
 import { getCeceServerConfig } from "../../../../lib/ceceServerConfig";
 import {
   isPaidFreshClip,
+  paidVoiceCostMicros,
   synthesizeCeceSpeech,
   type SynthesizedClip,
 } from "../../../../lib/ceceTtsServer";
@@ -71,7 +71,7 @@ interface RawSchemaAction {
   urgency: "urgent" | "important" | null;
   muted: boolean | null;
   voice: string | null;
-  ttsProvider: "openai" | "voicebox" | "auto" | null;
+  ttsProvider: "openai" | "elevenlabs" | "voicebox" | "auto" | null;
   callOp: "answer" | "decline" | "ring" | null;
   leadOp: "approve" | "hold" | "show" | "hide" | null;
   buyerId: BuyerId | null;
@@ -524,7 +524,7 @@ const RESPONSE_JSON_SCHEMA = {
             voice: { type: ["string", "null"] },
             ttsProvider: {
               type: ["string", "null"],
-              enum: ["openai", "voicebox", "auto", null],
+              enum: ["openai", "elevenlabs", "voicebox", "auto", null],
             },
             callOp: {
               type: ["string", "null"],
@@ -701,7 +701,7 @@ export async function POST(request: Request) {
       category: "tts_characters",
       provider: clip.provider,
       quantity: text.length,
-      estimatedCostUsdMicros: text.length * PAID_VOICE_USD_MICROS_PER_CHARACTER,
+      estimatedCostUsdMicros: paidVoiceCostMicros(clip.provider, text.length),
       source: "web_voice",
     });
   };

@@ -67,7 +67,7 @@ import {
 } from "./icons";
 
 export type AssistantViewMode = "focus" | "mobile";
-type TtsProviderPref = "openai" | "voicebox" | "auto";
+type TtsProviderPref = "openai" | "elevenlabs" | "voicebox" | "auto";
 
 type BuyerLead = CeceInquiry;
 
@@ -78,6 +78,10 @@ interface CeceConfigState {
   ttsProvider: TtsProviderPref;
   activeVoiceProvider: string;
   voice: string;
+  elevenlabs?: {
+    configured: boolean;
+    voices: Array<{ id: string; name: string; description: string }>;
+  };
   voicebox: {
     url: string;
     reachable: boolean;
@@ -1267,7 +1271,9 @@ export function WorkspaceFoundationConsole({
     const voiceLabel =
       ceceConfig.activeVoiceProvider === "voicebox"
         ? "Voicebox"
-        : ceceConfig.voice.charAt(0).toUpperCase() + ceceConfig.voice.slice(1);
+        : ceceConfig.activeVoiceProvider === "elevenlabs"
+          ? `ElevenLabs ${ceceConfig.elevenlabs?.voices.find((v) => v.id === ceceConfig.voice)?.name ?? ""}`.trim()
+          : ceceConfig.voice.charAt(0).toUpperCase() + ceceConfig.voice.slice(1);
     return `${modelLabel} · ${voiceLabel}`;
   }, [ceceConfig]);
 
@@ -1891,16 +1897,36 @@ export function WorkspaceFoundationConsole({
                           type="button"
                           className="provider-option"
                           data-active={
-                            (ceceConfig?.ttsProvider ?? "openai") !== "voicebox"
+                            (ceceConfig?.ttsProvider ?? "openai") === "openai" ||
+                            ceceConfig?.ttsProvider === "auto"
                           }
                           onClick={() =>
-                            void saveServerPatch({ ttsProvider: "openai" })
+                            void saveServerPatch({ ttsProvider: "openai", voice: "marin" })
                           }
                         >
                           <span>OpenAI Neural (gpt-4o-mini-tts)</span>
-                          {(ceceConfig?.ttsProvider ?? "openai") !== "voicebox" && (
-                            <CheckIcon size={14} />
-                          )}
+                          {((ceceConfig?.ttsProvider ?? "openai") === "openai" ||
+                            ceceConfig?.ttsProvider === "auto") && <CheckIcon size={14} />}
+                        </button>
+
+                        <button
+                          type="button"
+                          className="provider-option"
+                          disabled={!ceceConfig?.elevenlabs?.configured}
+                          data-active={ceceConfig?.ttsProvider === "elevenlabs"}
+                          onClick={() =>
+                            void saveServerPatch({
+                              ttsProvider: "elevenlabs",
+                              voice: ceceConfig?.elevenlabs?.voices[0]?.id ?? "EXAVITQu4vr4xnSDxMaL",
+                            })
+                          }
+                        >
+                          <span>
+                            {ceceConfig?.elevenlabs?.configured
+                              ? "ElevenLabs Flash"
+                              : "ElevenLabs (set ELEVENLABS_API_KEY)"}
+                          </span>
+                          {ceceConfig?.ttsProvider === "elevenlabs" && <CheckIcon size={14} />}
                         </button>
 
                         <button
@@ -1928,7 +1954,25 @@ export function WorkspaceFoundationConsole({
                       </div>
                     </div>
 
-                    {ceceConfig?.ttsProvider === "voicebox" &&
+                    {ceceConfig?.ttsProvider === "elevenlabs" && (ceceConfig.elevenlabs?.voices.length ?? 0) > 0 ? (
+                      <div className="drawer-group">
+                        <span className="drawer-label">ElevenLabs Voice</span>
+                        <div className="chip-grid">
+                          {ceceConfig.elevenlabs!.voices.map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              className="whisper-chip"
+                              title={v.description}
+                              data-active={ceceConfig.voice === v.id}
+                              onClick={() => void saveServerPatch({ ttsProvider: "elevenlabs", voice: v.id })}
+                            >
+                              {v.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : ceceConfig?.ttsProvider === "voicebox" &&
                     ceceConfig.voicebox.reachable &&
                     ceceConfig.voicebox.profiles.length > 0 ? (
                       <div className="drawer-group">

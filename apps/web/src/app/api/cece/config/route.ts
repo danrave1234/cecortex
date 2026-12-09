@@ -7,6 +7,8 @@ import {
   persistEnvLocalKey,
   probeVoicebox,
   updateCeceServerConfig,
+  listElevenLabsVoices,
+  TTS_PROVIDER_PREFERENCES,
   type TtsProviderPreference,
 } from "../../../../lib/ceceServerConfig";
 
@@ -32,12 +34,17 @@ export async function GET(request: Request) {
 
 async function describeConfig() {
   const cfg = getCeceServerConfig();
-  const voicebox = await probeVoicebox(cfg.voiceboxUrl);
+  const [voicebox, elevenLabsVoices] = await Promise.all([
+    probeVoicebox(cfg.voiceboxUrl),
+    listElevenLabsVoices(cfg.elevenLabsApiKey),
+  ]);
 
   const activeVoiceProvider =
     cfg.ttsProvider === "voicebox" && voicebox.reachable
       ? "voicebox"
-      : cfg.openAiApiKey
+      : cfg.ttsProvider === "elevenlabs" && cfg.elevenLabsApiKey
+        ? "elevenlabs"
+        : cfg.openAiApiKey
         ? "openai"
         : voicebox.reachable
           ? "voicebox"
@@ -50,6 +57,10 @@ async function describeConfig() {
     ttsProvider: cfg.ttsProvider,
     activeVoiceProvider,
     voice: cfg.voice,
+    elevenlabs: {
+      configured: Boolean(cfg.elevenLabsApiKey),
+      voices: elevenLabsVoices.slice(0, 24),
+    },
     voicebox: {
       url: cfg.voiceboxUrl,
       reachable: voicebox.reachable,
@@ -124,11 +135,7 @@ export async function POST(request: Request) {
     }
   }
 
-  const allowedProviders = new Set<TtsProviderPreference>([
-    "openai",
-    "voicebox",
-    "auto",
-  ]);
+  const allowedProviders = new Set<TtsProviderPreference>(TTS_PROVIDER_PREFERENCES);
   if (
     typeof body.ttsProvider === "string" &&
     allowedProviders.has(body.ttsProvider as TtsProviderPreference)

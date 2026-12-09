@@ -1,7 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-export type TtsProviderPreference = "openai" | "voicebox" | "auto";
+export type TtsProviderPreference = "openai" | "elevenlabs" | "voicebox" | "auto";
+
+export const TTS_PROVIDER_PREFERENCES: readonly TtsProviderPreference[] = ["openai", "elevenlabs", "voicebox", "auto"];
+
+/** ElevenLabs' "Sarah", a premade voice every account has; used until another is chosen. */
+export const ELEVENLABS_DEFAULT_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
 
 export interface VoiceboxProfile {
   id: string;
@@ -10,6 +15,8 @@ export interface VoiceboxProfile {
 
 export interface CeceRuntimeConfig {
   openAiApiKey: string;
+  /** Server-only; empty when ElevenLabs is not set up. */
+  elevenLabsApiKey: string;
   openAiModel: string;
   voiceboxUrl: string;
   ttsProvider: TtsProviderPreference;
@@ -36,12 +43,13 @@ export function getCeceServerConfig(): CeceRuntimeConfig {
   const envProvider = process.env.CECE_TTS_PROVIDER;
   const normalizedProvider: TtsProviderPreference =
     overrides.ttsProvider ??
-    (envProvider === "voicebox" || envProvider === "auto"
+    (envProvider === "voicebox" || envProvider === "auto" || envProvider === "elevenlabs"
       ? envProvider
       : "openai");
 
   return {
     openAiApiKey,
+    elevenLabsApiKey: (process.env.ELEVENLABS_API_KEY ?? "").trim(),
     openAiModel:
       (
         overrides.openAiModel ??
@@ -172,4 +180,40 @@ export function mapToEdgeNeuralVoice(voice: string): string {
   if (v === "sage") return "en-US-EmmaMultilingualNeural";
   if (v === "nova") return "en-US-AriaNeural";
   return "en-US-AvaMultilingualNeural";
+}
+
+export interface ElevenLabsVoice {
+  id: string;
+  name: string;
+  /** Accent, gender and age as ElevenLabs labels them, for the picker. */
+  description: string;
+}
+
+const voiceListCache = globalThis as unknown as { __ceceElevenVoices?: { at: number; voices: ElevenLabsVoice[] } };
+
+/** The voices this ElevenLabs account can use, cached for five minutes. Empty when unreachable. */
+export async function listElevenLabsVoices(apiKey: string): Promise<ElevenLabsVoice[]> {
+  if (!apiKey) return [];
+  const cached = voiceListCache.__ceceElevenVoices;
+  if (cached && Date.now() - cached.at < 5 * 60_000) return cached.voices;
+  try {
+    const res = await fetch("https://api.elevenlabs.io/v1/voices", {
+      headers: { "xi-api-key": apiKey },
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { voices?: Array<{ voice_id?: string; name?: string; labels?: Record<string, string> }> };
+    const voices = (json.voices ?? [])
+      .filter((v) => typeof v.voice_id === "string" && typeof v.name === "string")
+      .map((v) => ({
+        id: v.voice_id!,
+        name: v.name!.split(" - ")[0]!.trim(),
+        description: [v.labels?.accent, v.labels?.gender, v.labels?.age].filter(Boolean).join(", "),
+      }));
+    voiceListCache.__ceceElevenVoices = { at: Date.now(), voices };
+    return voices;
+  } catch {
+    return [];
+  }
 }
