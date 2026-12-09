@@ -24,3 +24,7 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# Wrangler local secrets
+.dev.vars
+**/.dev.vars

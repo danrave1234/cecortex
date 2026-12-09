@@ -368,3 +368,13 @@ Not done:
   Edge 1.2 s with 1 of 4 failing. The first Kokoro request after loading took 5.2 s.
 - Voicebox only exists on a machine that runs it. A deployed server needs its own Voicebox
   (Voicebox ships a standalone CUDA server build) or falls back to Edge.
+
+## Deployments
+
+- Web app: Vercel project `cecortex` (root directory `apps/web`), https://cecortex.vercel.app.
+  Settings are copied from `apps/web/.env.local` with `scripts/push-vercel-env.ps1`; Voicebox stays local.
+- API worker: Cloudflare `cecortex-api` on the danravekeh123 account,
+  https://cecortex-api.danravekeh123.workers.dev, with queues `cecortex-events` and `cecortex-events-dlq`.
+  Secrets come from `scripts/push-worker-secrets.ps1`; the generated webhook tokens are kept in
+  `apps/api/.dev.vars` (git-ignored). `FACEBOOK_APP_SECRET` is not set until a Facebook app exists,
+  so Facebook event posts are refused until then.
