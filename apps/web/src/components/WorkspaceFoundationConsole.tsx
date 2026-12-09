@@ -43,7 +43,7 @@ import {
 import { ceceSpeech, type WakeWatchStatus } from "../lib/speechEngine";
 import { runRadialViewTransition, type SurfaceMode } from "../lib/viewTransition";
 import { normalizeCeceTranscript, parseWakeUtterance } from "../lib/wakeWord";
-import { createDemoInquiries, type CeceInquiry } from "../lib/ceceInquiries";
+import type { CeceInquiry } from "../lib/ceceInquiries";
 import { AppUpdateSettings } from "./AppUpdateSettings";
 import { CeceLook, type AgentState, type CeceLookCue } from "./CeceLook";
 import { LiveWaveform } from "./elevenlabs-ui/live-waveform";
@@ -143,7 +143,6 @@ function formatModelShort(model: string): string {
 // which covers several minutes of talk. Older context is the job of saved memory, not this window.
 const CONVERSATION_MEMORY_MESSAGES = 24;
 
-const createInitialLeads = createDemoInquiries;
 
 export function WorkspaceFoundationConsole({
   workspaces: initialWorkspaces,
@@ -155,7 +154,7 @@ export function WorkspaceFoundationConsole({
   initialView?: AssistantViewMode;
   /** The workspace's plan and replies left, for signed-in users; absent on the demo. */
   plan?: { trial: boolean; repliesLeft: number | null; repliesLimit: number | null };
-  /** The signed-in user. Absent on the public demo, where the workspace's first member stands in. */
+  /** The signed-in user. */
   viewer?: { fullName: string; email: string; isAdmin?: boolean };
 }) {
   const [workspaces, setWorkspaces] =
@@ -180,15 +179,9 @@ export function WorkspaceFoundationConsole({
   const [newMemoryFact, setNewMemoryFact] = useState("");
   const [savingMemory, setSavingMemory] = useState(false);
 
-  const initialFirstName =
-    initialWorkspaces[0]?.members[0]?.profile.fullName.split(" ")[0] ?? "Maria";
-
-  // A signed-in workspace starts with no inquiries: until a real channel is connected there
-  // is nothing waiting, and sample customers would be read to Cece as if they were real.
-  // Only the public demo, which has no viewer, shows sample inquiries.
-  const [leads, setLeads] = useState<BuyerLead[]>(() =>
-    viewer ? [] : createInitialLeads(initialFirstName),
-  );
+  // Inquiries arrive from a connected channel. Until one is connected nothing is waiting, and
+  // there is never sample data: Cece would read it as real customers.
+  const [leads, setLeads] = useState<BuyerLead[]>([]);
   const [activeLeadId, setActiveLeadId] = useState<BuyerId>("carlo");
 
   const [agentState, setAgentState] = useState<AgentState>(null);

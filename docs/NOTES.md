@@ -191,10 +191,10 @@ is nothing from another workspace for it to reveal, whatever it is told.
 Web assistant routes (`apps/web/src/app/api/cece/*`):
 
 - Every route starts with `authorizeCeceRequest` in `apps/web/src/lib/ceceAccess.ts`: refuses
-  requests made by another site, refuses a deployed server unless `CECE_PUBLIC_DEMO=true` is set
-  (the web app has no sign-in yet), caps body size, and rate-limits per caller (in one process;
-  several servers need a shared store).
-- The workspace comes from `resolveWorkspace`, which accepts only a slug this server holds. The
+  requests made by another site, refuses anyone not signed in, caps body size, and rate-limits
+  per account (in one process; several servers need a shared store).
+- The workspace comes from `resolveWorkspace`, which accepts only a workspace the signed-in user
+  is an active member of. The
   assistant's name and the business name in the prompt come from that record, not from the caller.
   Memory is read and written only under that workspace's key.
 - Input: message, history and context are rebuilt into fixed shapes with length caps. History
@@ -268,25 +268,24 @@ Not done:
   use. The session lives in cookies set on the server (`apps/web/src/lib/supabase/`,
   `apps/web/src/middleware.ts`); `/auth/callback` exchanges the provider's code.
 - Routes: `/login`, `/auth/callback`, `/auth/signout` (POST, same site only), `/app` (signed-in,
-  the user's own workspaces), `/app/setup` (first workspace), `/demo` (the two sample workspaces,
-  no account). Without Supabase settings `/app` redirects to `/demo`.
+  the user's own workspaces), `/app/setup` (first workspace). `/demo` and `/mobile` redirect to
+  `/app`. Without Supabase settings `/app` redirects to the homepage.
 - A workspace reaches the page and the assistant routes only through the user's active
   memberships (`apps/web/src/lib/userWorkspaces.ts`, `resolveWorkspace` in `ceceAccess.ts`).
-  A signed-in user's memory is keyed by the workspace's database id; the demo's by its fixed
-  slugs. Real workspaces start with no notes.
+  Memory is keyed by the workspace's database id. Workspaces start with no notes.
 - An account can create up to three workspaces.
-- `/app` is the same console as the demo, so the testing controls (model, voice, look, voice
+- `/app` has the testing controls (model, voice, look, voice
   provider) are there. Changing the model or voice is still limited to a local development
   server, because that setting is shared by the whole server, not one workspace.
 
 Not done:
 
-- The inquiries in `/app` are the sample ones, marked "Sample inquiries". Real ones need a
-  connected channel.
-- Memory for a signed-in workspace is kept in Supabase (`memory_facts`, through
-  `SupabaseTenantMemoryRepository`); only the two demo workspaces use the local file. Needed for
-  serverless hosting, where the disk is not kept.
-- `/mobile` still shows the demo workspaces.
+- There is no sample data anywhere in the app (removed 2026-12-09: Cece read sample customers
+  as real ones). Inquiries start empty until a channel is connected.
+- Memory is kept in Supabase (`memory_facts`, through `SupabaseTenantMemoryRepository`); there
+  is no local file store.
+- The phone apps open `/mobile`, which now redirects to `/app`. The dedicated phone screen was
+  built on sample data and was removed; it needs rebuilding on real workspace data.
 - Sign-in has not been run against a real Supabase project or a real Google account.
 - Forgot password: "Forgot password?" on the password step takes an email or username and sends a
   reset link (same reply whether or not the account exists; 3 per account name and 10 per

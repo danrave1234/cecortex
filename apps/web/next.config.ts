@@ -12,6 +12,14 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@andresaya/edge-tts"],
   outputFileTracingRoot: path.join(currentDir, "../../"),
   poweredByHeader: false,
+  // The sample-data demo and phone screen are gone. Old links and the phone apps, which open
+  // /mobile, land on the signed-in app instead (it has its own phone layout).
+  async redirects() {
+    return [
+      { source: "/demo", destination: "/app", permanent: false },
+      { source: "/mobile", destination: "/app", permanent: false },
+    ];
+  },
   async headers() {
     return [
       {

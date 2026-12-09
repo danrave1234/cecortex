@@ -16,9 +16,8 @@ import { createAdminClient } from "./supabase/server";
 /**
  * Reads what a workspace has used before a paid call, and records what the call cost after.
  *
- * Signed-in workspaces have a database id; the demo workspaces have fixed slugs. The demo is
- * free to use on the developer's own machine and costs nothing anywhere else: on a deployed
- * server it never reaches a paid model, voice or transcription service.
+ * Every workspace has a database id and its own usage ledger. A request that names no
+ * workspace has nothing to charge, so on a deployed server it only gets the free services.
  */
 
 const DATABASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -138,7 +137,7 @@ export interface AssistantUsageEntry {
 }
 
 /**
- * Adds a paid call to the workspace's usage. Demo workspaces have no ledger. A failed write is
+ * Adds a paid call to the workspace's usage. A failed write is
  * logged rather than shown: the reply has already been paid for, and failing it would not undo that.
  */
 export async function recordAssistantUsage(

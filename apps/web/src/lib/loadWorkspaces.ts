@@ -1,5 +1,4 @@
 import {
-  createSeededMemoryRepository,
   type FoundationRepository,
   type TenantMemberWithProfile,
 } from "@cecortex/db";
@@ -63,21 +62,4 @@ export async function snapshotWorkspace(
     cloudEvents,
     aiRouting,
   };
-}
-
-/** The two demo workspaces, held in memory. Nothing here belongs to a real account. */
-export async function loadSeededWorkspaces(): Promise<WorkspaceSnapshot[]> {
-  const seeded = await createSeededMemoryRepository();
-
-  const tenantConfigs = [
-    { tenantId: seeded.tenants.independentTenantId, viewerUserId: seeded.users.mariaId },
-    { tenantId: seeded.tenants.brokerageTenantId, viewerUserId: seeded.users.elenaId },
-  ];
-
-  const workspaces: WorkspaceSnapshot[] = [];
-  for (const cfg of tenantConfigs) {
-    const snapshot = await snapshotWorkspace(seeded.repository, cfg.tenantId, cfg.viewerUserId);
-    if (snapshot) workspaces.push(snapshot);
-  }
-  return workspaces;
 }

@@ -19,7 +19,7 @@ export default async function LoginPage({
 
   if (!getSupabasePublicConfig()) {
     return (
-      <AuthShell aside={<Link className="auth-link" href="/demo">Open the demo</Link>}>
+      <AuthShell aside={<Link className="auth-link" href="/">Home</Link>}>
         <div className="auth-panel">
           <p className="auth-tag">Sign in</p>
           <h1 className="auth-title">
@@ -42,7 +42,7 @@ export default async function LoginPage({
   if (await getSessionUser()) redirect(next);
 
   return (
-    <AuthShell aside={<Link className="auth-link" href="/demo">Open the demo</Link>}>
+    <AuthShell aside={<Link className="auth-link" href="/">Home</Link>}>
       <SignInPanel providers={enabledAuthProviders()} next={next} errorCode={errorCode} />
     </AuthShell>
   );

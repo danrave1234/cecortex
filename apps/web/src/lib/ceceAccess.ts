@@ -10,7 +10,6 @@ import {
 } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import type { CeceAppContextPayload, CeceClientAction } from "./ceceActions";
-import { loadSeededWorkspaces } from "./loadWorkspaces";
 import { getSessionUser, type SessionUser } from "./session";
 import { getSupabasePublicConfig } from "./supabase/config";
 import { findMemberWorkspace } from "./userWorkspaces";
@@ -18,10 +17,9 @@ import { findMemberWorkspace } from "./userWorkspaces";
 /**
  * The one place every assistant route decides who may call it and for which workspace.
  *
- * A signed-in visitor may use the workspaces they are an active member of, and nothing else.
- * A visitor who is not signed in may only use the two demo workspaces, and only where the demo
- * is open: on the developer's own machine, or on a deployed server with CECE_PUBLIC_DEMO=true.
- * No route reads a tenant from anywhere but `resolveWorkspace`.
+ * Only a signed-in visitor may call them, and only for a workspace they are an active member
+ * of. There is no demo workspace and no sample data. No route reads a tenant from anywhere
+ * but `resolveWorkspace`.
  */
 
 export type CeceRouteKind = "chat" | "speech" | "listen" | "memory" | "config";
@@ -52,11 +50,8 @@ function limiterFor(kind: CeceRouteKind): RateLimiter {
 export type CeceAccess =
   | {
       ok: true;
-      /** The signed-in visitor, or null for a demo visitor. */
-      user: SessionUser | null;
-      /** Whether this request may use the demo workspaces. */
-      demoOpen: boolean;
-      /** The developer's own machine, where the demo may use paid services. */
+      user: SessionUser;
+      /** The developer's own machine. */
       localDevelopment: boolean;
     }
   | { ok: false; response: NextResponse };
@@ -68,11 +63,6 @@ function deny(status: number, error: string, headers?: Record<string, string>): 
 /** True on the developer's own machine. A production build never counts, whatever its Host header says. */
 export function isLocalDevelopment(request: Request): boolean {
   return process.env.NODE_ENV !== "production" && isLoopbackHost(request.headers.get("host"));
-}
-
-function callerKey(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return clampText(forwarded, 64) || "direct";
 }
 
 export async function authorizeCeceRequest(request: Request, kind: CeceRouteKind): Promise<CeceAccess> {
@@ -92,20 +82,16 @@ export async function authorizeCeceRequest(request: Request, kind: CeceRouteKind
   }
 
   const user = getSupabasePublicConfig() ? await getSessionUser() : null;
-  const localDevelopment = isLocalDevelopment(request);
-  const demoOpen = localDevelopment || process.env.CECE_PUBLIC_DEMO === "true";
-  if (!user && !demoOpen) {
-    return deny(401, "Sign in to use the assistant.");
-  }
+  if (!user) return deny(401, "Sign in to use the assistant.");
 
-  // Counted per account when there is one, so people behind one address do not share a limit.
-  const decision = limiterFor(kind).take(user ? `user:${user.userId}` : callerKey(request), Date.now());
+  // Counted per account, so people behind one address do not share a limit.
+  const decision = limiterFor(kind).take(`user:${user.userId}`, Date.now());
   if (!decision.allowed) {
     return deny(429, "Too many requests. Try again shortly.", {
       "Retry-After": String(Math.ceil(decision.retryAfterMs / 1000)),
     });
   }
-  return { ok: true, user, demoOpen, localDevelopment };
+  return { ok: true, user, localDevelopment: isLocalDevelopment(request) };
 }
 
 /** What the server itself knows about a workspace. The assistant's identity is taken from here, not from the caller. */
@@ -115,37 +101,9 @@ export interface CeceWorkspaceIdentity {
   assistantName: string;
 }
 
-let demoIndex: Promise<Map<string, CeceWorkspaceIdentity>> | null = null;
-
-function demoWorkspaces(): Promise<Map<string, CeceWorkspaceIdentity>> {
-  demoIndex ??= loadSeededWorkspaces()
-    .then(
-      (list) =>
-        new Map(
-          list.map((w) => [
-            w.tenant.slug,
-            {
-              tenantId: w.tenant.slug,
-              workspaceName: w.tenant.name,
-              assistantName: w.assistant.assistantName,
-            },
-          ]),
-        ),
-    )
-    .catch((error: unknown) => {
-      // A failed load is not remembered, so the next request tries again.
-      demoIndex = null;
-      throw error;
-    });
-  return demoIndex;
-}
-
 /**
  * The workspace a request names, or null when the caller may not use it. Memory is only ever
- * read or written under the `tenantId` returned here.
- *
- * A member's workspace is keyed by its database id and a demo workspace by its fixed slug, so
- * a real workspace can never share a memory key with a demo one, whatever slug it was given.
+ * read or written under the `tenantId` returned here, which is the workspace's database id.
  */
 export async function resolveWorkspace(
   requested: unknown,
@@ -153,14 +111,10 @@ export async function resolveWorkspace(
 ): Promise<CeceWorkspaceIdentity | null> {
   if (!isTenantSlug(requested)) return null;
 
-  if (access.user) {
-    const member = await findMemberWorkspace(access.user.userId, requested);
-    if (member) {
-      return { tenantId: member.tenantId, workspaceName: member.name, assistantName: member.assistantName };
-    }
-  }
-  if (!access.demoOpen) return null;
-  return (await demoWorkspaces()).get(requested) ?? null;
+  const member = await findMemberWorkspace(access.user.userId, requested);
+  return member
+    ? { tenantId: member.tenantId, workspaceName: member.name, assistantName: member.assistantName }
+    : null;
 }
 
 export function unknownWorkspaceResponse(): NextResponse {

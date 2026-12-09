@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 /** First visit after sign-in: the user names their business and becomes the owner of its workspace. */
 export default async function SetupPage() {
-  if (!getSupabasePublicConfig()) redirect("/demo");
+  if (!getSupabasePublicConfig()) redirect("/");
   const user = await getSessionUser();
   if (!user) redirect("/login?next=/app/setup");
   if ((await loadUserWorkspaces(user)).length > 0) redirect("/app");

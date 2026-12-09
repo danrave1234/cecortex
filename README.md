@@ -39,7 +39,6 @@ Web app routes:
 | Route | What it is |
 | --- | --- |
 | `/` | Homepage |
-| `/demo` | Cece with two sample workspaces, no account needed |
 | `/login` | Sign in with email or username and password, Google, or Facebook |
 | `/app` | Cece for the signed-in user's own workspace (`/app/setup` on first visit) |
 | `/mobile` | The phone screen the Android and iOS apps open |

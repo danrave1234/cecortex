@@ -10,9 +10,10 @@ import { loadUserWorkspaces } from "../../lib/userWorkspaces";
 // Rendered per request: what it shows depends on who is signed in.
 export const dynamic = "force-dynamic";
 
-/** Cece for the signed-in user's own business. Until sign-in is set up on this server, it shows the demo. */
+/** Cece for the signed-in user's own business. */
 export default async function LiveAssistantPage() {
-  if (!getSupabasePublicConfig()) redirect("/demo");
+  // Without sign-in configured there is no workspace to open.
+  if (!getSupabasePublicConfig()) redirect("/");
 
   const user = await getSessionUser();
   if (!user) redirect("/login?next=/app");

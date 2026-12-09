@@ -81,10 +81,9 @@ the emulator or phone reconnects. Release builds refuse plain http.
 
 ## The phone screen
 
-The app opens `/mobile`, a screen made for phones rather than a copy of the desktop console
-(`apps/web/src/components/mobile/CeceMobileApp.tsx`). It fits any phone size, tablets and
-landscape, keeps clear of notches and gesture bars, and closes sheets with Android's back
-gesture. Voice behaviour is shared with the desktop through `useCeceConversation`.
+The app opens `/mobile`, which redirects to the signed-in app at `/app` (its phone layout).
+The earlier phone-only screen ran on sample data and was removed on 2026-12-09; a phone screen
+for real workspaces is still to be built.
 
 Permissions are asked when they are needed and explained first:
 - **Microphone:** on first launch, with what it is for and a "Not now, I'll type" choice; again

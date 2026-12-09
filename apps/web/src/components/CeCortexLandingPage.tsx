@@ -637,7 +637,7 @@ export function CeCortexLandingPage() {
         <a className="ccx-logo" href="#top"><img className="ccx-logo-mark" src="/brand/cecortex-logo.svg" alt="" width={30} height={30} /><span><b>CE</b>CORTEX<sup>®</sup></span></a>
         <nav className="ccx-nav-links" aria-label="Main">
           <a href="#how">How she works</a>
-          <a href="#apps">The demo</a>
+          <a href="#apps">The app</a>
           <a href="#pricing">Pricing</a>
           <Link className="ccx-keep" href="/login">Sign in</Link>
           <a className="ccx-keep" href={ACCESS_HREF} aria-label="Email about access"><MailIcon /></a>
@@ -654,7 +654,7 @@ export function CeCortexLandingPage() {
           </div>
         </section>
 
-        <section ref={storyRef} className="ccx-story" id="how" aria-label="How Cece works, in five steps, using one real message from the demo">
+        <section ref={storyRef} className="ccx-story" id="how" aria-label="How Cece works, in five steps, using one example message">
           <div ref={pinRef} className="ccx-pin">
             <div className="ccx-rail" aria-label="Steps">
               <span ref={stateLabelRef}>Listening</span>
@@ -710,15 +710,15 @@ export function CeCortexLandingPage() {
               <div className="ccx-stat" data-in="up" style={delay(240)}><dt>Cooldown between calls</dt><dd><span data-count="5">5</span> min<small>A burst of messages rings your phone once.</small></dd></div>
               <div className="ccx-stat" data-in="up" style={delay(360)}><dt>Quiet hours</dt><dd>10–7<small>10 PM to 7 AM in Manila. Calls wait until morning.</small></dd></div>
             </dl>
-            <p className="ccx-src" data-in="up">Numbers from the seeded demo workspace, Maria Santos Realty.</p>
+            <p className="ccx-src" data-in="up">From the worked example above. Cooldown and quiet hours are settings each business chooses.</p>
           </div>
         </section>
 
         <section className="ccx-solid ccx-sec" id="apps">
           <div className="ccx-wrap">
-            <p className="ccx-tag ccx-mid" data-in="up">Inside the demo</p>
+            <p className="ccx-tag ccx-mid" data-in="up">Inside the app</p>
             <h2 className="ccx-big"><span data-in="mask" style={INLINE_BLOCK}><span className="ccx-serif">One Cece,</span> two screens</span></h2>
-            <p className="ccx-big-sub" data-in="up" style={delay(150)}>The demo runs in your browser today, as a phone view and a desk view over the same three leads. Native mobile and desktop apps are on the plan.</p>
+            <p className="ccx-big-sub" data-in="up" style={delay(150)}>Cece runs in your browser today, as a phone view and a desk view. The screens below show an example business. Native mobile and desktop apps are on the plan.</p>
             <div className="ccx-stack">
               <article className="ccx-shot" style={{ "--i": 0 } as CSSProperties} data-in="scale">
                 <div className="ccx-shot-view">
@@ -736,7 +736,7 @@ export function CeCortexLandingPage() {
                   <div><dt>Surface</dt><dd className="ccx-surface">Phone view</dd></div>
                   <div><dt>What it does</dt><dd>Cece rings with the property and the buyer on screen. Answer for the brief, or tap Later and it stays in your list.</dd></div>
                   <div><dt>You can say</dt><dd>“Hey Cece”, then talk. Or tap the orb.</dd></div>
-                  <div><dt>Demo route</dt><dd>/mobile</dd></div>
+                  <div><dt>Opens at</dt><dd>/app</dd></div>
                 </dl>
               </article>
               <article className="ccx-shot" style={{ "--i": 1 } as CSSProperties} data-in="scale">
@@ -755,7 +755,7 @@ export function CeCortexLandingPage() {
                   <div><dt>Surface</dt><dd className="ccx-surface">Desk view</dd></div>
                   <div><dt>What it does</dt><dd>Every waiting lead with the one action Cece suggests. Approve it, hold it, or ring your phone to hear the brief.</dd></div>
                   <div><dt>Shortcut</dt><dd>Ctrl K opens the command palette</dd></div>
-                  <div><dt>Demo route</dt><dd>/web</dd></div>
+                  <div><dt>Opens at</dt><dd>/app</dd></div>
                 </dl>
               </article>
               <article className="ccx-shot" style={{ "--i": 2 } as CSSProperties} data-in="scale">
@@ -815,8 +815,8 @@ export function CeCortexLandingPage() {
         <section className="ccx-solid ccx-sec" style={NO_TOP_PADDING}>
           <div className="ccx-wrap">
             <p className="ccx-tag" data-in="up">Your business, her workspace</p>
-            <Reveal text="The demo follows a real estate agent, but Cece isn't a real estate product. Every business gets its own workspace, and she learns that business from what you give her: what you sell, how you work and who your customers are." />
-            <p className="ccx-src" data-in="up" style={{ marginBottom: 22 }}>The two workspaces in the demo:</p>
+            <Reveal text="The examples follow a real estate agent, but Cece isn't a real estate product. Every business gets its own workspace, and she learns that business from what you give her: what you sell, how you work and who your customers are." />
+            <p className="ccx-src" data-in="up" style={{ marginBottom: 22 }}>Two example workspaces:</p>
             <div className="ccx-names">
               <article className="ccx-name" data-in="up" style={delay(0)}><div className="ccx-face"><canvas className="ccx-m-look" data-mini="rest" data-accent="#2563EB" data-primary="#0F172A" /></div><h3>Cece</h3><small>Maria Santos Realty</small><hr /><p>An independent agent in Manila. Warm, consultative style, in Philippine English. Branded CeCortex Realty.</p></article>
               <article className="ccx-name" data-in="up" style={delay(110)}><div className="ccx-face"><canvas className="ccx-m-look" data-mini="rest" data-accent="#0D9488" data-primary="#111827" /></div><h3>Harbor AI</h3><small>Harborstone International Realty</small><hr /><p>A brokerage in New York. Direct, executive style. Runs as Harborstone Concierge on its own domain.</p></article>
@@ -839,8 +839,8 @@ export function CeCortexLandingPage() {
           </div>
         </section>
 
-        <section className="ccx-solid ccx-briefs" aria-label="Lines Cece speaks in the demo">
-          <div className="ccx-wrap"><p className="ccx-tag" data-in="up">What she says in the demo</p></div>
+        <section className="ccx-solid ccx-briefs" aria-label="Example lines Cece speaks">
+          <div className="ccx-wrap"><p className="ccx-tag" data-in="up">What she says, in examples</p></div>
           <div data-in="up">
             {LANES.map((cards, lane) => (
               <div key={lane} className={lane === 1 ? "ccx-lane ccx-back" : "ccx-lane"}>
@@ -859,10 +859,10 @@ export function CeCortexLandingPage() {
           <div className="ccx-wrap">
             <div className="ccx-inner">
               <h2><span className="ccx-serif" data-in="mask" style={INLINE_BLOCK}>Interested in CeCortex?</span></h2>
-              <p data-in="up" style={delay(150)}>Pick up a client follow-up where you left off. The real estate demo saves client notes locally and lets you ask for them by voice.</p>
+              <p data-in="up" style={delay(150)}>Try Cece on your own business. The free trial includes thirty replies and ten minutes of listening.</p>
               <div className="ccx-row" data-in="up" style={delay(300)}>
                 <a className="ccx-pill" href={ACCESS_HREF}>Email about access <ArrowIcon /></a>
-                <Link className="ccx-pill" href="/demo">Try the demo <ArrowIcon /></Link>
+                <Link className="ccx-pill" href="/login">Start the free trial <ArrowIcon /></Link>
               </div>
             </div>
           </div>
@@ -896,7 +896,7 @@ export function CeCortexLandingPage() {
         <nav aria-label="Menu">
           <a href="#how">How she works</a>
           <a href="#about">About Cece</a>
-          <a href="#apps">The demo</a>
+          <a href="#apps">The app</a>
           <a href="#look">Her look</a>
           <a href="#pricing">Pricing</a>
           <a href={ACCESS_HREF}>Email us</a>
