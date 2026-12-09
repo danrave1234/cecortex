@@ -22,7 +22,7 @@ export type CeceClientAction =
       urgency?: "urgent" | "important";
       muted?: boolean;
       voice?: string;
-      ttsProvider?: "openai" | "elevenlabs";
+      ttsProvider?: "elevenlabs" | "edge";
     }
   | {
       /** A draft email or message shown to the user in a side panel. She never sends it. */

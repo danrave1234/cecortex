@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { EDGE_VOICES } from "../../../lib/voiceOptions";
 import "../../../components/admin/admin.css";
 import { VoiceLab, type LabCandidate } from "../../../components/admin/VoiceLab";
 import { requireAdmin } from "../../../lib/admin/access";
@@ -8,13 +9,6 @@ import { getCeceServerConfig, listElevenLabsVoices, probeVoicebox } from "../../
 export const metadata: Metadata = { title: "Voice lab | CeCortex", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
-const OPENAI_VOICES = ["marin", "cedar", "coral", "sage", "nova"];
-const EDGE_VOICES = [
-  { id: "en-US-AvaMultilingualNeural", name: "Ava" },
-  { id: "en-US-AndrewMultilingualNeural", name: "Andrew" },
-  { id: "en-US-EmmaMultilingualNeural", name: "Emma" },
-  { id: "en-US-AriaNeural", name: "Aria" },
-];
 
 export default async function VoiceLabPage() {
   await requireAdmin();
@@ -22,9 +16,6 @@ export default async function VoiceLabPage() {
   const [eleven, voicebox] = await Promise.all([listElevenLabsVoices(cfg.elevenLabsApiKey), probeVoicebox(cfg.voiceboxUrl)]);
 
   const candidates: LabCandidate[] = [
-    ...(cfg.openAiApiKey
-      ? OPENAI_VOICES.map((v) => ({ provider: "openai" as const, voice: v, name: v[0]!.toUpperCase() + v.slice(1), engine: "OpenAI gpt-4o-mini-tts" }))
-      : []),
     ...eleven.slice(0, 6).map((v) => ({ provider: "elevenlabs" as const, voice: v.id, name: v.name, engine: "ElevenLabs Flash v2.5", note: v.description })),
     ...EDGE_VOICES.map((v) => ({ provider: "edge" as const, voice: v.id, name: v.name, engine: "Microsoft Edge neural" })),
     // Saved profiles first, then a few of the built-in voices.
@@ -40,7 +31,6 @@ export default async function VoiceLabPage() {
   ];
 
   const missing = [
-    cfg.openAiApiKey ? null : "OpenAI (no OPENAI_API_KEY)",
     cfg.elevenLabsApiKey ? (eleven.length ? null : "ElevenLabs (key set, but its voices could not be listed)") : "ElevenLabs (no ELEVENLABS_API_KEY)",
     // Voicebox only exists on a developer's machine; a deployed server never has it.
     voicebox.reachable || process.env.NODE_ENV === "production" ? null : "Voicebox (the app is not running on this machine)",

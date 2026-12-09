@@ -1,4 +1,5 @@
-export type TtsProviderPreference = "openai" | "elevenlabs" | "voicebox" | "auto";
+import { EDGE_DEFAULT_VOICE } from "./voiceOptions";
+export type TtsProviderPreference = "elevenlabs" | "edge" | "voicebox" | "auto";
 
 /** ElevenLabs' "Sarah", a premade voice every account has; used until another is chosen. */
 export const ELEVENLABS_DEFAULT_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
@@ -34,24 +35,20 @@ export function getCeceServerConfig(): CeceRuntimeConfig {
   const openAiApiKey =
     rawKey && !rawKey.includes("replace_me") ? rawKey : "";
 
+  const elevenLabsApiKey = (process.env.ELEVENLABS_API_KEY ?? "").trim();
   const envProvider = process.env.CECE_TTS_PROVIDER;
-  const normalizedProvider: TtsProviderPreference =
-    envProvider === "voicebox" || envProvider === "auto" || envProvider === "elevenlabs"
-      ? envProvider
-      : "openai";
+  const chosen = envProvider === "voicebox" || envProvider === "auto" || envProvider === "elevenlabs" || envProvider === "edge";
+  // ElevenLabs when its key is set; otherwise Microsoft Edge's free neural voices.
+  const normalizedProvider: TtsProviderPreference = chosen ? envProvider : elevenLabsApiKey ? "elevenlabs" : "edge";
 
   return {
     openAiApiKey,
-    elevenLabsApiKey: (process.env.ELEVENLABS_API_KEY ?? "").trim(),
+    elevenLabsApiKey,
     openAiModel: (process.env.OPENAI_MAIN_MODEL ?? "gpt-5.4-mini").trim(),
     voiceboxUrl: (process.env.VOICEBOX_URL ?? "http://127.0.0.1:17493").replace(/\/+$/, ""),
     ttsProvider: normalizedProvider,
-    ttsProviderChosen:
-      envProvider === "openai" ||
-      envProvider === "voicebox" ||
-      envProvider === "auto" ||
-      envProvider === "elevenlabs",
-    voice: (process.env.CECE_VOICE ?? "marin").trim(),
+    ttsProviderChosen: chosen,
+    voice: (process.env.CECE_VOICE ?? "").trim(),
   };
 }
 
@@ -100,33 +97,9 @@ export async function probeVoicebox(voiceboxUrl: string): Promise<{
   }
 }
 
-export function mapToOpenAiVoice(voice: string): string {
-  const allowed = new Set([
-    "marin",
-    "cedar",
-    "coral",
-    "sage",
-    "nova",
-    "shimmer",
-    "ash",
-    "alloy",
-    "ballad",
-    "echo",
-    "fable",
-    "onyx",
-    "verse",
-  ]);
-  const v = voice.toLowerCase();
-  if (allowed.has(v)) return v;
-  return "marin";
-}
-
+/** The Edge voice to speak with: a full Edge voice name as given, otherwise Ava. */
 export function mapToEdgeNeuralVoice(voice: string): string {
-  const v = voice.toLowerCase();
-  if (v === "cedar" || v === "ash") return "en-US-AndrewMultilingualNeural";
-  if (v === "sage") return "en-US-EmmaMultilingualNeural";
-  if (v === "nova") return "en-US-AriaNeural";
-  return "en-US-AvaMultilingualNeural";
+  return /^[a-z]{2}-[A-Z]{2}-[A-Za-z]+Neural$/.test(voice.trim()) ? voice.trim() : EDGE_DEFAULT_VOICE;
 }
 
 export interface ElevenLabsVoice {

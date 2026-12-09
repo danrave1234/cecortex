@@ -65,7 +65,7 @@ interface RawSchemaAction {
   urgency: "urgent" | "important" | null;
   muted: boolean | null;
   voice: string | null;
-  ttsProvider: "openai" | "elevenlabs" | null;
+  ttsProvider: "elevenlabs" | "edge" | null;
   browserOp:
     | "open_url"
     | "web_search"
@@ -440,7 +440,7 @@ const RESPONSE_JSON_SCHEMA = {
             voice: { type: ["string", "null"] },
             ttsProvider: {
               type: ["string", "null"],
-              enum: ["openai", "elevenlabs", null],
+              enum: ["elevenlabs", "edge", null],
             },
             browserOp: {
               type: ["string", "null"],

@@ -5,7 +5,7 @@ import { synthesizeForLab, type LabProvider } from "../../../../lib/ceceTtsServe
 
 export const runtime = "nodejs";
 
-const PROVIDERS: readonly LabProvider[] = ["openai", "elevenlabs", "edge", "voicebox"];
+const PROVIDERS: readonly LabProvider[] = ["elevenlabs", "edge", "voicebox"];
 
 /** Speaks one line with one engine and voice for the admin voice lab, and reports how long it took. */
 export async function POST(request: Request) {

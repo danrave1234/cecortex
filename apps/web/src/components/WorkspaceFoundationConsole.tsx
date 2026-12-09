@@ -37,6 +37,7 @@ import {
   installOnDeviceSpeech,
   type OnDeviceSpeechStatus,
 } from "../lib/onDeviceSpeech";
+import { EDGE_VOICES } from "../lib/voiceOptions";
 import { ceceSpeech, type WakeWatchStatus } from "../lib/speechEngine";
 import { runRadialViewTransition, type SurfaceMode } from "../lib/viewTransition";
 import { normalizeCeceTranscript, parseWakeUtterance } from "../lib/wakeWord";
@@ -58,7 +59,7 @@ import {
   VolumeOnIcon,
 } from "./icons";
 
-type TtsProviderPref = "openai" | "elevenlabs" | "voicebox" | "auto";
+type TtsProviderPref = "elevenlabs" | "edge" | "voicebox" | "auto";
 
 /** What GET /api/cece/config returns: the server's default voice and model, and which services it can reach. */
 interface CeceConfigState {
@@ -77,7 +78,7 @@ interface CeceConfigState {
 /** The workspace's own voice and model, from /api/cece/workspace-settings. */
 interface WorkspaceSettingsState {
   settings: {
-    voiceEngine: "elevenlabs" | "openai" | null;
+    voiceEngine: "elevenlabs" | "edge" | null;
     voiceId: string | null;
     chatModel: string | null;
     businessProfile: string;
@@ -90,7 +91,7 @@ interface WorkspaceSettingsState {
 }
 
 type WorkspaceSettingsPatch = {
-  voice?: { engine: "elevenlabs" | "openai"; id: string } | null;
+  voice?: { engine: "elevenlabs" | "edge"; id: string } | null;
   chatModel?: string | null;
   businessProfile?: string;
   assistantPurpose?: string;
@@ -122,14 +123,6 @@ const AI_MODEL_OPTIONS = [
   { id: "gpt-5.5-pro", label: "GPT-5.5 Pro · Deep Reasoning" },
 ];
 
-const VOICE_PRESETS = [
-  { id: "marin", label: "Marin · Lifelike" },
-  { id: "cedar", label: "Cedar · Natural" },
-  { id: "coral", label: "Coral · Warm" },
-  { id: "sage", label: "Sage · Calm" },
-  { id: "nova", label: "Nova · Crisp" },
-  { id: "ash", label: "Ash · Deep" },
-];
 
 function formatModelShort(model: string): string {
   switch (model) {
@@ -503,7 +496,7 @@ export function WorkspaceFoundationConsole({
         void ceceSpeech.playBase64Audio(
           opts.preSynthesizedBase64,
           line,
-          opts.voiceProvider ?? "openai",
+          opts.voiceProvider ?? "elevenlabs",
           {
             muted: stateRef.current.muted,
             onStart: handleStart,
@@ -627,7 +620,7 @@ export function WorkspaceFoundationConsole({
               }));
             }
             // Asked for a voice by name: saved for the workspace, like a choice in settings.
-            if (action.voice && (action.ttsProvider === "elevenlabs" || action.ttsProvider === "openai")) {
+            if (action.voice && (action.ttsProvider === "elevenlabs" || action.ttsProvider === "edge")) {
               void saveWorkspacePatch({ voice: { engine: action.ttsProvider, id: action.voice } });
             }
             break;
@@ -1082,7 +1075,7 @@ export function WorkspaceFoundationConsole({
       ? "Plan voice"
       : chosen.voiceEngine === "elevenlabs"
         ? (ceceConfig?.elevenlabs?.voices.find((v) => v.id === chosen.voiceId)?.name ?? "ElevenLabs")
-        : (VOICE_PRESETS.find((v) => v.id === chosen.voiceId)?.label.split(" ")[0] ?? "Standard voice");
+        : (EDGE_VOICES.find((v) => v.id === chosen.voiceId)?.name ?? "Free voice");
     if (!workspaceSettings?.canChangeModel) return voiceLabel;
     return `${formatModelShort(chosen?.chatModel ?? ceceConfig?.model ?? "")} · ${voiceLabel}`;
   }, [ceceConfig, workspaceSettings]);
@@ -1499,24 +1492,26 @@ ${draft.body}` : draft.body;
                             {v.name}
                           </button>
                         ))}
-                        {VOICE_PRESETS.map((vp) => (
+                        {EDGE_VOICES.map((vp) => (
                           <button
                             key={vp.id}
                             type="button"
                             className="whisper-chip"
+                            title="Microsoft Edge neural voice: free, no limit"
                             data-active={
-                              workspaceSettings?.settings.voiceEngine === "openai" &&
+                              workspaceSettings?.settings.voiceEngine === "edge" &&
                               workspaceSettings.settings.voiceId === vp.id
                             }
-                            onClick={() => void saveWorkspacePatch({ voice: { engine: "openai", id: vp.id } })}
+                            onClick={() => void saveWorkspacePatch({ voice: { engine: "edge", id: vp.id } })}
                           >
-                            {vp.label}
+                            {vp.name} · Free
                           </button>
                         ))}
                       </div>
                       <p className="memory-drawer-note">
-                        Your choice is saved for this workspace. When a plan&apos;s voice allowance is used up,
-                        {" "}{assistantName} speaks with the free standard voice.
+                        ElevenLabs voices count against your plan&apos;s voice allowance; voices marked Free are
+                        Microsoft Edge voices with no limit. When the allowance is used up, {assistantName} speaks
+                        with a free voice.
                       </p>
                     </div>
 

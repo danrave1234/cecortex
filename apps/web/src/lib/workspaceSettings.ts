@@ -14,8 +14,8 @@ import { createAdminClient } from "./supabase/server";
 export const CHAT_MODELS = ["gpt-5.4-mini", "gpt-5.4", "gpt-5.5", "gpt-5.5-pro", "gpt-4.1-mini", "gpt-4.1"] as const;
 export type ChatModel = (typeof CHAT_MODELS)[number];
 
-/** Speech engines a workspace may choose. The free voice needs no choice: it is the fallback. */
-export const WORKSPACE_VOICE_ENGINES = ["elevenlabs", "openai"] as const;
+/** Speech engines a workspace may choose: ElevenLabs (paid, within the plan) or Edge (free). */
+export const WORKSPACE_VOICE_ENGINES = ["elevenlabs", "edge"] as const;
 export type WorkspaceVoiceEngine = (typeof WORKSPACE_VOICE_ENGINES)[number];
 
 export interface WorkspaceSettings {
