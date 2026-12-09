@@ -374,3 +374,18 @@ Not done:
   Secrets come from `scripts/push-worker-secrets.ps1`; the generated webhook tokens are kept in
   `apps/api/.dev.vars` (git-ignored). `FACEBOOK_APP_SECRET` is not set until a Facebook app exists,
   so Facebook event posts are refused until then.
+
+## Sign-in providers in production (2026-12-09)
+
+- Google: OAuth consent screen "In production" (project `cecortex`), home page, privacy and terms
+  links set, authorized domains `cecortex.vercel.app` and the Supabase project domain. Basic
+  scopes only, so no Google review is needed.
+- Facebook: Meta app "CeCortex" (ID 1955477088772296), Facebook Login with `email` and
+  `public_profile`, redirect `https://izkzpygerzehjwceefal.supabase.co/auth/v1/callback`, privacy,
+  terms and data deletion links. The app is unpublished: only people with a role on the app can
+  sign in until Meta's business verification and App Review are done. The app icon (1024 px) still
+  has to be uploaded on App settings > Basic before submitting for review.
+- Vercel: `NEXT_PUBLIC_AUTH_PROVIDERS=google,facebook`, `SITE_URL=https://cecortex.vercel.app`.
+- Not done: custom SMTP in Supabase. Until it is set, sign-up confirmation and password reset
+  emails only reach the project's own team. Then switch the Supabase email templates to
+  `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=signup` (and `type=recovery&next=/login/reset`).
