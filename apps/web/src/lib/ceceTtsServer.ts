@@ -7,6 +7,7 @@ import {
 import {
   ELEVENLABS_DEFAULT_VOICE_ID,
   getCeceServerConfig,
+  VOICEBOX_DEFAULT_VOICE,
   mapToEdgeNeuralVoice,
   mapToOpenAiVoice,
   probeVoicebox,
@@ -134,30 +135,34 @@ async function synthesizeVoicebox(
   const probe = await probeVoicebox(voiceboxUrl);
   if (!probe.reachable || probe.profiles.length === 0) return null;
 
+  const wanted = requestedVoice.toLowerCase();
   const matched =
-    probe.profiles.find(
-      (p) =>
-        p.name.toLowerCase() === requestedVoice.toLowerCase() ||
-        p.id === requestedVoice,
-    ) ?? probe.profiles[0]!;
+    probe.profiles.find((p) => p.id === requestedVoice || p.name.toLowerCase() === wanted) ??
+    // A saved profile (for example a cloned "Cece") beats the built-in voices.
+    probe.profiles.find((p) => p.kind === "profile") ??
+    probe.profiles.find((p) => p.id === VOICEBOX_DEFAULT_VOICE) ??
+    probe.profiles[0]!;
 
   const res = await fetch(`${voiceboxUrl}/v1/audio/speech`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      // OpenAI's model id means "this voice's own engine" to Voicebox.
       model: "tts-1",
-      voice: matched.name,
+      voice: matched.id,
       input: text,
+      response_format: "mp3",
     }),
-    signal: AbortSignal.timeout(12000),
+    // The first request after Voicebox starts loads the model onto the GPU, which takes a while.
+    signal: AbortSignal.timeout(30000),
   });
   if (!res.ok) return null;
   const arr = new Uint8Array(await res.arrayBuffer());
   if (arr.byteLength < 256) return null;
   return {
     buffer: arr,
-    contentType: res.headers.get("content-type") || "audio/wav",
-    provider: `voicebox:${matched.name}`,
+    contentType: res.headers.get("content-type") || "audio/mpeg",
+    provider: `voicebox-${matched.engine || "local"}:${matched.name}`,
   };
 }
 

@@ -85,7 +85,7 @@ interface CeceConfigState {
   voicebox: {
     url: string;
     reachable: boolean;
-    profiles: Array<{ id: string; name: string }>;
+    profiles: Array<{ id: string; name: string; engine?: string; kind?: "profile" | "preset" }>;
   };
 }
 
@@ -1943,7 +1943,7 @@ export function WorkspaceFoundationConsole({
                         >
                           <span>
                             {ceceConfig?.voicebox.reachable
-                              ? `Voicebox Local (${ceceConfig.voicebox.profiles.length} profiles)`
+                              ? `Voicebox Local (${ceceConfig.voicebox.profiles.length} voices)`
                               : "Voicebox Local (launch app on 127.0.0.1:17493)"}
                           </span>
                           {ceceConfig?.ttsProvider === "voicebox" &&
@@ -1976,18 +1976,23 @@ export function WorkspaceFoundationConsole({
                     ceceConfig.voicebox.reachable &&
                     ceceConfig.voicebox.profiles.length > 0 ? (
                       <div className="drawer-group">
-                        <span className="drawer-label">Voicebox Profile</span>
+                        <span className="drawer-label">Voicebox Voice</span>
                         <div className="chip-grid">
-                          {ceceConfig.voicebox.profiles.map((prof) => (
+                          {/* Saved profiles first, then the first dozen built-in voices; the full list is long. */}
+                          {[
+                            ...ceceConfig.voicebox.profiles.filter((p) => p.kind === "profile"),
+                            ...ceceConfig.voicebox.profiles.filter((p) => p.kind !== "profile").slice(0, 12),
+                          ].map((prof) => (
                             <button
                               key={prof.id}
                               type="button"
                               className="whisper-chip"
-                              data-active={ceceConfig.voice === prof.name}
+                              title={prof.engine ? `${prof.engine} · ${prof.id}` : prof.id}
+                              data-active={ceceConfig.voice === prof.id || ceceConfig.voice === prof.name}
                               onClick={() =>
                                 void saveServerPatch({
                                   ttsProvider: "voicebox",
-                                  voice: prof.name,
+                                  voice: prof.id,
                                 })
                               }
                             >

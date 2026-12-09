@@ -343,3 +343,19 @@ Not done:
 - List prices per 1,000 characters: OpenAI about $0.017, ElevenLabs Flash about $0.05, Edge free.
 - The trial uses Edge, so a failed Edge request means a silent reply; worth retrying or adding a
   second free engine before real users rely on it.
+
+## Voicebox (installed 2026-12-09)
+
+- Voicebox 0.7.2 is installed on this PC (`%LOCALAPPDATA%\Voicebox`, MIT, from
+  github.com/jamiepine/voicebox, checksum checked against the release). Its server listens on
+  `http://127.0.0.1:17493` while the app is open. The Kokoro 82M model is downloaded.
+- CeCortex uses its OpenAI-style routes: `GET /v1/audio/voices` (saved profiles first, then
+  built-in voices such as `kokoro:af_heart`), `POST /v1/audio/speech` (MP3) and
+  `POST /v1/audio/transcriptions` (local Whisper, free; needs a Whisper model downloaded).
+- Without a saved profile Cece uses Kokoro "Heart". The trial's free voice tries Voicebox first,
+  then Edge.
+- Voice lab, same 92-character line, on the CPU (the CUDA add-on is not installed):
+  Kokoro 1.5 to 2.8 s, no failures; OpenAI 1.9 to 3.0 s; ElevenLabs 0.3 to 0.7 s;
+  Edge 1.2 s with 1 of 4 failing. The first Kokoro request after loading took 5.2 s.
+- Voicebox only exists on a machine that runs it. A deployed server needs its own Voicebox
+  (Voicebox ships a standalone CUDA server build) or falls back to Edge.

@@ -214,7 +214,8 @@ export function buildChatContext(raw: unknown, workspace: CeceWorkspaceIdentity)
   };
 }
 
-const VOICE_NAME = /^[\p{L}\p{N} ._-]{1,40}$/u;
+// Letters, digits and simple punctuation, plus ":" for Voicebox's built-in voices ("kokoro:af_heart").
+const VOICE_NAME = /^[\p{L}\p{N} ._:-]{1,64}$/u;
 
 /** True for a voice or voice-profile name: letters, digits, spaces and simple punctuation. */
 export function isVoiceName(value: unknown): value is string {

@@ -8,10 +8,18 @@ export const TTS_PROVIDER_PREFERENCES: readonly TtsProviderPreference[] = ["open
 /** ElevenLabs' "Sarah", a premade voice every account has; used until another is chosen. */
 export const ELEVENLABS_DEFAULT_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
 
+/** A voice Voicebox can speak with: a saved profile, or a built-in voice such as `kokoro:af_heart`. */
 export interface VoiceboxProfile {
   id: string;
   name: string;
+  /** The engine that speaks it (kokoro, qwen, chatterbox...). */
+  engine: string;
+  kind: "profile" | "preset";
+  language: string;
 }
+
+/** Kokoro's "Heart": small, fast and warm, and built in, so Cece has a voice before any profile exists. */
+export const VOICEBOX_DEFAULT_VOICE = "kokoro:af_heart";
 
 export interface CeceRuntimeConfig {
   openAiApiKey: string;
@@ -119,33 +127,36 @@ export async function probeVoicebox(voiceboxUrl: string): Promise<{
   profiles: VoiceboxProfile[];
 }> {
   try {
-    const res = await fetch(`${voiceboxUrl}/profiles`, {
+    // Voicebox's OpenAI-style voice list: saved profiles first, then every engine's built-in voices.
+    const res = await fetch(`${voiceboxUrl}/v1/audio/voices`, {
       method: "GET",
-      signal: AbortSignal.timeout(400),
+      signal: AbortSignal.timeout(800),
       cache: "no-store",
     });
     if (!res.ok) {
       return { reachable: false, profiles: [] };
     }
-    const json = (await res.json()) as unknown;
-    const rawList = Array.isArray(json)
-      ? json
-      : typeof json === "object" &&
-          json !== null &&
-          Array.isArray((json as { profiles?: unknown[] }).profiles)
-        ? (json as { profiles: unknown[] }).profiles
-        : [];
+    const json = (await res.json()) as { data?: unknown };
+    const rawList = Array.isArray(json.data) ? json.data : [];
 
     const profiles: VoiceboxProfile[] = rawList
       .map((item) => {
         if (typeof item !== "object" || item === null) return null;
         const rec = item as Record<string, unknown>;
-        const id = String(rec.id ?? rec.profile_id ?? rec.name ?? "").trim();
-        const name = String(rec.name ?? rec.profile_name ?? id).trim();
-        if (!name) return null;
-        return { id: id || name, name };
+        const id = String(rec.id ?? "").trim();
+        const name = String(rec.name ?? id).trim();
+        if (!id || !name) return null;
+        return {
+          id,
+          name,
+          engine: String(rec.engine ?? ""),
+          kind: rec.source === "profile" ? "profile" : "preset",
+          language: String(rec.language ?? ""),
+        } satisfies VoiceboxProfile;
       })
-      .filter((p): p is VoiceboxProfile => p !== null);
+      .filter((p): p is VoiceboxProfile => p !== null)
+      // Cece speaks English.
+      .filter((p) => !p.language || p.language.toLowerCase().startsWith("en"));
 
     return { reachable: true, profiles };
   } catch {

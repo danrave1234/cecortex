@@ -134,15 +134,15 @@ export async function POST(request: Request) {
     }
   }
 
-  // 2. Voicebox Local Whisper Turbo fallback (http://127.0.0.1:17493/transcribe)
+  // 2. Voicebox's local Whisper, through its OpenAI-style route. Free, so no allowance applies.
   const vb = await probeVoicebox(cfg.voiceboxUrl);
   if (vb.reachable) {
     try {
       const vbForm = new FormData();
       vbForm.append("file", file, filename);
-      vbForm.append("model", "turbo");
+      vbForm.append("model", "whisper-1");
       vbForm.append("language", SPEECH_LANGUAGE);
-      const res = await fetch(`${cfg.voiceboxUrl}/transcribe`, {
+      const res = await fetch(`${cfg.voiceboxUrl}/v1/audio/transcriptions`, {
         method: "POST",
         body: vbForm,
         signal: AbortSignal.timeout(10000),

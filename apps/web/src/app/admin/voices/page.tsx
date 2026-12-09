@@ -27,7 +27,16 @@ export default async function VoiceLabPage() {
       : []),
     ...eleven.slice(0, 6).map((v) => ({ provider: "elevenlabs" as const, voice: v.id, name: v.name, engine: "ElevenLabs Flash v2.5", note: v.description })),
     ...EDGE_VOICES.map((v) => ({ provider: "edge" as const, voice: v.id, name: v.name, engine: "Microsoft Edge neural" })),
-    ...voicebox.profiles.slice(0, 4).map((p) => ({ provider: "voicebox" as const, voice: p.name, name: p.name, engine: "Voicebox (this machine)" })),
+    // Saved profiles first, then a few of the built-in voices.
+    ...[...voicebox.profiles.filter((p) => p.kind === "profile"), ...voicebox.profiles.filter((p) => p.kind === "preset")]
+      .slice(0, 6)
+      .map((p) => ({
+        provider: "voicebox" as const,
+        voice: p.id,
+        name: p.name,
+        engine: `Voicebox ${p.engine || ""} (this machine)`.replace("  ", " "),
+        note: p.kind === "profile" ? "Your saved profile" : p.id,
+      })),
   ];
 
   const missing = [
