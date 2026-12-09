@@ -42,14 +42,17 @@ export function newFacebookState(): string {
 }
 
 export function facebookAuthUrl(cfg: FacebookConfig, redirectUri: string, state: string): string {
+  // An app built for Facebook Login for Business asks for its permissions through a saved
+  // configuration in the Meta dashboard, not a scope list.
+  const configId = process.env.FACEBOOK_LOGIN_CONFIG_ID?.trim();
   const params = new URLSearchParams({
     client_id: cfg.appId,
     redirect_uri: redirectUri,
     state,
     response_type: "code",
-    scope: FACEBOOK_SCOPES.join(","),
-    // Asks again for anything declined before, so a second try can grant what was missed.
-    auth_type: "rerequest",
+    ...(configId
+      ? { config_id: configId, override_default_response_type: "true" }
+      : { scope: FACEBOOK_SCOPES.join(","), auth_type: "rerequest" }),
   });
   return `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth?${params.toString()}`;
 }

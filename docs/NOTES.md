@@ -482,7 +482,7 @@ Not done:
   metrics were removed in 2026. When Meta reports no views, they show as null instead of failing.
   As with Google, turns use `OPENAI_PRIVATE_API_KEY`, and open/search/copy actions are dropped
   after Page content is read.
-- Setup: Vercel needs `FACEBOOK_APP_ID` (1955477088772296) and `FACEBOOK_APP_SECRET`. The Meta app
+- Setup: the Page connection uses its own Meta app, "CeCortex Pages" (ID 1878034639856921, Facebook Login for Business), because the sign-in app cannot hold Page permissions. Vercel needs `FACEBOOK_APP_ID` (1878034639856921), `FACEBOOK_APP_SECRET` (that app's secret) and `FACEBOOK_LOGIN_CONFIG_ID` (1153367777290477, the "Cece read Pages" configuration). The Meta app
   needs the Pages use case with those permissions, and
   `https://cecortex.vercel.app/api/connections/facebook/callback` as a valid OAuth redirect URI.
   While the app is unpublished, only people with a role on the app can connect. Everyone else
