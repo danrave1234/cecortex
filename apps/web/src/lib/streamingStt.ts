@@ -14,6 +14,16 @@ const TARGET_RATE = 16000;
 /** A token unused this long is fetched again; ElevenLabs' tokens last 15 minutes. */
 const TOKEN_MAX_AGE_MS = 12 * 60_000;
 
+/**
+ * Tells the screen that paid listening was refused (402: out of credits, 429: Credit saver or no
+ * listening allowed), so it can re-read credits or show the top-up screen instead of going quiet.
+ */
+export function reportListeningRefused(status: number): void {
+  if ((status === 402 || status === 429) && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("cece:listening-refused", { detail: { status } }));
+  }
+}
+
 /** Averages blocks of samples down to 16 kHz 16-bit PCM, the format the transcribers take. */
 export function downsampleTo16kPcm(chunks: Float32Array[], inputSampleRate: number): Int16Array {
   let totalLen = 0;
@@ -68,7 +78,10 @@ async function requestToken(tenantId: string): Promise<string | null> {
       body: JSON.stringify({ tenantId }),
       signal: AbortSignal.timeout(5000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      reportListeningRefused(res.status);
+      return null;
+    }
     const data = (await res.json()) as { token?: unknown };
     return typeof data.token === "string" && data.token ? data.token : null;
   } catch {

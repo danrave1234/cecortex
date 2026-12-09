@@ -16,6 +16,7 @@ import {
   redactSensitive,
   safeBrowserTarget,
   toBrandingCssVariables,
+  LOW_BALANCE_SAVER_CREDITS,
 } from "@cecortex/domain";
 import type {
   CeceChatTurnResponse,
@@ -542,16 +543,20 @@ export function WorkspaceFoundationConsole({
     [assistantName],
   );
 
+  const creditsReadSeq = useRef(0);
   const refreshCredits = useCallback(async () => {
+    // Reads can finish out of order; only the latest one may update the screen.
+    const seq = ++creditsReadSeq.current;
     try {
       const res = await fetch(`/api/cece/credits?tenantId=${encodeURIComponent(activeWorkspace.tenant.slug)}`, {
         cache: "no-store",
       });
-      if (!res.ok) return;
+      if (!res.ok || seq !== creditsReadSeq.current) return;
       const data = (await res.json()) as {
         balance: number | null;
         saver?: { active: boolean; reason: "chosen" | "low_balance" | null };
       };
+      if (seq !== creditsReadSeq.current) return;
       if (typeof data.balance === "number") setCreditsLeft(data.balance);
       if (data.saver) setSaver({ active: data.saver.active, reason: data.saver.reason });
     } catch {
@@ -563,6 +568,20 @@ export function WorkspaceFoundationConsole({
 
   useEffect(() => {
     void refreshCredits();
+    // Usage between replies (listening, "Hey Cece") and top-ups an admin adds change the balance
+    // and Credit saver too, so they are re-read every minute.
+    const timer = window.setInterval(() => void refreshCredits(), 60_000);
+    // A refused listen means the balance or saver changed: re-read now, or show the top-up screen.
+    const onRefused = (event: Event) => {
+      const status = (event as CustomEvent<{ status: number }>).detail?.status;
+      if (status === 402) window.location.reload();
+      else void refreshCredits();
+    };
+    window.addEventListener("cece:listening-refused", onRefused);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("cece:listening-refused", onRefused);
+    };
   }, [refreshCredits]);
 
   useEffect(() => {
@@ -971,8 +990,10 @@ export function WorkspaceFoundationConsole({
         setStatusCue(`Say "Hey Cece"`);
         if (reason === "needs_stt_provider") {
           setCaption(`Live listening isn't available in this browser. Type to ${assistantName} instead.`);
+        } else if (reason === "out_of_credits") {
+          window.location.reload();
         } else if (reason === "listening_limit") {
-          setCaption(`Today's voice listening is used up. Type to ${assistantName} instead.`);
+          setCaption(`Paid listening is off (Credit saver, or credits are low). Try again or type to ${assistantName}.`);
         } else if (reason === "mic_denied") {
           setCaption("Allow microphone access");
         } else {
@@ -1267,7 +1288,7 @@ export function WorkspaceFoundationConsole({
                 <button
                   type="button"
                   className="home-back-pill trial-pill"
-                  data-low={creditsLeft <= 5 && !viewer.isAdmin ? "true" : undefined}
+                  data-low={creditsLeft < LOW_BALANCE_SAVER_CREDITS && !viewer.isAdmin ? "true" : undefined}
                   title="See where your credits go"
                   onClick={() => setActiveDrawer("usage")}
                 >
@@ -1524,7 +1545,7 @@ export function WorkspaceFoundationConsole({
                               ? saver.reason === "low_balance"
                                 ? "On by itself while credits are low: only replies use credits."
                                 : "On: only replies use credits."
-                              : "Off. Turn it on in Voice settings to make credits last longer."}
+                              : "Off. Turn it on to make credits last longer."}
                           </p>
                           <div className="segmented">
                             {([false, true] as const).map((on) => (
@@ -1555,8 +1576,9 @@ export function WorkspaceFoundationConsole({
                             </ul>
                           )}
                           <p className="memory-drawer-note">
-                            Free voices, notes and settings use no credits. Listening for &ldquo;Hey Cece&rdquo; uses a
-                            little each time it hears speech; turn it off when you don&apos;t need it.
+                            {saver.active
+                              ? "Free voices, notes, settings and listening use no credits while Credit saver is on."
+                              : "Free voices, notes and settings use no credits. Listening for “Hey Cece” uses a little each time it hears speech; turn it off when you don't need it."}
                           </p>
                         </div>
 

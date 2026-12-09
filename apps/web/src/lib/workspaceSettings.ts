@@ -107,7 +107,8 @@ export async function readWorkspaceSettings(tenantId: string): Promise<Workspace
   if (error) {
     // A reply still goes out with the defaults; the cause is logged for the operator.
     console.error("[settings] could not read workspace settings", { tenantId, error: error.message });
-    return DEFAULT_WORKSPACE_SETTINGS;
+    // Fail safe: without the stored settings nothing paid beyond replies runs.
+    return { ...DEFAULT_WORKSPACE_SETTINGS, creditSaver: true };
   }
   if (!data) return DEFAULT_WORKSPACE_SETTINGS;
   return {

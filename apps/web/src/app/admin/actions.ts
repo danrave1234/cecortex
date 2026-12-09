@@ -52,6 +52,7 @@ export async function addCreditsAction(_previous: AdminFormState, form: FormData
     return { error: "Enter an amount of credits, for example 500 (or -50 to correct)." };
   }
   const rounded = Math.round(credits * 100) / 100;
+  if (rounded === 0) return { error: "Enter at least 0.01 credits." };
 
   const admin = createAdminClient();
   if (!admin) return { error: "SUPABASE_SERVICE_ROLE_KEY is not set on this server." };

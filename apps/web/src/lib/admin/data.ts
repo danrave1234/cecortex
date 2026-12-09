@@ -153,7 +153,11 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   const rules = creditRules();
   const creditRows = await Promise.all(
     (tenants.data ?? []).map(async (tenant) => {
-      const { data } = await admin.rpc("credit_summary", { p_tenant_id: tenant.id as string });
+      const { data, error } = await admin.rpc("credit_summary", { p_tenant_id: tenant.id as string });
+      if (error) {
+        console.error("[admin] credit summary failed", { tenantId: tenant.id, error: error.message });
+        return [tenant.id as string, { granted: Number.NaN, balance: Number.NaN }] as const;
+      }
       const row = (Array.isArray(data) ? data[0] : data) as { granted?: number | string; used_cost_micros?: number | string } | null;
       const granted = Number(row?.granted) || 0;
       return [tenant.id as string, { granted, balance: creditBalance(granted, Number(row?.used_cost_micros) || 0, rules) }] as const;
@@ -210,7 +214,7 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     totals: {
       workspaces: workspaces.length,
       users: users.length,
-      outOfCredits: workspaces.filter((w) => w.allowance.locked).length,
+      outOfCredits: workspaces.filter((w) => w.allowance.locked && !Number.isNaN(w.credits.balance)).length,
       costThisMonthUsd: Math.round(workspaces.reduce((sum, w) => sum + w.costThisMonthUsd, 0) * 1e6) / 1e6,
       repliesToday: [...tally.values()].reduce((sum, t) => sum + t.repliesToday, 0),
       costByProvider: [...byProvider.entries()]

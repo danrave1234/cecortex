@@ -29,7 +29,6 @@ export default async function LiveAssistantPage() {
     return (
       <Paywall
         email={user.email}
-        isAdmin={isAdminUser(user)}
         summary={{
           workspaceName: workspace.tenant.name,
           assistantName: workspace.assistant.assistantName,

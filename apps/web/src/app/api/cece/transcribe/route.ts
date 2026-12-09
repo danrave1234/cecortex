@@ -108,16 +108,20 @@ export async function POST(request: Request) {
       return transcriptionResponse(data.text ?? "", `openai-${model}`);
     };
 
-    const result =
-      (await attemptOpenAi("gpt-4o-mini-transcribe").catch(() => null)) ??
-      (await attemptOpenAi("whisper-1").catch(() => null));
+    let usedModel: "gpt-4o-mini-transcribe" | "whisper-1" = "gpt-4o-mini-transcribe";
+    let result = await attemptOpenAi("gpt-4o-mini-transcribe").catch(() => null);
+    if (!result) {
+      usedModel = "whisper-1";
+      result = await attemptOpenAi("whisper-1").catch(() => null);
+    }
     if (result) {
       recordUsageAfterResponse(workspace, access.user?.userId ?? null, {
         category: "stt_seconds",
         provider: "openai",
-        model: "gpt-4o-mini-transcribe",
+        model: usedModel,
         quantity: clipSeconds,
-        estimatedCostUsdMicros: clipSeconds * SERVER_LISTENING_USD_MICROS_PER_SECOND,
+        // whisper-1 costs about $0.006 a minute, twice the mini model, so it is charged as itself.
+        estimatedCostUsdMicros: clipSeconds * SERVER_LISTENING_USD_MICROS_PER_SECOND * (usedModel === "whisper-1" ? 2 : 1),
         // "Hey Cece" checks are listening too, labelled so a customer can see what used credits.
         source: formData.get("purpose") === "wake" ? "web_wake" : "web_listening",
       });

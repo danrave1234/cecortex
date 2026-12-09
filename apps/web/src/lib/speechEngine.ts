@@ -1,7 +1,7 @@
 "use client";
 
 import { requireOnDevice, type OnDeviceSpeechStatus } from "./onDeviceSpeech";
-import { downsampleTo16kPcm, prepareStreamingToken, StreamingTranscriber } from "./streamingStt";
+import { downsampleTo16kPcm, prepareStreamingToken, reportListeningRefused, StreamingTranscriber } from "./streamingStt";
 import { normalizeCeceTranscript, parseWakeUtterance } from "./wakeWord";
 
 export type WakeWatchStatus =
@@ -1093,7 +1093,10 @@ class CeceSpeechController {
                 // a correctly heard "Hey Cece" without a word.
                 signal: AbortSignal.timeout(15000),
               });
-              if (!res.ok) return "";
+              if (!res.ok) {
+                reportListeningRefused(res.status);
+                return "";
+              }
               const data = (await res.json()) as { text?: string };
               return data.text ?? "";
             };
@@ -1310,6 +1313,7 @@ class CeceSpeechController {
       });
       const data = (await res.json()) as { text?: string; error?: string };
       if (!res.ok) {
+        reportListeningRefused(res.status);
         return { text: "", error: data.error ?? "transcribe_failed" };
       }
       return { text: normalizeCeceTranscript(data.text ?? "") };

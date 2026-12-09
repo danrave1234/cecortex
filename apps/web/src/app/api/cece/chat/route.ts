@@ -231,10 +231,10 @@ function localTurn(
 
 const firstNameOf = (fullName: string): string => fullName.split(" ")[0] ?? fullName;
 
-/** Said when a paid plan has used today's replies; the rules still answer what they can. */
+/** Said when the AI model cannot be used (no credits, or they could not be read); the rules still answer what they can. */
 function allowanceTurn(): CeceChatTurnResponse {
   return localTurn(
-    "That's today's replies used. I can still change settings and take notes.",
+    "I can't reach the AI right now. I can still change settings and take notes.",
   );
 }
 
@@ -692,6 +692,14 @@ export async function POST(request: Request) {
     openAiBody.temperature = 0.45;
   }
 
+  // A voice clip started early, while the reply was still streaming. Declared out here so the
+  // error path can still charge it: it was made, so it was paid for.
+  let pendingTts: Promise<SynthesizedClip | null> | null = null;
+  let startedTtsForText: string | null = null;
+  const chargeUnusedClip = async () => {
+    const clip = pendingTts ? await pendingTts.catch(() => null) : null;
+    if (clip && startedTtsForText && isPaidFreshClip(clip)) chargeVoice(clip, startedTtsForText);
+  };
   try {
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
@@ -713,8 +721,6 @@ export async function POST(request: Request) {
     const decoder = new TextDecoder();
     let sseBuffer = "";
     let fullJson = "";
-    let pendingTts: Promise<SynthesizedClip | null> | null = null;
-    let startedTtsForText: string | null = null;
     let reportedUsage: OpenAiStreamUsage | null = null;
 
     while (true) {
@@ -802,6 +808,8 @@ export async function POST(request: Request) {
     };
 
     const matchingPending = startedTtsForText === spokenReply ? pendingTts : null;
+    // The early clip was for different words: it is not played, but it was still made and paid.
+    if (!matchingPending) await chargeUnusedClip();
 
     return NextResponse.json(
       await attachAudio(
@@ -817,6 +825,7 @@ export async function POST(request: Request) {
     // The model call, its streaming or its JSON failed: she answers from the rules instead, and
     // the cause is logged (never the user's words).
     console.error("[chat] model turn failed", error instanceof Error ? `${error.name}: ${error.message.slice(0, 160)}` : error);
+    await chargeUnusedClip();
     return replyLocally(runLocalFallback(message, context, memories));
   }
 }
