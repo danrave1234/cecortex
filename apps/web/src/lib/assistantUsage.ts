@@ -175,7 +175,7 @@ export async function recordAssistantUsage(
   if (error) console.error("[usage] could not record usage", { tenantId: workspace.tenantId, error: error.message });
 }
 
-/** Cost of one model reply from the provider's own token counts. */
-export function chatCostUsdMicros(model: string, inputTokens: number, outputTokens: number): number {
-  return estimateModelCostUsdMicros("openai", model, inputTokens, outputTokens);
+/** Cost of one model reply from the provider's own token counts, cached input at its own price. */
+export function chatCostUsdMicros(model: string, inputTokens: number, outputTokens: number, cachedInputTokens = 0): number {
+  return estimateModelCostUsdMicros("openai", model, inputTokens, outputTokens, cachedInputTokens);
 }

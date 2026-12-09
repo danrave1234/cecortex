@@ -1,6 +1,7 @@
 import {
   CECE_RULES_VERSION,
   clampText,
+  matchQuickReply,
   redactSensitive,
   sanitizeChatHistory,
   selectRelevantFacts,
@@ -286,6 +287,21 @@ function resolveKnownSiteUrl(rawTarget: string): string | null {
   return null;
 }
 
+/** "Stop", "cancel", "never mind", "don't send it": the person wants whatever is under way stopped. */
+function isCancelRequest(message: string): boolean {
+  return /^(?:hey\s+cece[,\s]+)?(?:please\s+)?(?:stop(?: it)?|cancel(?: it| that| the email| sending)?|wait|undo|hold on|never ?mind|forget it|don'?t send(?: it)?|do not send(?: it)?)[.!]?$/i.test(
+    message.trim(),
+  );
+}
+
+/**
+ * Stops every countdown on the cards (an email about to send, an event about to be added) and
+ * ends the talk, as "stop" always has.
+ */
+function cancelTurn(): CeceChatTurnResponse {
+  return localTurn("Stopped.", [{ type: "cancel_pending" }], true);
+}
+
 /** Shapes a fallback reply. Every one keeps the conversation open unless told otherwise. */
 function localTurn(
   spokenReply: string,
@@ -345,9 +361,7 @@ function matchLocalIntent(
   const lower = message.trim().toLowerCase();
 
   // "Stop", "cancel", "don't send": stops every countdown at once, with no model in the way.
-  if (/^(?:hey\s+cece[,\s]+)?(?:stop|cancel|wait|undo|hold on|don'?t send(?: it)?|do not send(?: it)?|cancel (?:it|that|the email|sending))[.!]?$/i.test(message.trim())) {
-    return localTurn("Stopped.", [{ type: "cancel_pending" }]);
-  }
+  if (isCancelRequest(message)) return cancelTurn();
 
   // "Close those", "clear the screen": tidying the cards beside her needs no model.
   if (
@@ -875,6 +889,15 @@ export async function POST(request: Request) {
       ),
     );
   };
+  // "Stop" and "cancel" come first: besides ending the talk they must stop any card counting down
+  // to send an email or add an event, which the quick reply alone would leave running.
+  if (isCancelRequest(message)) return replyLocally(cancelTurn());
+  // Thanks, "okay" and simple app controls need no model: a reply would cost about 2,600
+  // input tokens and a longer spoken line. Out of credits, they still work.
+  const quickReply = matchQuickReply(message, { history, firstName: context.firstName });
+  if (quickReply) {
+    return replyLocally(localTurn(quickReply.spokenReply, quickReply.actions, quickReply.endConversation));
+  }
 
   // Rules first: a plain request that a rule answers never reaches the model. A message with a
   // link goes to the model, which has the page.
@@ -1059,6 +1082,7 @@ export async function POST(request: Request) {
     // Counted whether or not the reply parses: the provider has already charged for it.
     const inputTokens = reportedUsage?.prompt_tokens ?? 0;
     const outputTokens = reportedUsage?.completion_tokens ?? 0;
+    const cachedInputTokens = reportedUsage?.prompt_tokens_details?.cached_tokens ?? 0;
     recordUsageAfterResponse(workspace, userId, {
       category: "ai_tokens",
       provider: "openai",
@@ -1066,7 +1090,7 @@ export async function POST(request: Request) {
       quantity: inputTokens + outputTokens,
       inputTokens,
       outputTokens,
-      estimatedCostUsdMicros: chatCostUsdMicros(chatModel, inputTokens, outputTokens),
+      estimatedCostUsdMicros: chatCostUsdMicros(chatModel, inputTokens, outputTokens, cachedInputTokens),
       source: "web_chat",
     });
 

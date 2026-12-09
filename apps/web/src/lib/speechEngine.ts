@@ -986,6 +986,11 @@ class CeceSpeechController {
         let checkingWake = false;
         // The utterance being streamed, when the workspace streams; null while uploading clips.
         let wakeStream: StreamingTranscriber | null = null;
+        let wakeStreamTried = false;
+        // A knock, a cough or a door is short; "Hey Cece" is at least ~0.4 s of voice. Anything
+        // less could never wake her and would only use up listening time.
+        const couldBeWakePhrase = (frames: number, peak: number, voiced: number) =>
+          frames >= 6 && peak >= 0.018 && voiced >= 9;
 
         proc.onaudioprocess = (ev) => {
           if (
@@ -1037,8 +1042,10 @@ class CeceSpeechController {
               chunks = preRoll.slice();
               preRoll = [];
               recentRms = [];
-              wakeStream = this.startStream();
-              wakeStream?.push(chunks, ctx.sampleRate);
+              // The stream opens once the sound could be "Hey Cece" (below): each stream is
+              // charged at least STREAM_PREPAID_SECONDS, so a cough should not open one.
+              wakeStream = null;
+              wakeStreamTried = false;
             } else if (rms <= speechThreshold) {
               noiseFloor = Math.min(
                 0.05,
@@ -1049,12 +1056,19 @@ class CeceSpeechController {
           }
 
           chunks.push(frameCopy);
-          wakeStream?.push([frameCopy], ctx.sampleRate);
           peakRms = Math.max(peakRms, rms);
           if (rms > Math.max(0.013, speechThreshold * 0.7)) {
             lastVoiceAt = now;
           }
           if (rms > speechThreshold) voicedFrames++;
+          if (wakeStream) {
+            wakeStream.push([frameCopy], ctx.sampleRate);
+          } else if (!wakeStreamTried && couldBeWakePhrase(chunks.length, peakRms, voicedFrames)) {
+            // Everything heard so far goes in one block; the service reads it faster than real time.
+            wakeStreamTried = true;
+            wakeStream = this.startStream();
+            wakeStream?.push(chunks, ctx.sampleRate);
+          }
 
           const silenceMs = now - lastVoiceAt;
           const totalMs = now - clipStartedAt;
@@ -1073,9 +1087,7 @@ class CeceSpeechController {
             preRoll = [];
             recentRms = [];
 
-            // A knock, a cough or a door is short; "Hey Cece" is at least ~0.4 s of voice. Those
-            // clips could never wake her and would only use up listening time.
-            if (capturedChunks.length < 6 || clipPeak < 0.018 || clipVoicedFrames < 9) {
+            if (!couldBeWakePhrase(capturedChunks.length, clipPeak, clipVoicedFrames)) {
               clipStream?.cancel();
               return;
             }
