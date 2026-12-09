@@ -114,3 +114,13 @@
 }
 @keyframes auth-step-in{from{opacity:0;transform:translateX(28px)}}
 .auth-forgot{justify-self:center;font-size:14px;font-weight:500}
+
+/* paywall: the three plans, in the homepage's pricing style */
+.auth-panel.auth-paywall{width:min(62rem,100%)}
+.auth-plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:34px;border-top:1px solid var(--auth-line-strong);padding-top:26px}
+.auth-plan{display:flex;flex-direction:column;gap:12px;padding:22px;border:1px solid var(--auth-line);border-radius:22px;background:#0c0c0c}
+.auth-plan h2{font-size:19px;font-weight:600}
+.auth-plan-price{font-size:38px;font-weight:300;letter-spacing:-.02em}
+.auth-plan-price small{font-size:14px;color:var(--auth-grey)}
+.auth-plan p:not(.auth-plan-price){color:#d6d6d6;font-size:14.5px;flex:1}
+.auth-plan .auth-pill{margin-top:auto}

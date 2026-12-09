@@ -1,6 +1,6 @@
 import { clampText, PAID_VOICE_USD_MICROS_PER_CHARACTER, TURN_LIMITS } from "@cecortex/domain";
 import { NextResponse } from "next/server";
-import { loadAssistantAllowance, recordAssistantUsage } from "../../../../lib/assistantUsage";
+import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, isVoiceName, resolveWorkspace } from "../../../../lib/ceceAccess";
 import type { TtsProviderPreference } from "../../../../lib/ceceServerConfig";
 import { isPaidFreshClip, synthesizeCeceSpeech } from "../../../../lib/ceceTtsServer";
@@ -29,6 +29,7 @@ export async function POST(request: Request) {
   // Without a workspace there is nothing to charge a paid voice to, so the free voice is used.
   const workspace = body.tenantId === undefined ? null : await resolveWorkspace(body.tenantId, access);
   const allowance = await loadAssistantAllowance(workspace, access);
+  if (allowance.locked) return trialEndedResponse();
 
   const clip = await synthesizeCeceSpeech(text, {
     voice: isVoiceName(body.voice) ? body.voice.trim() : undefined,

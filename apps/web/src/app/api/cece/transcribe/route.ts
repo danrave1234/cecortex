@@ -4,7 +4,7 @@ import {
   SERVER_LISTENING_USD_MICROS_PER_SECOND,
 } from "@cecortex/domain";
 import { NextResponse } from "next/server";
-import { loadAssistantAllowance, recordAssistantUsage } from "../../../../lib/assistantUsage";
+import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, resolveWorkspace } from "../../../../lib/ceceAccess";
 import {
   getCeceServerConfig,
@@ -94,6 +94,7 @@ export async function POST(request: Request) {
   const requestedWorkspace = formData.get("tenantId");
   const workspace = typeof requestedWorkspace === "string" ? await resolveWorkspace(requestedWorkspace, access) : null;
   const allowance = await loadAssistantAllowance(workspace, access);
+  if (allowance.locked) return trialEndedResponse();
   const secondsLeft = allowance.serverListeningSecondsLeft;
   const paidAllowed = allowance.serverListening && (secondsLeft === null || clipSeconds <= secondsLeft);
 

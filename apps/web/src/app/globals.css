@@ -1164,3 +1164,7 @@ html[data-native-app] .home-back-pill {
 /* The CeCortex logo inside the console's home link. */
 .home-logo-pill{display:inline-flex;align-items:center;gap:8px}
 .home-logo-pill img{width:18px;height:18px;flex:none;display:block}
+
+/* Replies left on the free trial; turns to the iris colours when few are left. */
+.trial-pill{font-variant-numeric:tabular-nums}
+.trial-pill[data-low="true"]{background:linear-gradient(100deg,#8ffcff,#4a6bff 45%,#8a3dff 75%,#e9dcff);color:#000;border-color:transparent;font-weight:700}

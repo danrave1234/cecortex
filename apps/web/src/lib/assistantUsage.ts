@@ -1,13 +1,15 @@
 import { estimateModelCostUsdMicros } from "@cecortex/ai";
 import {
   decideAssistantAllowance,
+  effectiveLimits,
   FREE_ONLY_ALLOWANCE,
   PLAN_TIERS,
   UNLIMITED_ALLOWANCE,
-  toUtcBillingMonth,
   type AssistantAllowance,
+  type AssistantPlanLimits,
   type PlanTier,
 } from "@cecortex/domain";
+import { NextResponse } from "next/server";
 import type { CeceAccess, CeceWorkspaceIdentity } from "./ceceAccess";
 import { createAdminClient } from "./supabase/server";
 
@@ -31,8 +33,71 @@ function startOfUtcDay(now: Date): string {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
 }
 
+export interface WorkspaceUsage {
+  plan: PlanTier;
+  limits: AssistantPlanLimits;
+  used: { modelReplies: number; serverListeningSeconds: number };
+  allowance: AssistantAllowance;
+}
+
 /**
- * What the workspace may spend right now. Anything that cannot be read (no service key, a
+ * A member workspace's plan, what it has used in the plan's period (everything ever on the
+ * trial, today on a paid plan) and what it may still do. Null when it cannot be read.
+ */
+export async function readWorkspaceUsage(tenantId: string): Promise<WorkspaceUsage | null> {
+  const admin = createAdminClient();
+  if (!admin) return null;
+
+  const quota = await admin
+    .from("tenant_quotas")
+    .select("plan_tier, trial_model_replies, trial_listening_seconds")
+    .eq("tenant_id", tenantId)
+    .maybeSingle();
+  if (quota.error || !quota.data) {
+    console.error("[usage] could not read quota", { tenantId, error: quota.error?.message });
+    return null;
+  }
+
+  const plan = (PLAN_TIERS as readonly string[]).includes(String(quota.data.plan_tier))
+    ? (quota.data.plan_tier as PlanTier)
+    : "starter";
+  const override = {
+    modelReplies: quota.data.trial_model_replies as number | null,
+    serverListeningSeconds: quota.data.trial_listening_seconds as number | null,
+  };
+  const limits = effectiveLimits(plan, override);
+  const since = limits.period === "trial" ? null : startOfUtcDay(new Date());
+
+  let replies = admin
+    .from("usage_ledger")
+    .select("id", { count: "exact", head: true })
+    .eq("tenant_id", tenantId)
+    .eq("category", "ai_tokens")
+    .eq("metadata->>source", "web_chat");
+  let listening = admin.from("usage_ledger").select("quantity").eq("tenant_id", tenantId).eq("category", "stt_seconds");
+  if (since) {
+    replies = replies.gte("occurred_at", since);
+    listening = listening.gte("occurred_at", since);
+  }
+  const [repliesRes, listeningRes] = await Promise.all([replies, listening]);
+  if (repliesRes.error || listeningRes.error) {
+    console.error("[usage] could not read usage", {
+      tenantId,
+      replies: repliesRes.error?.message,
+      listening: listeningRes.error?.message,
+    });
+    return null;
+  }
+
+  const usedNow = {
+    modelReplies: repliesRes.count ?? 0,
+    serverListeningSeconds: (listeningRes.data ?? []).reduce((sum, row) => sum + (Number(row.quantity) || 0), 0),
+  };
+  return { plan, limits, used: usedNow, allowance: decideAssistantAllowance(plan, usedNow, override) };
+}
+
+/**
+ * What the workspace may use right now. Anything that cannot be read (no service key, a
  * missing quota row, a database error) gives the free-only allowance: the platform pays for
  * these calls, so an unknown state never unlocks them.
  */
@@ -43,59 +108,15 @@ export async function loadAssistantAllowance(
   if (!isMemberWorkspace(workspace)) {
     return access.localDevelopment ? UNLIMITED_ALLOWANCE : FREE_ONLY_ALLOWANCE;
   }
+  return (await readWorkspaceUsage(workspace.tenantId))?.allowance ?? FREE_ONLY_ALLOWANCE;
+}
 
-  const admin = createAdminClient();
-  if (!admin) return FREE_ONLY_ALLOWANCE;
-
-  const now = new Date();
-  const [quota, today, month] = await Promise.all([
-    admin
-      .from("tenant_quotas")
-      .select("plan_tier, monthly_budget_usd_micros, hard_stop_on_limit")
-      .eq("tenant_id", workspace.tenantId)
-      .maybeSingle(),
-    admin
-      .from("usage_ledger")
-      .select("category, quantity, metadata")
-      .eq("tenant_id", workspace.tenantId)
-      .gte("occurred_at", startOfUtcDay(now))
-      .in("category", ["ai_tokens", "stt_seconds"]),
-    admin.rpc("get_tenant_monthly_usage", {
-      p_tenant_id: workspace.tenantId,
-      p_billing_month: toUtcBillingMonth(now),
-    }),
-  ]);
-
-  if (quota.error || !quota.data || today.error || month.error) {
-    console.error("[usage] could not read usage", {
-      tenantId: workspace.tenantId,
-      quota: quota.error?.message,
-      today: today.error?.message,
-      month: month.error?.message,
-    });
-    return FREE_ONLY_ALLOWANCE;
-  }
-
-  const plan = (PLAN_TIERS as readonly string[]).includes(String(quota.data.plan_tier))
-    ? (quota.data.plan_tier as PlanTier)
-    : "starter";
-
-  let modelRepliesToday = 0;
-  let serverListeningSecondsToday = 0;
-  for (const row of today.data ?? []) {
-    const source = (row.metadata as { source?: unknown } | null)?.source;
-    if (row.category === "ai_tokens" && source === "web_chat") modelRepliesToday += 1;
-    if (row.category === "stt_seconds") serverListeningSecondsToday += Number(row.quantity) || 0;
-  }
-  const monthRow = Array.isArray(month.data) ? month.data[0] : month.data;
-
-  return decideAssistantAllowance(plan, {
-    modelRepliesToday,
-    serverListeningSecondsToday,
-    monthlySpendUsdMicros: Number(monthRow?.estimated_cost_usd_micros) || 0,
-    monthlyBudgetUsdMicros: Number(quota.data.monthly_budget_usd_micros) || 0,
-    hardStopOnLimit: quota.data.hard_stop_on_limit === true,
-  });
+/** The answer the assistant routes give once a workspace's trial is used up. */
+export function trialEndedResponse(): NextResponse {
+  return NextResponse.json(
+    { error: "trial_ended", message: "This workspace's free trial is used up. Choose a plan to keep going." },
+    { status: 402 },
+  );
 }
 
 export interface AssistantUsageEntry {

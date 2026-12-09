@@ -145,9 +145,12 @@ export function WorkspaceFoundationConsole({
   workspaces: initialWorkspaces,
   initialView = "focus",
   viewer,
+  plan,
 }: {
   workspaces: WorkspaceSnapshot[];
   initialView?: AssistantViewMode;
+  /** The workspace's plan and replies left, for signed-in users; absent on the demo. */
+  plan?: { trial: boolean; repliesLeft: number | null; repliesLimit: number | null };
   /** The signed-in user. Absent on the public demo, where the workspace's first member stands in. */
   viewer?: { fullName: string; email: string };
 }) {
@@ -157,6 +160,7 @@ export function WorkspaceFoundationConsole({
     initialWorkspaces[0]?.tenant.id ?? "",
   );
   const [viewMode, setViewMode] = useState<AssistantViewMode>(initialView);
+  const [repliesLeft, setRepliesLeft] = useState<number | null>(plan?.repliesLeft ?? null);
   const [surface, setSurface] = useState<SurfaceMode>("evening");
   const [muted, setMuted] = useState(false);
 
@@ -910,9 +914,15 @@ export function WorkspaceFoundationConsole({
           }),
         });
 
+        // The trial is used up: reloading shows the paywall in place of the app.
+        if (res.status === 402) {
+          window.location.reload();
+          return;
+        }
         const turn = (await res.json()) as CeceChatTurnResponse;
         if (seq !== turnSeqRef.current) return;
         if (openTurnRef.current) openTurnRef.current.inHistory = true;
+        if (turn.repliesLeft !== undefined) setRepliesLeft(turn.repliesLeft);
         if (Array.isArray(turn.memories)) {
           setMemories(turn.memories);
         }
@@ -1486,6 +1496,15 @@ export function WorkspaceFoundationConsole({
               <span className="home-back-pill" title="Sample inquiries for testing. Your workspace and its memory are your own.">
                 Sample inquiries
               </span>
+              {plan?.trial && repliesLeft !== null ? (
+                <span
+                  className="home-back-pill trial-pill"
+                  data-low={repliesLeft <= 5 ? "true" : undefined}
+                  title="Replies written by the AI model on the free trial. Settings, notes and the rundown do not use them."
+                >
+                  Free trial · {repliesLeft} of {plan.repliesLimit ?? "?"} replies left
+                </span>
+              ) : null}
               <form action="/auth/signout" method="post">
                 <button type="submit" className="home-back-pill" title={`Signed in as ${viewer.email}`}>
                   Sign out

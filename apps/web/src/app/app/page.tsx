@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
+import { Paywall } from "../../components/auth/Paywall";
 import { WorkspaceFoundationConsole } from "../../components/WorkspaceFoundationConsole";
+import { readWorkspaceUsage } from "../../lib/assistantUsage";
 import { getSessionUser } from "../../lib/session";
 import { getSupabasePublicConfig } from "../../lib/supabase/config";
 import { loadUserWorkspaces } from "../../lib/userWorkspaces";
@@ -15,13 +17,38 @@ export default async function LiveAssistantPage() {
   if (!user) redirect("/login?next=/app");
 
   const workspaces = await loadUserWorkspaces(user);
-  if (workspaces.length === 0) redirect("/app/setup");
+  const workspace = workspaces[0];
+  if (!workspace) redirect("/app/setup");
+
+  const usage = await readWorkspaceUsage(workspace.tenant.id);
+  if (usage?.allowance.locked) {
+    return (
+      <Paywall
+        email={user.email}
+        summary={{
+          workspaceName: workspace.tenant.name,
+          assistantName: workspace.assistant.assistantName,
+          repliesUsed: usage.used.modelReplies,
+          listeningMinutesUsed: Math.round(usage.used.serverListeningSeconds / 60),
+        }}
+      />
+    );
+  }
 
   return (
     <WorkspaceFoundationConsole
       workspaces={workspaces}
       initialView="focus"
       viewer={{ fullName: user.fullName, email: user.email }}
+      plan={
+        usage
+          ? {
+              trial: usage.limits.period === "trial",
+              repliesLeft: usage.allowance.modelRepliesLeft,
+              repliesLimit: usage.limits.modelReplies,
+            }
+          : undefined
+      }
     />
   );
 }

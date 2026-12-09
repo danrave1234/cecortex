@@ -1,102 +1,132 @@
 /**
- * What each plan may spend on the assistant, and the decision made before every paid call.
+ * What each plan may use of the assistant, and the decision made before every paid call.
  *
- * Model replies, OpenAI voices and server transcription are paid from the platform's own
- * provider keys, so every workspace has a daily allowance and a monthly budget. When either
- * runs out the assistant keeps working on what costs nothing: her built-in rules, a free
- * voice, and on-device listening.
+ * A new workspace gets a one-time trial: enough model replies and server listening to see what
+ * Cece does. When the trial's replies are used up the workspace is locked behind the paywall
+ * until it moves to a paid plan. Paid plans have daily allowances instead, so one workspace
+ * cannot run up an unbounded bill on the platform's provider keys.
  */
 import type { PlanTier } from "./usage-accounting.js";
 
 export interface AssistantPlanLimits {
-  /** Replies written by a paid model per UTC day; null for no daily limit. */
-  modelRepliesPerDay: number | null;
-  /** Seconds of speech sent to a paid transcription service per UTC day; null for no daily limit. */
-  serverListeningSecondsPerDay: number | null;
+  /** "trial" limits count everything the workspace has ever used; "day" limits reset at midnight UTC. */
+  period: "trial" | "day";
+  /** Replies written by a paid model in the period; null for no limit. */
+  modelReplies: number | null;
+  /** Seconds of speech sent to a paid transcription service in the period; null for no limit. */
+  serverListeningSeconds: number | null;
   /** Whether replies may be spoken by a paid voice. When false she uses a free one. */
   paidVoice: boolean;
 }
 
 /** `starter` is the free trial every new workspace begins on. */
 export const ASSISTANT_PLAN_LIMITS: Record<PlanTier, AssistantPlanLimits> = {
-  starter: { modelRepliesPerDay: 40, serverListeningSecondsPerDay: 600, paidVoice: false },
-  pro: { modelRepliesPerDay: 300, serverListeningSecondsPerDay: 3_600, paidVoice: true },
-  brokerage: { modelRepliesPerDay: 1_500, serverListeningSecondsPerDay: 6 * 3_600, paidVoice: true },
-  enterprise: { modelRepliesPerDay: null, serverListeningSecondsPerDay: null, paidVoice: true },
+  starter: { period: "trial", modelReplies: 30, serverListeningSeconds: 600, paidVoice: false },
+  pro: { period: "day", modelReplies: 300, serverListeningSeconds: 3_600, paidVoice: true },
+  brokerage: { period: "day", modelReplies: 1_500, serverListeningSeconds: 6 * 3_600, paidVoice: true },
+  enterprise: { period: "day", modelReplies: null, serverListeningSeconds: null, paidVoice: true },
 };
 
 /**
- * Rough provider prices for what is not billed per token, in USD micros ($1 = 1,000,000).
- * OpenAI's mini voice costs about $0.015 a spoken minute, about 900 characters; its mini
- * transcription about $0.003 a minute. They only need to be close enough to stop a budget.
+ * Rough provider prices for what is not billed per token, in USD micros ($1 = 1,000,000), so
+ * the admin dashboard can show what a workspace has cost. OpenAI's mini voice costs about
+ * $0.015 a spoken minute (about 900 characters); ElevenLabs Flash about $0.05 per 1,000
+ * characters; OpenAI's mini transcription about $0.003 a minute.
  */
 export const PAID_VOICE_USD_MICROS_PER_CHARACTER = 17;
+export const ELEVENLABS_USD_MICROS_PER_CHARACTER = 50;
 export const SERVER_LISTENING_USD_MICROS_PER_SECOND = 50;
 
 export interface AssistantUsageSnapshot {
-  modelRepliesToday: number;
-  serverListeningSecondsToday: number;
-  monthlySpendUsdMicros: number;
-  monthlyBudgetUsdMicros: number;
-  /** The plan stops paid calls at the budget rather than only warning. Trials always stop. */
-  hardStopOnLimit: boolean;
+  /** Model replies in the plan's period: ever for a trial, today for a paid plan. */
+  modelReplies: number;
+  /** Seconds of server transcription in the plan's period. */
+  serverListeningSeconds: number;
 }
 
-export type AssistantLimitReason = "daily_replies" | "daily_listening" | "monthly_budget";
+/** A workspace's own trial size, when an admin has given it more or less than the plan's. */
+export interface TrialOverride {
+  modelReplies?: number | null;
+  serverListeningSeconds?: number | null;
+}
+
+export type AssistantLimitReason = "trial_ended" | "replies" | "listening";
 
 export interface AssistantAllowance {
+  /** The trial is used up: nothing works until the workspace moves to a paid plan. */
+  locked: boolean;
   modelReplies: boolean;
   paidVoice: boolean;
   serverListening: boolean;
-  /** Seconds of server transcription left today; null when there is no daily limit. */
+  /** Model replies left in the period; null when there is no limit. */
+  modelRepliesLeft: number | null;
+  /** Seconds of server transcription left in the period; null when there is no limit. */
   serverListeningSecondsLeft: number | null;
-  /** Why something is unavailable, most important first; empty when nothing is limited. */
   limited: AssistantLimitReason[];
 }
 
 /** Everything allowed, for the developer's own machine. */
 export const UNLIMITED_ALLOWANCE: AssistantAllowance = {
+  locked: false,
   modelReplies: true,
   paidVoice: true,
   serverListening: true,
+  modelRepliesLeft: null,
   serverListeningSecondsLeft: null,
   limited: [],
 };
 
-/** Nothing paid: the public demo, and any workspace whose usage cannot be read. */
+/** Nothing paid, but not locked: the public demo, and any workspace whose usage cannot be read. */
 export const FREE_ONLY_ALLOWANCE: AssistantAllowance = {
+  locked: false,
   modelReplies: false,
   paidVoice: false,
   serverListening: false,
+  modelRepliesLeft: 0,
   serverListeningSecondsLeft: 0,
   limited: [],
 };
 
-const count = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+const used = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+const limitOf = (planValue: number | null, override: number | null | undefined) =>
+  override === undefined || override === null ? planValue : Math.max(0, Math.floor(override));
 
-export function decideAssistantAllowance(plan: PlanTier, usage: AssistantUsageSnapshot): AssistantAllowance {
+/** The limits that apply to one workspace: its plan's, with any trial override an admin set. */
+export function effectiveLimits(plan: PlanTier, override: TrialOverride = {}): AssistantPlanLimits {
   const limits = ASSISTANT_PLAN_LIMITS[plan];
-  const limited: AssistantLimitReason[] = [];
+  if (limits.period !== "trial") return limits;
+  return {
+    ...limits,
+    modelReplies: limitOf(limits.modelReplies, override.modelReplies),
+    serverListeningSeconds: limitOf(limits.serverListeningSeconds, override.serverListeningSeconds),
+  };
+}
 
-  const stopsAtBudget = usage.hardStopOnLimit || plan === "starter";
-  const overBudget = stopsAtBudget && count(usage.monthlySpendUsdMicros) >= count(usage.monthlyBudgetUsdMicros);
-  if (overBudget) limited.push("monthly_budget");
-
-  const repliesLeft =
-    limits.modelRepliesPerDay === null ? Infinity : limits.modelRepliesPerDay - count(usage.modelRepliesToday);
-  if (repliesLeft <= 0) limited.push("daily_replies");
-
+export function decideAssistantAllowance(
+  plan: PlanTier,
+  usage: AssistantUsageSnapshot,
+  override: TrialOverride = {},
+): AssistantAllowance {
+  const limits = effectiveLimits(plan, override);
+  const repliesLeft = limits.modelReplies === null ? null : Math.max(0, limits.modelReplies - used(usage.modelReplies));
   const listeningLeft =
-    limits.serverListeningSecondsPerDay === null
+    limits.serverListeningSeconds === null
       ? null
-      : Math.max(0, limits.serverListeningSecondsPerDay - count(usage.serverListeningSecondsToday));
-  if (listeningLeft === 0) limited.push("daily_listening");
+      : Math.max(0, limits.serverListeningSeconds - used(usage.serverListeningSeconds));
+
+  const locked = limits.period === "trial" && repliesLeft === 0;
+  const limited: AssistantLimitReason[] = [];
+  if (locked) limited.push("trial_ended");
+  else if (repliesLeft === 0) limited.push("replies");
+  if (listeningLeft === 0) limited.push("listening");
 
   return {
-    modelReplies: !overBudget && repliesLeft > 0,
-    paidVoice: !overBudget && limits.paidVoice,
-    serverListening: !overBudget && (listeningLeft === null || listeningLeft > 0),
-    serverListeningSecondsLeft: overBudget ? 0 : listeningLeft,
+    locked,
+    modelReplies: !locked && repliesLeft !== 0,
+    paidVoice: !locked && limits.paidVoice,
+    serverListening: !locked && listeningLeft !== 0,
+    modelRepliesLeft: locked ? 0 : repliesLeft,
+    serverListeningSecondsLeft: locked ? 0 : listeningLeft,
     limited,
   };
 }

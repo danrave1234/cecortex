@@ -2,7 +2,6 @@ import {
   CECE_RULES_VERSION,
   clampText,
   PAID_VOICE_USD_MICROS_PER_CHARACTER,
-  type AssistantAllowance,
   redactSensitive,
   sanitizeChatHistory,
   selectRelevantFacts,
@@ -20,6 +19,7 @@ import {
   chatCostUsdMicros,
   loadAssistantAllowance,
   recordAssistantUsage,
+  trialEndedResponse,
 } from "../../../../lib/assistantUsage";
 import {
   authorizeCeceRequest,
@@ -268,12 +268,10 @@ function spokenList(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-/** Said when a workspace has used its paid replies; the rules still answer what they can. */
-function allowanceTurn(allowance: AssistantAllowance): CeceChatTurnResponse {
+/** Said when a paid plan has used today's replies; the rules still answer what they can. */
+function allowanceTurn(): CeceChatTurnResponse {
   return localTurn(
-    allowance.limited.includes("monthly_budget")
-      ? "This workspace has reached its monthly allowance. I can still change settings, take notes and run through what's waiting."
-      : "That's today's free replies used. I can still change settings, take notes and run through what's waiting.",
+    "That's today's replies used. I can still change settings, take notes and run through what's waiting.",
   );
 }
 
@@ -695,6 +693,7 @@ export async function POST(request: Request) {
     loadAssistantAllowance(workspace, access),
   ]);
   const userId = access.user?.userId ?? null;
+  if (allowance.locked) return trialEndedResponse();
 
   /** Charges a paid spoken reply to the workspace. */
   const chargeVoice = (clip: SynthesizedClip, text: string) => {
@@ -713,7 +712,7 @@ export async function POST(request: Request) {
     const updatedMemories = await applyServerMemoryActions(tenantId, actions, "user_said");
     return NextResponse.json(
       await attachAudio(
-        { ...turn, actions, memories: updatedMemories },
+        { ...turn, actions, memories: updatedMemories, repliesLeft: allowance.modelRepliesLeft },
         includeAudio,
         null,
         allowance.paidVoice,
@@ -731,7 +730,7 @@ export async function POST(request: Request) {
   }
   // Past the workspace's allowance only the rules answer; they cost nothing.
   if (!allowance.modelReplies) {
-    return replyLocally(matchLocalIntent(message, context, memories, history) ?? allowanceTurn(allowance));
+    return replyLocally(matchLocalIntent(message, context, memories, history) ?? allowanceTurn());
   }
 
   // Only the facts this message needs are sent; the rest stay in memory (docs/CONTEXT_MEMORY.md section 5).
@@ -875,6 +874,7 @@ export async function POST(request: Request) {
       provider: "openai",
       model: cfg.openAiModel,
       memories: updatedMemories,
+      repliesLeft: allowance.modelRepliesLeft === null ? null : Math.max(0, allowance.modelRepliesLeft - 1),
     };
 
     const matchingPending =

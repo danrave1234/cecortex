@@ -255,6 +255,11 @@ export function useCeceConversation(options: CeceConversationOptions): CeceConve
             context: opts.getContext(),
           }),
         });
+        // The trial is used up: reloading shows the paywall in place of the app.
+        if (res.status === 402) {
+          window.location.reload();
+          return;
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const turn = (await res.json()) as CeceChatTurnResponse;
         if (seq !== turnSeqRef.current) return;

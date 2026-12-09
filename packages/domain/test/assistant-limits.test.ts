@@ -2,81 +2,86 @@ import { describe, expect, it } from "vitest";
 import {
   ASSISTANT_PLAN_LIMITS,
   decideAssistantAllowance,
+  effectiveLimits,
   estimateClipSeconds,
-  type AssistantUsageSnapshot,
 } from "../src/index.js";
 
-const fresh: AssistantUsageSnapshot = {
-  modelRepliesToday: 0,
-  serverListeningSecondsToday: 0,
-  monthlySpendUsdMicros: 0,
-  monthlyBudgetUsdMicros: 25_000_000,
-  hardStopOnLimit: true,
-};
+const TRIAL_REPLIES = ASSISTANT_PLAN_LIMITS.starter.modelReplies ?? 0;
+const TRIAL_LISTENING = ASSISTANT_PLAN_LIMITS.starter.serverListeningSeconds ?? 0;
 
-describe("decideAssistantAllowance", () => {
-  it("gives a new trial workspace model replies and server listening but only a free voice", () => {
-    expect(decideAssistantAllowance("starter", fresh)).toEqual({
+describe("decideAssistantAllowance on the trial", () => {
+  it("gives a new workspace model replies and server listening but only a free voice", () => {
+    expect(decideAssistantAllowance("starter", { modelReplies: 0, serverListeningSeconds: 0 })).toEqual({
+      locked: false,
       modelReplies: true,
       paidVoice: false,
       serverListening: true,
-      serverListeningSecondsLeft: 600,
+      modelRepliesLeft: TRIAL_REPLIES,
+      serverListeningSecondsLeft: TRIAL_LISTENING,
       limited: [],
     });
   });
 
-  it("stops model replies at the daily allowance and keeps the rest", () => {
-    const limit = ASSISTANT_PLAN_LIMITS.starter.modelRepliesPerDay ?? 0;
-    const almost = decideAssistantAllowance("starter", { ...fresh, modelRepliesToday: limit - 1 });
-    expect(almost.modelReplies).toBe(true);
-    const used = decideAssistantAllowance("starter", { ...fresh, modelRepliesToday: limit });
-    expect(used.modelReplies).toBe(false);
-    expect(used.serverListening).toBe(true);
-    expect(used.limited).toEqual(["daily_replies"]);
-  });
-
-  it("reports the listening seconds left and stops at zero", () => {
-    expect(decideAssistantAllowance("starter", { ...fresh, serverListeningSecondsToday: 590 }).serverListeningSecondsLeft).toBe(10);
-    const done = decideAssistantAllowance("starter", { ...fresh, serverListeningSecondsToday: 600 });
-    expect(done.serverListening).toBe(false);
-    expect(done.limited).toEqual(["daily_listening"]);
-  });
-
-  it("stops every paid call once a trial reaches its monthly budget, even without a hard stop", () => {
-    const over = decideAssistantAllowance("starter", {
-      ...fresh,
-      monthlySpendUsdMicros: 25_000_000,
-      hardStopOnLimit: false,
+  it("counts down and locks the workspace when the trial's replies are used", () => {
+    expect(decideAssistantAllowance("starter", { modelReplies: TRIAL_REPLIES - 1, serverListeningSeconds: 0 })).toMatchObject({
+      locked: false,
+      modelRepliesLeft: 1,
     });
-    expect(over).toMatchObject({ modelReplies: false, paidVoice: false, serverListening: false, serverListeningSecondsLeft: 0 });
-    expect(over.limited[0]).toBe("monthly_budget");
-  });
-
-  it("lets a paid plan without a hard stop run past its budget", () => {
-    const pro = decideAssistantAllowance("pro", { ...fresh, monthlySpendUsdMicros: 99_000_000, hardStopOnLimit: false });
-    expect(pro).toMatchObject({ modelReplies: true, paidVoice: true, serverListening: true });
-    const stopped = decideAssistantAllowance("pro", { ...fresh, monthlySpendUsdMicros: 99_000_000 });
-    expect(stopped.modelReplies).toBe(false);
-  });
-
-  it("treats a zero budget as no paid calls on a trial", () => {
-    expect(decideAssistantAllowance("starter", { ...fresh, monthlyBudgetUsdMicros: 0 }).modelReplies).toBe(false);
-  });
-
-  it("has no daily limits on enterprise", () => {
-    const big = decideAssistantAllowance("enterprise", { ...fresh, modelRepliesToday: 1e6, serverListeningSecondsToday: 1e6 });
-    expect(big).toMatchObject({ modelReplies: true, serverListening: true, serverListeningSecondsLeft: null, limited: [] });
-  });
-
-  it("does not let bad counts unlock anything", () => {
-    const odd = decideAssistantAllowance("starter", {
-      ...fresh,
-      modelRepliesToday: Number.NaN,
-      monthlySpendUsdMicros: -5,
-      monthlyBudgetUsdMicros: Number.NaN,
+    const ended = decideAssistantAllowance("starter", { modelReplies: TRIAL_REPLIES, serverListeningSeconds: 0 });
+    expect(ended).toMatchObject({
+      locked: true,
+      modelReplies: false,
+      paidVoice: false,
+      serverListening: false,
+      modelRepliesLeft: 0,
+      serverListeningSecondsLeft: 0,
     });
-    // A budget that cannot be read counts as zero, so a trial gets nothing paid.
-    expect(odd.modelReplies).toBe(false);
+    expect(ended.limited).toEqual(["trial_ended"]);
+  });
+
+  it("stops server listening when its share runs out, without locking the trial", () => {
+    const quiet = decideAssistantAllowance("starter", { modelReplies: 3, serverListeningSeconds: TRIAL_LISTENING });
+    expect(quiet).toMatchObject({ locked: false, modelReplies: true, serverListening: false, serverListeningSecondsLeft: 0 });
+    expect(quiet.limited).toEqual(["listening"]);
+  });
+
+  it("uses an admin's trial override in place of the plan's numbers", () => {
+    expect(effectiveLimits("starter", { modelReplies: 100 })).toMatchObject({ modelReplies: 100, serverListeningSeconds: TRIAL_LISTENING });
+    expect(decideAssistantAllowance("starter", { modelReplies: 50, serverListeningSeconds: 0 }, { modelReplies: 100 })).toMatchObject({
+      locked: false,
+      modelRepliesLeft: 50,
+    });
+    // A zero override ends the trial at once.
+    expect(decideAssistantAllowance("starter", { modelReplies: 0, serverListeningSeconds: 0 }, { modelReplies: 0 }).locked).toBe(true);
+  });
+
+  it("does not let bad counts unlock anything or go negative", () => {
+    const odd = decideAssistantAllowance("starter", { modelReplies: Number.NaN, serverListeningSeconds: -5 });
+    expect(odd).toMatchObject({ locked: false, modelRepliesLeft: TRIAL_REPLIES, serverListeningSecondsLeft: TRIAL_LISTENING });
+    expect(decideAssistantAllowance("starter", { modelReplies: 9e9, serverListeningSeconds: 0 }).modelRepliesLeft).toBe(0);
+  });
+});
+
+describe("decideAssistantAllowance on paid plans", () => {
+  it("never locks a paid plan; its daily replies stop and come back the next day", () => {
+    const limit = ASSISTANT_PLAN_LIMITS.pro.modelReplies ?? 0;
+    const done = decideAssistantAllowance("pro", { modelReplies: limit, serverListeningSeconds: 0 });
+    expect(done).toMatchObject({ locked: false, modelReplies: false, paidVoice: true, serverListening: true });
+    expect(done.limited).toEqual(["replies"]);
+  });
+
+  it("ignores trial overrides on paid plans", () => {
+    expect(effectiveLimits("pro", { modelReplies: 1 })).toEqual(ASSISTANT_PLAN_LIMITS.pro);
+  });
+
+  it("has no limits on enterprise", () => {
+    expect(decideAssistantAllowance("enterprise", { modelReplies: 1e6, serverListeningSeconds: 1e6 })).toMatchObject({
+      locked: false,
+      modelReplies: true,
+      modelRepliesLeft: null,
+      serverListeningSecondsLeft: null,
+      limited: [],
+    });
   });
 });
 

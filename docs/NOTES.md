@@ -303,20 +303,28 @@ Not done:
   web manifest icons, Android launcher, adaptive, themed and splash images, and the iOS icon and
   splash from them. Run both after changing the logo.
 
-## Trial limits (decided 2026-12-09)
+## Trial and paywall (decided 2026-12-09, replaces the monthly cap)
 
-- Every new workspace starts on `starter`, the free trial: 40 model replies a day, 10 minutes of
-  server transcription a day, the free voice only, and a $5 monthly budget that always stops
-  paid calls. Other plans are in `ASSISTANT_PLAN_LIMITS` (`packages/domain/src/assistant-limits.ts`).
-- Before each paid call the web routes read the workspace's plan, today's usage and this month's
-  spend (`apps/web/src/lib/assistantUsage.ts`), and record the call in `usage_ledger` afterwards
-  (model replies by token cost, paid voice by characters, transcription by seconds). Days are UTC.
-- Past the allowance, Cece keeps answering from her built-in rules, speaks with the free voice,
-  and server listening returns `listening_limit` (the screen asks the person to type).
-- Anything that cannot be read (no service key, missing quota, database error) allows nothing paid.
-- The demo workspaces may use paid services only on the developer's own machine.
-- One workspace per account.
-- Plans are changed by editing `tenant_quotas.plan_tier` (and the budget) for now; there is no
-  billing yet. Workspaces created before this change keep their old $25 budget.
-- Two requests at the same moment can both pass the check, so a workspace can go one or two
-  replies over its allowance.
+- Every new workspace starts on `starter`, the free trial: 30 model replies and 10 minutes of
+  server transcription in total, free voice only. When the replies are used up the workspace is
+  locked: `/app` shows the paywall and the assistant routes answer 402 `trial_ended`. The
+  workspace, its notes and settings are kept. There is no monthly cap.
+- Paid plans (`pro`, `brokerage`, `enterprise`) have daily limits instead (see
+  `ASSISTANT_PLAN_LIMITS` in `packages/domain/src/assistant-limits.ts`) and never lock.
+- The app shows "Free trial · N of 30 replies left"; settings, notes and the rundown do not use replies.
+- Usage is read from `usage_ledger` before each paid call and recorded after it
+  (`apps/web/src/lib/assistantUsage.ts`). Anything unreadable allows nothing paid. The demo uses
+  paid services only on the developer's own machine. One workspace per account.
+- There is no online payment yet: the paywall's plan buttons start an email, and an admin moves
+  the workspace to a paid plan in `/admin`.
+- Two requests at the same moment can both pass the check, so a trial can end one reply late.
+
+## Admin dashboard (decided 2026-12-09)
+
+- `/admin`, for emails listed in `ADMIN_EMAILS` (server-only). Everyone else gets a 404.
+- Shows totals, every workspace (owner, plan, replies and listening used against the limit,
+  paywall status, estimated provider cost this month and in total, last activity) and every
+  account. An admin can change a workspace's plan, set its trial size
+  (`tenant_quotas.trial_model_replies`; empty means the default), and create confirmed
+  email-and-password accounts. Plan and trial changes are written to the workspace's audit log.
+- It reads at most 5,000 rows per table and says so when it hits that.
