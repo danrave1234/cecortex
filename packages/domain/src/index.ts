@@ -14,3 +14,4 @@ export * from "./tenant-memory.js";
 export * from "./sign-in.js";
 export * from "./assistant-limits.js";
 export * from "./credits.js";
+export * from "./cece-quick-replies.js";

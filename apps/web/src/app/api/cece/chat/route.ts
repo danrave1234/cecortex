@@ -1,6 +1,7 @@
 import {
   CECE_RULES_VERSION,
   clampText,
+  matchQuickReply,
   redactSensitive,
   sanitizeChatHistory,
   selectRelevantFacts,
@@ -645,6 +646,12 @@ export async function POST(request: Request) {
       ),
     );
   };
+  // Thanks, "okay", "stop" and simple app controls need no model: a reply would cost about 2,600
+  // input tokens and a longer spoken line. Out of credits, they still work.
+  const quickReply = matchQuickReply(message, { history, firstName: context.firstName });
+  if (quickReply) {
+    return replyLocally(localTurn(quickReply.spokenReply, quickReply.actions, quickReply.endConversation));
+  }
 
   // Rules first: a plain request that a rule answers never reaches the model.
   const quick = cfg.openAiApiKey && isPlainRequest(message)
@@ -748,7 +755,9 @@ export async function POST(request: Request) {
             // Overlap TTS generation with trailing actions JSON tokens!
             if (includeAudio && !pendingTts) {
               const earlyReply = extractCompletedSpokenReply(fullJson);
-              if (earlyReply && earlyReply.trim().length > 0) {
+              // A reply past the spoken limit is cut before it is voiced; voicing it whole here
+              // would pay for every character and then for the cut version too.
+              if (earlyReply && earlyReply.trim().length > 0 && earlyReply.trim().length <= TURN_LIMITS.speechChars) {
                 startedTtsForText = earlyReply.trim();
                 pendingTts = synthesizeCeceSpeech(startedTtsForText, {
                   allowPaid: allowance.paidVoice,
@@ -769,6 +778,7 @@ export async function POST(request: Request) {
     // Counted whether or not the reply parses: the provider has already charged for it.
     const inputTokens = reportedUsage?.prompt_tokens ?? 0;
     const outputTokens = reportedUsage?.completion_tokens ?? 0;
+    const cachedInputTokens = reportedUsage?.prompt_tokens_details?.cached_tokens ?? 0;
     recordUsageAfterResponse(workspace, userId, {
       category: "ai_tokens",
       provider: "openai",
@@ -776,7 +786,7 @@ export async function POST(request: Request) {
       quantity: inputTokens + outputTokens,
       inputTokens,
       outputTokens,
-      estimatedCostUsdMicros: chatCostUsdMicros(chatModel, inputTokens, outputTokens),
+      estimatedCostUsdMicros: chatCostUsdMicros(chatModel, inputTokens, outputTokens, cachedInputTokens),
       source: "web_chat",
     });
 
