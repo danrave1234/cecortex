@@ -607,7 +607,9 @@ export function ActionCardColumn({
       <AnimatePresence initial={false} mode="popLayout">
         {shown.map((card) => {
           const done = compact.has(card.id) && !celebrating.has(card.id);
-          const folded = !done && card.id !== openCard && isDeliverable(card);
+          // A card counting down never folds: its Undo must stay in reach until it runs.
+          const counting = (card.kind === "send" || card.kind === "event") && Boolean(card.countdownUntil);
+          const folded = !done && !counting && card.id !== openCard && isDeliverable(card);
           return (
           <motion.article
             key={card.id}
