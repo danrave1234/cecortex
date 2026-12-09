@@ -1,6 +1,8 @@
 import { isLoopbackUrl } from "@cecortex/domain";
 import { NextResponse } from "next/server";
+import { isAdminEmail } from "../../../../lib/admin/access";
 import { authorizeCeceRequest, isLocalDevelopment, isVoiceName } from "../../../../lib/ceceAccess";
+import { CHAT_MODELS } from "../../../../lib/workspaceSettings";
 import {
   getCeceServerConfig,
   maskApiKey,
@@ -14,14 +16,7 @@ import {
 
 export const runtime = "nodejs";
 
-const ALLOWED_MODELS = new Set([
-  "gpt-5.4-mini",
-  "gpt-5.4",
-  "gpt-5.5",
-  "gpt-5.5-pro",
-  "gpt-4.1-mini",
-  "gpt-4.1",
-]);
+const ALLOWED_MODELS = new Set<string>(CHAT_MODELS);
 
 /** The shape of a provider key: no spaces or line breaks, so it cannot add a line to the env file it is saved in. */
 const API_KEY_SHAPE = /^[A-Za-z0-9_-]{20,256}$/;
@@ -29,10 +24,11 @@ const API_KEY_SHAPE = /^[A-Za-z0-9_-]{20,256}$/;
 export async function GET(request: Request) {
   const access = await authorizeCeceRequest(request, "config");
   if (!access.ok) return access.response;
-  return describeConfig();
+  return describeConfig(isAdminEmail(access.user.email));
 }
 
-async function describeConfig() {
+/** The server's voice services and defaults. Key details are for admins only. */
+async function describeConfig(admin: boolean) {
   const cfg = getCeceServerConfig();
   const [voicebox, elevenLabsVoices] = await Promise.all([
     probeVoicebox(cfg.voiceboxUrl),
@@ -52,7 +48,7 @@ async function describeConfig() {
 
   return NextResponse.json({
     hasOpenAiKey: Boolean(cfg.openAiApiKey),
-    maskedKey: maskApiKey(cfg.openAiApiKey),
+    maskedKey: admin ? maskApiKey(cfg.openAiApiKey) : "",
     model: cfg.openAiModel,
     ttsProvider: cfg.ttsProvider,
     activeVoiceProvider,
@@ -72,8 +68,10 @@ async function describeConfig() {
 export async function POST(request: Request) {
   const access = await authorizeCeceRequest(request, "config");
   if (!access.ok) return access.response;
-  // Changing the provider key or the voice service is a developer action; a deployed server takes both from its environment.
-  if (!isLocalDevelopment(request)) {
+  // Changing the server-wide key, model or voice service is an admin action on a development
+  // machine; a deployed server takes them from its environment. Workspaces choose their own
+  // voice and model through /api/cece/workspace-settings.
+  if (!isLocalDevelopment(request) || !isAdminEmail(access.user.email)) {
     return NextResponse.json(
       { error: "Configuration can only be changed on a local development server." },
       { status: 403 },
@@ -157,5 +155,5 @@ export async function POST(request: Request) {
     updateCeceServerConfig({ voiceboxUrl: body.voiceboxUrl.trim() });
   }
 
-  return describeConfig();
+  return describeConfig(true);
 }

@@ -63,52 +63,53 @@ interface StoryStep {
 
 // One entry per panel of the pinned story, in order.
 const STORY_STEPS: readonly StoryStep[] = [
-  { state: "listening", label: "Listening", tick: "Step 1, she hears it", col: { A: [74, 107, 255], B: [143, 252, 255], C: [143, 252, 255] } },
-  { state: "thinking", label: "Understanding", tick: "Step 2, she understands it", col: STUDY_TINTS },
-  { state: "thinking", label: "Weighing it", tick: "Step 3, she weighs it", col: { A: [138, 61, 255], B: [205, 180, 255], C: [74, 107, 255] } },
-  { state: "ringing", label: "Calling Maria", tick: "Step 4, she calls", col: { A: [255, 110, 214], B: [255, 196, 238], C: [138, 61, 255] } },
-  { state: "talking", label: "Confirming", tick: "Step 5, she acts", col: STUDY_TINTS },
+  { state: "listening", label: "Listening", tick: "Step 1, she hears you", col: { A: [74, 107, 255], B: [143, 252, 255], C: [143, 252, 255] } },
+  { state: "thinking", label: "Understanding", tick: "Step 2, she understands you", col: STUDY_TINTS },
+  { state: "thinking", label: "Checking", tick: "Step 3, she checks what she knows", col: { A: [138, 61, 255], B: [205, 180, 255], C: [74, 107, 255] } },
+  { state: "talking", label: "Answering", tick: "Step 4, she answers", col: { A: [255, 110, 214], B: [255, 196, 238], C: [138, 61, 255] } },
+  { state: "talking", label: "Remembering", tick: "Step 5, she remembers", col: STUDY_TINTS },
 ];
 
 const TINT_KEYS = ["A", "B", "C"] as const;
 const POKES: readonly MoodId[] = ["happy", "wink", "surprised", "curious"];
 
 /** The hero quote as it stands before she starts typing, and for good under reduced motion. */
-const SETTLED_BRIEF = "“Maria, Carlo would like to view the Oakwood three-bedroom tomorrow at two. Cash buyer. Shall I confirm it?”";
+const SETTLED_BRIEF = "“Sale items can be returned within 14 days for store credit. That's what you told me.”";
 const BRIEFS = [
-  { text: "Maria, Carlo would like to view the Oakwood three-bedroom tomorrow at two. Cash buyer. Shall I confirm it?", who: "Call brief, Carlo Mendoza, Oakwood 3BR" },
-  { text: "Hannah asks whether the Garnetville penthouse has tandem parking, ahead of Friday. Shall I confirm two bays?", who: "Call brief, Hannah Lim, Garnetville PH" },
-  { text: "Marco sent a signed letter of intent for Seaside Villa, at forty-eight million. Shall I book the closing review?", who: "Call brief, Marco Reyes, Seaside Villa" },
+  { text: "Sale items can be returned within 14 days for store credit. That's what you told me.", who: "Example, an online shop" },
+  { text: "Your notes say this patient prefers morning appointments and asked about whitening.", who: "Example, a dental clinic" },
+  { text: "I don't know the price for that repair yet. Tell me, and I'll remember it.", who: "Example, a repair service" },
+  { text: "This client asked for fragrance-free products last time. I saved that note.", who: "Example, a salon" },
 ] as const;
 
 const PRINCIPLES = [
-  { lead: "I. Cloud-", rest: "first", body: "Cece continues working when your mobile or desktop app is closed or offline." },
-  { lead: "II. Tenant-", rest: "aware", body: "Each agent or brokerage has isolated data, integrations, memory, settings, branding and users." },
-  { lead: "III. Two-level ", rest: "learning", body: "She learns from your own context while also drawing on shared, general knowledge." },
-  { lead: "IV. Proactive, ", rest: "not noisy", body: "Surfaces important changes, groups routine activity and respects your notification preferences." },
-  { lead: "V. Human-", rest: "controlled", body: "Prepares actions and recommendations. Consequential actions need your approval." },
-  { lead: "VI. Provider-", rest: "independent", body: "AI, speech, storage and notification providers are replaceable." },
-  { lead: "VII. Evidence-", rest: "based", body: "Distinguishes verified source data from AI interpretation, estimates and assumptions." },
+  { lead: "I. Your own ", rest: "workspace", body: "Each business has its own private workspace. Its notes and settings stay there." },
+  { lead: "II. Your ", rest: "facts only", body: "She answers from what your business told her, not from guesses." },
+  { lead: "III. Honest about ", rest: "gaps", body: "When she doesn't know, she says so. She does not fill the gap." },
+  { lead: "IV. Remembers ", rest: "on request", body: "She saves notes about customers and the business. Ask her to forget one and she does." },
+  { lead: "V. Voice ", rest: "or text", body: "Say “Hey Cece”, tap her, or type. Pick a natural voice for her replies." },
+  { lead: "VI. Calls you, ", rest: "coming soon", body: "Coming soon: inquiries from channels like Facebook Messenger arrive in Cece, and she calls you when something urgent comes in, outside your quiet hours." },
+  { lead: "VII. Apps ", rest: "on the plan", body: "Cece runs in your browser today. Native phone and desktop apps are on the plan." },
 ] as const;
 
 const PLANS = [
-  { name: "Solo Agent", price: "$39", body: "One person owns the workspace and connects their own business accounts.", subject: "CeCortex%20Solo%20Agent" },
-  { name: "Pro Producer", price: "$99", body: "Ask what's included when you write.", subject: "CeCortex%20Pro%20Producer" },
-  { name: "Brokerage Team", price: "$299", body: "An organization owns the workspace and invites its team with role-based access.", subject: "CeCortex%20Brokerage%20Team" },
+  { name: "Solo", price: "$39", body: "One person owns the workspace.", subject: "CeCortex%20Solo%20plan" },
+  { name: "Pro", price: "$99", body: "Ask what's included when you write.", subject: "CeCortex%20Pro%20plan" },
+  { name: "Team", price: "$299", body: "For a business with more than one person. Ask about team access when you write.", subject: "CeCortex%20Team%20plan" },
 ] as const;
 
 // The marquee's two lanes; the second runs the other way.
 const LANES = [
   [
-    { quote: "Maria, Carlo would like to view the Oakwood three-bedroom tomorrow at two. Cash buyer. Shall I confirm it?", by: "Cece", note: "Call brief, Carlo Mendoza, Oakwood 3BR" },
-    { quote: "Hannah asks whether the Garnetville penthouse has tandem parking, ahead of Friday. Shall I confirm two bays?", by: "Cece", note: "Call brief, Hannah Lim, Garnetville PH" },
-    { quote: "Marco sent a signed letter of intent for Seaside Villa, at forty-eight million. Shall I book the closing review?", by: "Cece", note: "Call brief, Marco Reyes, Seaside Villa" },
-    { quote: "He's a cash buyer looking for a three-bedroom in Oakwood. He prefers 2 p.m. viewings.", by: "Cece", note: "Answer from client memory" },
+    { quote: "Your notes say this patient prefers morning appointments.", by: "Cece", note: "Example, a dental clinic" },
+    { quote: "Sale items can be returned within 14 days for store credit. That's what you told me.", by: "Cece", note: "Example, an online shop" },
+    { quote: "I don't know the price for that repair yet. Tell me, and I'll remember it.", by: "Cece", note: "Example, a repair service" },
+    { quote: "This client asked for fragrance-free products last time.", by: "Cece", note: "Example, a salon" },
   ],
   [
-    { quote: "Done. Carlo is confirmed for two tomorrow.", by: "Cece", note: "After “Lock 2 PM”" },
-    { quote: "Done. Hannah has her answer.", by: "Cece", note: "After “Confirm 2 bays”" },
-    { quote: "Done. The closing review is booked.", by: "Cece", note: "After “Book review”" },
+    { quote: "Saved. I'll remember that.", by: "Cece", note: "After “Remember this”" },
+    { quote: "Done. I've forgotten that note.", by: "Cece", note: "After “Forget that”" },
+    { quote: "Your client wants the launch moved to next month. You noted it on Tuesday.", by: "Cece", note: "Example, an agency" },
     { quote: "Hey Cece.", by: "You", note: "The wake phrase that starts a conversation" },
   ],
 ] as const;
@@ -224,9 +225,9 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
   const main = createEngine(); // the big one: follows the story
   const demo = createEngine(); // the picker's previews: cycle through every state
   const rest = createEngine(); // small copies that simply sit ready
-  const call = createEngine(); // the phone mock: always ringing
-  call.set("ringing");
-  const engines = [main, demo, rest, call];
+  const listen = createEngine(); // the phone mock: always listening
+  listen.set("listening");
+  const engines = [main, demo, rest, listen];
 
   const minis: Mini[] = [];
   const addMini = (canvas: HTMLCanvasElement, engine: Engine, lookOf: () => Look, tints: Tints) => {
@@ -242,7 +243,7 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
   // Canvases in the markup show the current look: data-mini names the engine, data-accent a workspace tint.
   for (const canvas of page.querySelectorAll<HTMLCanvasElement>("canvas[data-mini]")) {
     const { mini, accent, primary } = canvas.dataset;
-    addMini(canvas, mini === "call" ? call : rest, () => lookById(inputs.look()), accent && primary ? tint(accent, primary) : STUDY_TINTS);
+    addMini(canvas, mini === "listen" ? listen : rest, () => lookById(inputs.look()), accent && primary ? tint(accent, primary) : STUDY_TINTS);
   }
 
   const col: Tints = { A: [...STUDY_TINTS.A], B: [...STUDY_TINTS.B], C: [...STUDY_TINTS.C] };
@@ -495,7 +496,7 @@ function Reveal({ text }: { text: string }) {
 }
 
 /**
- * The hero quote: Cece types the three real call briefs in turn, and is in her talking state while she does.
+ * The hero quote: Cece types the example lines in turn, and is in her talking state while she does.
  * It keeps its own state so that a keystroke re-renders only this quote.
  */
 function HeroQuote({ onSpeaking }: { onSpeaking: (speaking: boolean) => void }) {
@@ -640,7 +641,7 @@ export function CeCortexLandingPage() {
           <a href="#apps">The app</a>
           <a href="#pricing">Pricing</a>
           <Link className="ccx-keep" href="/login">Sign in</Link>
-          <a className="ccx-keep" href={ACCESS_HREF} aria-label="Email about access"><MailIcon /></a>
+          <a className="ccx-keep" href={ACCESS_HREF} aria-label="Email us"><MailIcon /></a>
         </nav>
       </header>
 
@@ -650,11 +651,11 @@ export function CeCortexLandingPage() {
           <button ref={slotRef} className="ccx-orb-slot" type="button" aria-label="Tap Cece" onClick={() => stageRef.current?.poke()} />
           <div className="ccx-hero-title">
             <h1><span className="ccx-serif" data-in="mask" style={delay(750)}>Meet Cece.</span><span className="ccx-fade" data-in="mask" style={delay(900)}>Your business voice assistant.</span></h1>
-            <a className="ccx-pill" data-in="up" style={delay(1150)} href={ACCESS_HREF}>Email about access <ArrowIcon /></a>
+            <Link className="ccx-pill" data-in="up" style={delay(1150)} href="/login">Start free trial <ArrowIcon /></Link>
           </div>
         </section>
 
-        <section ref={storyRef} className="ccx-story" id="how" aria-label="How Cece works, in five steps, using one example message">
+        <section ref={storyRef} className="ccx-story" id="how" aria-label="How Cece works, in five steps, with examples">
           <div ref={pinRef} className="ccx-pin">
             <div className="ccx-rail" aria-label="Steps">
               <span ref={stateLabelRef}>Listening</span>
@@ -665,37 +666,37 @@ export function CeCortexLandingPage() {
 
             <article className="ccx-panel">
               <p className="ccx-tag">Step 1 of 5</p>
-              <h2><span className="ccx-serif">She hears</span> it land</h2>
-              <ol className="ccx-feat"><li>Facebook Pages and Messenger</li><li>Signature checked on arrival</li><li>Saved before it&apos;s acknowledged</li><li>Repeat deliveries dropped</li></ol>
-              <div className="ccx-eg"><div className="ccx-who"><span>Carlo Mendoza, Messenger, Maria Santos Realty — Official Page</span><span>2:30 PM</span></div><p className="ccx-bubble">Hi, is the Oakwood 3BR still available? Looking to view tomorrow afternoon, cash buyer.</p></div>
+              <h2><span className="ccx-serif">She hears</span> you</h2>
+              <ol className="ccx-feat"><li>Say “Hey Cece”, then talk</li><li>Or tap her and talk</li><li>Or type, if you can&apos;t talk</li><li>Room noise filtered out</li></ol>
+              <div className="ccx-eg"><div className="ccx-who"><span>You, by voice</span><span>Example: an online shop</span></div><p className="ccx-bubble">Hey Cece, can a customer return something they bought on sale?</p></div>
             </article>
 
             <article className="ccx-panel">
               <p className="ccx-tag">Step 2 of 5</p>
-              <h2><span className="ccx-serif">She understands</span> what it means</h2>
-              <ol className="ccx-feat"><li>Echoes, receipts and reactions filtered out</li><li>Sorted into one of six kinds of event</li><li>Matched to the listing post he replied to</li><li>Questions pulled out, reply drafted</li></ol>
-              <div className="ccx-eg"><dl><div><dt>Kind</dt><dd>High-intent inquiry, 96% confident</dd></div><div><dt>Summary</dt><dd>Cash buyer Carlo Mendoza wants to schedule a viewing for Oakwood 3BR tomorrow afternoon.</dd></div><div><dt>He asked</dt><dd>Is Oakwood 3BR still available?</dd></div><div className="ccx-long"><dt>Draft</dt><dd>Hi Carlo! Let me confirm tomorrow afternoon&apos;s viewing slot for the Oakwood 3BR right away. Would 2:00 PM or 4:00 PM work better for you?</dd></div></dl></div>
+              <h2><span className="ccx-serif">She understands</span> what you mean</h2>
+              <ol className="ccx-feat"><li>Questions about your business</li><li>Questions about a customer</li><li>Notes to remember or forget</li><li>Plain speech, no commands to learn</li></ol>
+              <div className="ccx-eg"><dl><div><dt>You asked</dt><dd>Can sale items be returned?</dd></div><div><dt>About</dt><dd>Your return policy</dd></div><div className="ccx-long"><dt>She looks in</dt><dd>What you told her about returns, and the notes saved in your workspace.</dd></div></dl></div>
             </article>
 
             <article className="ccx-panel">
               <p className="ccx-tag">Step 3 of 5</p>
-              <h2><span className="ccx-serif">She weighs</span> how loud to be</h2>
-              <ol className="ccx-feat"><li>Urgent, important or digest</li><li>Your minimum urgency for a call</li><li>Your quiet hours</li><li>Your cooldown since the last call</li></ol>
-              <div className="ccx-eg"><div className="ccx-vol"><span className="ccx-on">Urgent</span><span>Important</span><span>Digest</span></div><small>Checked at 2:30 PM Manila time. Maria takes calls for urgent events, it&apos;s outside her 10 PM to 7 AM quiet hours, and no call in the last five minutes. Result: eligible for a call, with a push notification as the fallback.</small></div>
+              <h2><span className="ccx-serif">She checks</span> what she knows</h2>
+              <ol className="ccx-feat"><li>Only what your business told her</li><li>Saved notes about customers</li><li>No guessing to fill a gap</li><li>Says so when she doesn&apos;t know</li></ol>
+              <div className="ccx-eg"><div className="ccx-vol"><span className="ccx-on">You told her</span><span>Saved note</span><span>Not known</span></div><small>In this example, the shop told her that sale items can be returned within 14 days for store credit. She answers from that. If the shop had never told her, she would say she doesn&apos;t know.</small></div>
             </article>
 
             <article className="ccx-panel">
               <p className="ccx-tag">Step 4 of 5</p>
-              <h2><span className="ccx-serif">She calls</span> you</h2>
-              <ol className="ccx-feat"><li>Rings through the mobile app</li><li>Briefs you from your own records</li><li>Answer, decline or call back</li><li>A missed call stays in the inbox</li></ol>
-              <div className="ccx-eg ccx-talk"><p><b>Cece</b><span>Maria, Carlo would like to view the Oakwood three-bedroom tomorrow at two. Cash buyer. Shall I confirm it?</span></p><p><b>Maria</b><span>Lock 2 PM.</span></p></div>
+              <h2><span className="ccx-serif">She answers</span> you</h2>
+              <ol className="ccx-feat"><li>Out loud, in a natural voice</li><li>In text, when you typed</li><li>Short and direct</li><li>From your facts, not guesses</li></ol>
+              <div className="ccx-eg ccx-talk"><p><b>Cece</b><span>Yes. Sale items can be returned within 14 days for store credit. That&apos;s what you told me.</span></p><p><b>You</b><span>And a cash refund?</span></p><p><b>Cece</b><span>I don&apos;t know. You haven&apos;t told me about cash refunds yet.</span></p></div>
             </article>
 
             <article className="ccx-panel">
               <p className="ccx-tag">Step 5 of 5</p>
-              <h2><span className="ccx-serif">She acts</span> on your yes</h2>
-              <ol className="ccx-feat"><li>Tasks and notes: done on the spot</li><li>Lead status: asks you first</li><li>Replies to customers: asks you first</li><li>Every action lands in the audit log</li></ol>
-              <div className="ccx-eg ccx-talk"><p><b>Cece</b><span>Done. Carlo is confirmed for two tomorrow.</span></p><small>Audit log, Maria Santos Realty: “Verbally confirmed during proactive call and queued reply for Oakwood 3BR buyer inquiry.”</small></div>
+              <h2><span className="ccx-serif">She remembers</span> what you tell her</h2>
+              <ol className="ccx-feat"><li>Notes about customers</li><li>Notes about your business</li><li>Forgets a note when you ask</li><li>Kept in your own workspace</li></ol>
+              <div className="ccx-eg ccx-talk"><p><b>You</b><span>Remember that cash refunds are only for faulty items.</span></p><p><b>Cece</b><span>Saved. I&apos;ll remember that.</span></p><small>Next time you ask about cash refunds, she answers from this note. Ask her to forget it and she removes it.</small></div>
             </article>
           </div>
         </section>
@@ -703,14 +704,14 @@ export function CeCortexLandingPage() {
         <section className="ccx-solid ccx-sec ccx-grad" id="about">
           <div className="ccx-wrap">
             <p className="ccx-tag" data-in="up">About Cece</p>
-            <Reveal text="Cece is a personal AI assistant for any business. She learns what yours does, keeps working in the cloud, and brings important things to your attention." />
+            <Reveal text="Cece is a voice assistant for any business. Tell her what yours does, and she answers from that. She remembers what you ask her to, and says so when she doesn't know." />
             <dl className="ccx-stats">
-              <div className="ccx-stat ccx-lit" data-in="up" style={delay(0)}><dt>Message to full read</dt><dd><span data-count="2">2</span> s<small>Carlo&apos;s message arrived at 2:30:00 PM. Cece had read and sorted it by 2:30:02.</small></dd></div>
-              <div className="ccx-stat" data-in="up" style={delay(120)}><dt>Sure it was a serious buyer</dt><dd><span data-count="96">96</span>%<small>Her confidence that it was a high-intent inquiry.</small></dd></div>
-              <div className="ccx-stat" data-in="up" style={delay(240)}><dt>Cooldown between calls</dt><dd><span data-count="5">5</span> min<small>A burst of messages rings your phone once.</small></dd></div>
-              <div className="ccx-stat" data-in="up" style={delay(360)}><dt>Quiet hours</dt><dd>10–7<small>10 PM to 7 AM in Manila. Calls wait until morning.</small></dd></div>
+              <div className="ccx-stat ccx-lit" data-in="up" style={delay(0)}><dt>AI replies in the free trial</dt><dd><span data-count="30">30</span><small>Enough to try her on your own business.</small></dd></div>
+              <div className="ccx-stat" data-in="up" style={delay(120)}><dt>Minutes of listening in the trial</dt><dd><span data-count="10">10</span> min<small>Time she spends hearing you by voice.</small></dd></div>
+              <div className="ccx-stat" data-in="up" style={delay(240)}><dt>Ways to talk to her</dt><dd><span data-count="3">3</span><small>Say “Hey Cece”, tap her, or type.</small></dd></div>
+              <div className="ccx-stat" data-in="up" style={delay(360)}><dt>Private workspace per business</dt><dd>1<small>Your notes and settings stay in it.</small></dd></div>
             </dl>
-            <p className="ccx-src" data-in="up">From the worked example above. Cooldown and quiet hours are settings each business chooses.</p>
+            <p className="ccx-src" data-in="up">The free trial is one time. After it, plans are activated by email.</p>
           </div>
         </section>
 
@@ -718,43 +719,39 @@ export function CeCortexLandingPage() {
           <div className="ccx-wrap">
             <p className="ccx-tag ccx-mid" data-in="up">Inside the app</p>
             <h2 className="ccx-big"><span data-in="mask" style={INLINE_BLOCK}><span className="ccx-serif">One Cece,</span> two screens</span></h2>
-            <p className="ccx-big-sub" data-in="up" style={delay(150)}>Cece runs in your browser today, as a phone view and a desk view. The screens below show an example business. Native mobile and desktop apps are on the plan.</p>
+            <p className="ccx-big-sub" data-in="up" style={delay(150)}>Cece runs in your browser today, on a phone or a computer. The screens below are examples. Native phone and desktop apps are on the plan.</p>
             <div className="ccx-stack">
               <article className="ccx-shot" style={{ "--i": 0 } as CSSProperties} data-in="scale">
                 <div className="ccx-shot-view">
-                  <span className="ccx-ghost" aria-hidden="true">Incoming</span>
+                  <span className="ccx-ghost" aria-hidden="true">Listening</span>
                   <div className="ccx-m-phone" aria-hidden="true">
                     <div className="ccx-m-top"><span>9:41</span><i /><span>5G</span></div>
-                    <div className="ccx-m-head"><span>Maria Santos</span><b>Calling</b></div>
-                    <canvas className="ccx-m-look" data-mini="call" data-accent="#2563EB" data-primary="#0F172A" />
+                    <div className="ccx-m-head"><span>Your workspace</span><b>Listening</b></div>
+                    <canvas className="ccx-m-look" data-mini="listen" data-accent="#2563EB" data-primary="#0F172A" />
                     <p className="ccx-m-name">Cece</p>
-                    <p className="ccx-m-ctx">Oakwood 3BR, Carlo Mendoza</p>
-                    <div className="ccx-m-btns"><span>Later</span><span className="ccx-go">Answer</span></div>
+                    <p className="ccx-m-ctx">Say “Hey Cece”, or tap to talk</p>
+                    <div className="ccx-m-btns"><span>Type</span><span className="ccx-go">Talk</span></div>
                   </div>
                 </div>
                 <dl className="ccx-shot-meta">
                   <div><dt>Surface</dt><dd className="ccx-surface">Phone view</dd></div>
-                  <div><dt>What it does</dt><dd>Cece rings with the property and the buyer on screen. Answer for the brief, or tap Later and it stays in your list.</dd></div>
+                  <div><dt>What it does</dt><dd>Talk to Cece hands-free. Say the wake phrase or tap her, then ask. Type instead when you can&apos;t talk.</dd></div>
                   <div><dt>You can say</dt><dd>“Hey Cece”, then talk. Or tap the orb.</dd></div>
                   <div><dt>Opens at</dt><dd>/app</dd></div>
                 </dl>
               </article>
               <article className="ccx-shot" style={{ "--i": 1 } as CSSProperties} data-in="scale">
                 <div className="ccx-shot-view">
-                  <span className="ccx-ghost" aria-hidden="true">Leads</span>
+                  <span className="ccx-ghost" aria-hidden="true">Ask</span>
                   <div className="ccx-m-win" aria-hidden="true">
-                    <div className="ccx-m-bar"><i /><i /><i /><span>Maria Santos Realty</span><em>3 waiting</em></div>
-                    <ul className="ccx-m-leads">
-                      <li><span>Carlo Mendoza<small>Oakwood 3BR · Tomorrow 2 PM · Cash</small></span><b>Hold</b><b className="ccx-go">Lock 2 PM</b></li>
-                      <li><span>Hannah Lim<small>Garnetville PH · Friday 10 AM · 2-car bay</small></span><b>Hold</b><b className="ccx-go">Confirm 2 bays</b></li>
-                      <li><span>Marco Reyes<small>Seaside Villa · ₱48M · Signed LOI</small></span><b>Hold</b><b className="ccx-go">Book review</b></li>
-                    </ul>
+                    <div className="ccx-m-bar"><i /><i /><i /><span>Example: a repair service</span><em>Typing</em></div>
+                    <div className="ccx-m-ask"><p><b>You</b><span>Do we fix laptops with water damage?</span></p><p><b>Cece</b><span>Yes. You told me you check them first, and the check is free.</span></p><p><b>You</b><span>How much is a new battery for an older model?</span></p><p><b>Cece</b><span>I don&apos;t know. You haven&apos;t told me that price yet.</span></p></div>
                   </div>
                 </div>
                 <dl className="ccx-shot-meta">
                   <div><dt>Surface</dt><dd className="ccx-surface">Desk view</dd></div>
-                  <div><dt>What it does</dt><dd>Every waiting lead with the one action Cece suggests. Approve it, hold it, or ring your phone to hear the brief.</dd></div>
-                  <div><dt>Shortcut</dt><dd>Ctrl K opens the command palette</dd></div>
+                  <div><dt>What it does</dt><dd>Type to Cece when talking isn&apos;t practical. She answers from what your business told her, and says when she doesn&apos;t know.</dd></div>
+                  <div><dt>Also works</dt><dd>By voice, the same as on a phone</dd></div>
                   <div><dt>Opens at</dt><dd>/app</dd></div>
                 </dl>
               </article>
@@ -762,19 +759,19 @@ export function CeCortexLandingPage() {
                 <div className="ccx-shot-view">
                   <span className="ccx-ghost" aria-hidden="true">Memory</span>
                   <div className="ccx-m-win" aria-hidden="true" style={{ width: "min(700px,88%)" }}>
-                    <div className="ccx-m-bar"><i /><i /><i /><span>Client memory</span><em>3 saved</em></div>
+                    <div className="ccx-m-bar"><i /><i /><i /><span>Example: a dental clinic</span><em>3 saved</em></div>
                     <ul className="ccx-m-mem">
-                      <li><i>Budget</i><span>Carlo Mendoza<small>Cash buyer looking at Oakwood 3BR; prefers 2 PM afternoon viewings.</small></span></li>
-                      <li><i>Preference</i><span>Hannah Lim<small>Requires 2-car tandem parking at Garnetville Penthouse before Friday 10 AM tour.</small></span></li>
-                      <li><i>Timeline</i><span>Marco Reyes<small>Submitted signed ₱48M LOI on Seaside Villa; ready for closing counsel review.</small></span></li>
+                      <li><i>Preference</i><span>A patient<small>Prefers morning appointments. Asked about whitening.</small></span></li>
+                      <li><i>Timeline</i><span>A patient<small>Wants a follow-up check in six months.</small></span></li>
+                      <li><i>Note</i><span>The clinic<small>Closed on public holidays.</small></span></li>
                     </ul>
-                    <div className="ccx-m-ask"><p><b>You</b><span>What should I know before I call Carlo?</span></p><p><b>Cece</b><span>He&apos;s a cash buyer looking for a three-bedroom in Oakwood. He prefers 2 p.m. viewings.</span></p></div>
+                    <div className="ccx-m-ask"><p><b>You</b><span>What did that patient ask about last time?</span></p><p><b>Cece</b><span>Whitening. Your notes also say they prefer morning appointments.</span></p></div>
                   </div>
                 </div>
                 <dl className="ccx-shot-meta">
-                  <div><dt>Feature</dt><dd className="ccx-surface">Client memory</dd></div>
-                  <div><dt>What it does</dt><dd>Cece keeps notes per client and answers from them by voice. Tell her to remember or forget a fact and she does.</dd></div>
-                  <div><dt>Sorted as</dt><dd>Preference, budget, property, timeline or note</dd></div>
+                  <div><dt>Feature</dt><dd className="ccx-surface">Saved memory</dd></div>
+                  <div><dt>What it does</dt><dd>Cece keeps notes about customers and your business, and answers from them by voice. Tell her to remember or forget something and she does.</dd></div>
+                  <div><dt>Sorted as</dt><dd>Preference, budget, timeline or note</dd></div>
                   <div><dt>Stays</dt><dd>In your workspace</dd></div>
                 </dl>
               </article>
@@ -815,13 +812,13 @@ export function CeCortexLandingPage() {
         <section className="ccx-solid ccx-sec" style={NO_TOP_PADDING}>
           <div className="ccx-wrap">
             <p className="ccx-tag" data-in="up">Your business, her workspace</p>
-            <Reveal text="The examples follow a real estate agent, but Cece isn't a real estate product. Every business gets its own workspace, and she learns that business from what you give her: what you sell, how you work and who your customers are." />
-            <p className="ccx-src" data-in="up" style={{ marginBottom: 22 }}>Two example workspaces:</p>
+            <Reveal text="Cece isn't built for one industry. A dental clinic, an online shop, a salon or an agency each gets its own private workspace, and she learns that business from what you tell her: what you sell, how you work and who your customers are." />
+            <p className="ccx-src" data-in="up" style={{ marginBottom: 22 }}>Each business sets up its own Cece:</p>
             <div className="ccx-names">
-              <article className="ccx-name" data-in="up" style={delay(0)}><div className="ccx-face"><canvas className="ccx-m-look" data-mini="rest" data-accent="#2563EB" data-primary="#0F172A" /></div><h3>Cece</h3><small>Maria Santos Realty</small><hr /><p>An independent agent in Manila. Warm, consultative style, in Philippine English. Branded CeCortex Realty.</p></article>
-              <article className="ccx-name" data-in="up" style={delay(110)}><div className="ccx-face"><canvas className="ccx-m-look" data-mini="rest" data-accent="#0D9488" data-primary="#111827" /></div><h3>Harbor AI</h3><small>Harborstone International Realty</small><hr /><p>A brokerage in New York. Direct, executive style. Runs as Harborstone Concierge on its own domain.</p></article>
-              <article className="ccx-name" data-in="up" style={delay(220)}><div className="ccx-face"><div className="ccx-swatches"><span><i style={swatch("#184E3B", "#C89B3C")} />Estate Pine</span><span><i style={swatch("#132A3A", "#0F766E")} />Harbor Slate</span><span><i style={swatch("#222624", "#A37234")} />Warm Ink</span><span><i style={swatch("#4A1D24", "#B45309")} />Bordeaux</span></div></div><h3>Your brand</h3><small>Four palettes, six voices</small><hr /><p>Pick a palette, then a voice: Marin, Cedar, Coral, Sage, Nova or Ash.</p></article>
-              <article className="ccx-name ccx-join" data-in="up" style={delay(330)}><h3>Make her yours?</h3><p>Name her, set her style and colors, and invite your team as owner, admin, manager, agent or viewer.</p><a className="ccx-pill" href={`${MAIL}?subject=CeCortex%20for%20my%20brokerage`}>Ask about teams <ArrowIcon /></a></article>
+              <article className="ccx-name" data-in="up" style={delay(0)}><div className="ccx-face"><canvas className="ccx-m-look" data-mini="rest" data-accent="#2563EB" data-primary="#0F172A" /></div><h3>Her name</h3><small>Your choice</small><hr /><p>Keep the name Cece, or give her one that fits your business.</p></article>
+              <article className="ccx-name" data-in="up" style={delay(110)}><div className="ccx-face"><canvas className="ccx-m-look" data-mini="rest" data-accent="#0D9488" data-primary="#111827" /></div><h3>What she knows</h3><small>What you tell her</small><hr /><p>Your services, prices and policies. She answers from that, and says when something is missing.</p></article>
+              <article className="ccx-name" data-in="up" style={delay(220)}><div className="ccx-face"><div className="ccx-swatches"><span><i style={swatch("#184E3B", "#C89B3C")} />Green and gold</span><span><i style={swatch("#132A3A", "#0F766E")} />Navy and teal</span><span><i style={swatch("#222624", "#A37234")} />Ink and bronze</span><span><i style={swatch("#4A1D24", "#B45309")} />Wine and amber</span></div></div><h3>Your brand</h3><small>Four palettes, many voices</small><hr /><p>Pick a palette, then the voice she answers in. Your choice is saved for your workspace.</p></article>
+              <article className="ccx-name ccx-join" data-in="up" style={delay(330)}><h3>Make her yours?</h3><p>Sign up, tell her about your business, and pick her name, voice and colors.</p><Link className="ccx-pill" href="/login">Start free trial <ArrowIcon /></Link></article>
             </div>
           </div>
         </section>
@@ -832,10 +829,10 @@ export function CeCortexLandingPage() {
             <h2 className="ccx-big"><span data-in="mask" style={INLINE_BLOCK}><span className="ccx-serif">Three plans,</span> one Cece</span></h2>
             <div className="ccx-plans">
               {PLANS.map((plan, i) => (
-                <article key={plan.name} className="ccx-plan" data-in="up" style={delay(i * 120)}><h3>{plan.name}</h3><div className="ccx-price">{plan.price}<small> /month</small></div><p>{plan.body}</p><a className="ccx-pill" href={`${MAIL}?subject=${plan.subject}`}>Email about access <ArrowIcon /></a></article>
+                <article key={plan.name} className="ccx-plan" data-in="up" style={delay(i * 120)}><h3>{plan.name}</h3><div className="ccx-price">{plan.price}<small> /month</small></div><p>{plan.body}</p><a className="ccx-pill" href={`${MAIL}?subject=${plan.subject}`}>Email to upgrade <ArrowIcon /></a></article>
               ))}
             </div>
-            <p className="ccx-fine" data-in="up">Proposed rates. Email to ask about availability.</p>
+            <p className="ccx-fine" data-in="up">Start with the free trial: 30 AI replies and 10 minutes of listening, one time. Plans are activated by email for now.</p>
           </div>
         </section>
 
@@ -858,17 +855,17 @@ export function CeCortexLandingPage() {
         <section ref={bandRef} className="ccx-talk-band" id="talk">
           <div className="ccx-wrap">
             <div className="ccx-inner">
-              <h2><span className="ccx-serif" data-in="mask" style={INLINE_BLOCK}>Interested in CeCortex?</span></h2>
-              <p data-in="up" style={delay(150)}>Try Cece on your own business. The free trial includes thirty replies and ten minutes of listening.</p>
+              <h2><span className="ccx-serif" data-in="mask" style={INLINE_BLOCK}>Try Cece on your business</span></h2>
+              <p data-in="up" style={delay(150)}>Sign up with email, a username or Google. The free trial includes 30 AI replies and 10 minutes of listening, one time. After that, plans are activated by email.</p>
               <div className="ccx-row" data-in="up" style={delay(300)}>
-                <a className="ccx-pill" href={ACCESS_HREF}>Email about access <ArrowIcon /></a>
-                <Link className="ccx-pill" href="/login">Start the free trial <ArrowIcon /></Link>
+                <Link className="ccx-pill" href="/login">Start free trial <ArrowIcon /></Link>
+                <a className="ccx-pill" href={ACCESS_HREF}>Email to upgrade <ArrowIcon /></a>
               </div>
             </div>
           </div>
         </section>
         <footer className="ccx-solid ccx-foot">
-          <div className="ccx-wrap"><span>CeCortex Realty</span><a href={MAIL}>danravekeh123@gmail.com</a></div>
+          <div className="ccx-wrap"><span>CeCortex</span><a href={MAIL}>danravekeh123@gmail.com</a></div>
           <span className="ccx-wordmark" aria-hidden="true" data-in="up">CECORTEX</span>
         </footer>
       </main>

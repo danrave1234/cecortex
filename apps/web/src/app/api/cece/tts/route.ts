@@ -1,9 +1,10 @@
 import { clampText, TURN_LIMITS } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
-import { authorizeCeceRequest, isVoiceName, resolveWorkspace } from "../../../../lib/ceceAccess";
-import { getCeceServerConfig, TTS_PROVIDER_PREFERENCES } from "../../../../lib/ceceServerConfig";
+import { authorizeCeceRequest, resolveWorkspace } from "../../../../lib/ceceAccess";
+import { getCeceServerConfig } from "../../../../lib/ceceServerConfig";
 import { isPaidFreshClip, paidVoiceCostMicros, synthesizeCeceSpeech } from "../../../../lib/ceceTtsServer";
+import { readWorkspaceSettings, voiceChoice } from "../../../../lib/workspaceSettings";
 
 export const runtime = "nodejs";
 
@@ -11,7 +12,7 @@ export async function POST(request: Request) {
   const access = await authorizeCeceRequest(request, "speech");
   if (!access.ok) return access.response;
 
-  let body: { text?: unknown; voice?: unknown; provider?: unknown; tenantId?: unknown };
+  let body: { text?: unknown; tenantId?: unknown };
   try {
     body = ((await request.json()) ?? {}) as typeof body;
   } catch {
@@ -29,12 +30,13 @@ export async function POST(request: Request) {
   const allowance = await loadAssistantAllowance(workspace, access);
   if (allowance.locked) return trialEndedResponse();
 
+  // The workspace's own voice wins. Without one, the plan's voice (the trial's ElevenLabs) unless
+  // the server was told to use one engine for everything. The caller cannot pick a paid voice.
+  const chosen = workspace ? voiceChoice(await readWorkspaceSettings(workspace.tenantId)) : null;
   const clip = await synthesizeCeceSpeech(text, {
-    voice: isVoiceName(body.voice) ? body.voice.trim() : undefined,
-    // The plan's voice (the trial's ElevenLabs) is the default until someone picks an engine in settings.
-    provider: getCeceServerConfig().ttsProviderChosen
-      ? TTS_PROVIDER_PREFERENCES.find((p) => p === body.provider)
-      : (allowance.preferredVoice ?? TTS_PROVIDER_PREFERENCES.find((p) => p === body.provider)),
+    ...(chosen ?? {
+      provider: getCeceServerConfig().ttsProviderChosen ? undefined : (allowance.preferredVoice ?? undefined),
+    }),
     allowPaid: allowance.paidVoice,
   });
   if (clip && isPaidFreshClip(clip)) {

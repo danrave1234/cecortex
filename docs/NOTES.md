@@ -15,11 +15,8 @@ Decisions and deferred items from design sessions. This is not a spec. Move an i
 
 Documents and code that still describe a real estate product and need a decision:
 
-- `README.md` lines 5-7 ("helps real estate agents and brokerages", "initial market").
 - `docs/IMPLEMENTATION_PLAN.md` section 5 (real-estate intelligence), section 14 (lists "a universal
   personal assistant for every industry" as a non-goal) and section 15 ("Initial edition: CeCortex Realty").
-- Plan names in `apps/web/src/components/CeCortexLandingPage.tsx` lines 23-27: Solo Agent,
-  Pro Producer, Brokerage Team.
 - The chat prompt in `apps/web/src/app/api/cece/chat/route.ts` (around line 627) is built from
   leads, buyers and properties.
 

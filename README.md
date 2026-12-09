@@ -4,7 +4,7 @@
 
 CeCortex is a cloud-first, multi-tenant AI assistant platform for any business. Each business gets its own workspace, and its assistant, Cece, learns what that business does, keeps track of what needs attention, remembers its customers, and handles what the owner approves, by voice on mobile and desktop.
 
-The demo data is a real estate agency because that was the first business modelled; nothing in the platform is specific to real estate.
+There is no sample data: every workspace starts empty and Cece learns only from what its own people tell her. Sign up at `/login`; the free trial is 30 AI replies and 10 minutes of listening, after which plans are activated by email.
 
 ## Product principles
 

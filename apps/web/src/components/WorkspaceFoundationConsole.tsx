@@ -89,6 +89,18 @@ interface CeceConfigState {
   };
 }
 
+/** The workspace's own voice and model, from /api/cece/workspace-settings. */
+interface WorkspaceSettingsState {
+  settings: { voiceEngine: "elevenlabs" | "openai" | null; voiceId: string | null; chatModel: string | null };
+  canChangeModel: boolean;
+  models: string[];
+}
+
+type WorkspaceSettingsPatch = {
+  voice?: { engine: "elevenlabs" | "openai"; id: string } | null;
+  chatModel?: string | null;
+};
+
 interface EphemeralBanner {
   id: number;
   label: string;
@@ -98,14 +110,14 @@ interface EphemeralBanner {
 }
 
 const BRAND_SWATCHES: Array<{
-  name: "Estate Pine" | "Harbor Slate" | "Warm Ink" | "Bordeaux";
+  name: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber";
   primary: string;
   accent: string;
 }> = [
-  { name: "Estate Pine", primary: "#184E3B", accent: "#C89B3C" },
-  { name: "Harbor Slate", primary: "#132A3A", accent: "#0F766E" },
-  { name: "Warm Ink", primary: "#222624", accent: "#A37234" },
-  { name: "Bordeaux", primary: "#4A1D24", accent: "#B45309" },
+  { name: "Green and gold", primary: "#184E3B", accent: "#C89B3C" },
+  { name: "Navy and teal", primary: "#132A3A", accent: "#0F766E" },
+  { name: "Ink and bronze", primary: "#222624", accent: "#A37234" },
+  { name: "Wine and amber", primary: "#4A1D24", accent: "#B45309" },
 ];
 
 const AI_MODEL_OPTIONS = [
@@ -170,8 +182,6 @@ export function WorkspaceFoundationConsole({
   const [activeDrawer, setActiveDrawer] = useState<
     "none" | "settings" | "openai" | "memory"
   >("none");
-  const [openAiInput, setOpenAiInput] = useState("");
-  const [savingConfig, setSavingConfig] = useState(false);
   const [configError, setConfigError] = useState<string | null>(null);
   const [ceceConfig, setCeceConfig] = useState<CeceConfigState | null>(null);
   const [memories, setMemories] = useState<CeceMemoryItem[]>([]);
@@ -182,7 +192,8 @@ export function WorkspaceFoundationConsole({
   // Inquiries arrive from a connected channel. Until one is connected nothing is waiting, and
   // there is never sample data: Cece would read it as real customers.
   const [leads, setLeads] = useState<BuyerLead[]>([]);
-  const [activeLeadId, setActiveLeadId] = useState<BuyerId>("carlo");
+  const [activeLeadId, setActiveLeadId] = useState<BuyerId>("");
+  const [workspaceSettings, setWorkspaceSettings] = useState<WorkspaceSettingsState | null>(null);
 
   const [agentState, setAgentState] = useState<AgentState>(null);
   const [lookId, setLookId] = useState<LookId>(DEFAULT_LOOK);
@@ -269,6 +280,23 @@ export function WorkspaceFoundationConsole({
   useEffect(() => {
     void refreshConfig();
   }, [refreshConfig]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(`/api/cece/workspace-settings?tenantId=${encodeURIComponent(activeWorkspace.tenant.slug)}`, {
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? (res.json() as Promise<WorkspaceSettingsState>) : null))
+      .then((data) => {
+        if (!cancelled && data) setWorkspaceSettings(data);
+      })
+      .catch(() => {
+        // Settings stay on their defaults until the next load.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace.tenant.slug]);
 
   // Load tenant-scoped persistent client memory whenever workspace changes
   const refreshMemories = useCallback(async (tenantSlug: string) => {
@@ -543,21 +571,22 @@ export function WorkspaceFoundationConsole({
     [assistantName],
   );
 
-  const saveServerPatch = useCallback(
-    async (patch: Record<string, unknown>) => {
+  const saveWorkspacePatch = useCallback(
+    async (patch: WorkspaceSettingsPatch) => {
       try {
-        const res = await fetch("/api/cece/config", {
+        const res = await fetch("/api/cece/workspace-settings", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patch),
+          body: JSON.stringify({ tenantId: activeWorkspace.tenant.slug, ...patch }),
         });
-        const data = (await res.json()) as CeceConfigState & { error?: string };
-        if (!res.ok) {
-          setConfigError(data.error ?? "Could not update settings.");
+        const data = (await res.json()) as { settings?: WorkspaceSettingsState["settings"]; error?: string };
+        if (!res.ok || !data.settings) {
+          setConfigError(data.error ?? "Could not save the settings.");
           return false;
         }
         setConfigError(null);
-        setCeceConfig(data);
+        setWorkspaceSettings((prev) => (prev ? { ...prev, settings: data.settings! } : prev));
+        // Clips already made were spoken in the old voice.
         ceceSpeech.clearAudioCache();
         return true;
       } catch {
@@ -565,7 +594,7 @@ export function WorkspaceFoundationConsole({
         return false;
       }
     },
-    [],
+    [activeWorkspace.tenant.slug],
   );
 
   const executeActions = useCallback(
@@ -653,11 +682,9 @@ export function WorkspaceFoundationConsole({
                 },
               }));
             }
-            if (action.voice || action.ttsProvider) {
-              void saveServerPatch({
-                ...(action.voice ? { voice: action.voice } : {}),
-                ...(action.ttsProvider ? { ttsProvider: action.ttsProvider } : {}),
-              });
+            // Asked for a voice by name: saved for the workspace, like a choice in settings.
+            if (action.voice && (action.ttsProvider === "elevenlabs" || action.ttsProvider === "openai")) {
+              void saveWorkspacePatch({ voice: { engine: action.ttsProvider, id: action.voice } });
             }
             break;
 
@@ -784,7 +811,7 @@ export function WorkspaceFoundationConsole({
     [
       applyTheme,
       cycleWorkspace,
-      saveServerPatch,
+      saveWorkspacePatch,
       showBanner,
       updateActiveWorkspace,
     ],
@@ -1169,48 +1196,6 @@ export function WorkspaceFoundationConsole({
     [sendToCeceBrain, whisperInput],
   );
 
-  const handleQuietHoursTest = useCallback(() => {
-    ceceSpeech.stop();
-    const decision = evaluateProactiveCallDecision(
-      {
-        category: "high_intent_inquiry",
-        urgency: "urgent",
-        occurredAt: "2026-12-08T15:40:00.000Z", // 23:40 Asia/Manila
-      },
-      activeWorkspace.preferences,
-    );
-    setActiveDrawer("none");
-    if (!decision.shouldCall) {
-      setAgentState(null);
-      cueMood("sleepy", 3200);
-      setStatusCue("Quiet hours");
-      setCaption(
-        `Held quietly until ${activeWorkspace.preferences.quietHoursEnd.slice(0, 5)}`,
-      );
-    } else {
-      handleRingIncomingCall();
-    }
-  }, [activeWorkspace.preferences, handleRingIncomingCall]);
-
-  const handleSaveOpenAiKey = useCallback(
-    async (e: FormEvent) => {
-      e.preventDefault();
-      if (!openAiInput.trim()) return;
-      setSavingConfig(true);
-      const ok = await saveServerPatch({ openAiApiKey: openAiInput.trim() });
-      setSavingConfig(false);
-      if (ok) {
-        setOpenAiInput("");
-        setActiveDrawer("none");
-        showBanner({ kind: "action", label: "OpenAI connected" });
-        speakLine("Connected. I'm ready whenever you are.", {
-          nextIdleCaption: `Say "Hey Cece"`,
-        });
-      }
-    },
-    [openAiInput, saveServerPatch, showBanner, speakLine],
-  );
-
   const handleAddManualMemory = useCallback(
     async (e: FormEvent) => {
       e.preventDefault();
@@ -1268,17 +1253,15 @@ export function WorkspaceFoundationConsole({
   const getVoiceLevel = useCallback(() => ceceSpeech.getOutputVolume(), []);
 
   const activeProviderBadge = useMemo(() => {
-    if (!ceceConfig) return "Neural voice";
-    if (!ceceConfig.hasOpenAiKey) return "Connect OpenAI";
-    const modelLabel = formatModelShort(ceceConfig.model);
-    const voiceLabel =
-      ceceConfig.activeVoiceProvider === "voicebox"
-        ? "Voicebox"
-        : ceceConfig.activeVoiceProvider === "elevenlabs"
-          ? `ElevenLabs ${ceceConfig.elevenlabs?.voices.find((v) => v.id === ceceConfig.voice)?.name ?? ""}`.trim()
-          : ceceConfig.voice.charAt(0).toUpperCase() + ceceConfig.voice.slice(1);
-    return `${modelLabel} · ${voiceLabel}`;
-  }, [ceceConfig]);
+    const chosen = workspaceSettings?.settings;
+    const voiceLabel = !chosen?.voiceEngine
+      ? "Plan voice"
+      : chosen.voiceEngine === "elevenlabs"
+        ? (ceceConfig?.elevenlabs?.voices.find((v) => v.id === chosen.voiceId)?.name ?? "ElevenLabs")
+        : (VOICE_PRESETS.find((v) => v.id === chosen.voiceId)?.label.split(" ")[0] ?? "Standard voice");
+    if (!workspaceSettings?.canChangeModel) return voiceLabel;
+    return `${formatModelShort(chosen?.chatModel ?? ceceConfig?.model ?? "")} · ${voiceLabel}`;
+  }, [ceceConfig, workspaceSettings]);
 
   const ephemeralLead =
     ephemeral?.kind === "lead"
@@ -1573,7 +1556,7 @@ export function WorkspaceFoundationConsole({
             className="engine-pill"
             data-connected={Boolean(ceceConfig?.hasOpenAiKey)}
             onClick={() => setActiveDrawer("openai")}
-            title="Select AI model, neural voice, or Voicebox"
+            title="Voice settings"
           >
             <OpenAiSparkIcon size={14} />
             <span>{activeProviderBadge}</span>
@@ -1814,9 +1797,9 @@ export function WorkspaceFoundationConsole({
             <button
               type="button"
               className="conv-ring-btn"
-              onClick={handleRingIncomingCall}
-              aria-label="Test proactive incoming call"
-              title="Test incoming call"
+              disabled
+              aria-label="Calls from Cece: coming soon"
+              title="Coming soon: Cece calls you when a connected channel brings in something urgent"
             >
               <PhoneRingIcon size={16} />
             </button>
@@ -1840,7 +1823,7 @@ export function WorkspaceFoundationConsole({
               role="dialog"
               aria-label={
                 activeDrawer === "openai"
-                  ? "Brain and Voice settings"
+                  ? "Voice settings"
                   : activeDrawer === "memory"
                     ? "Client memory"
                     : "Voice preferences"
@@ -1854,7 +1837,9 @@ export function WorkspaceFoundationConsole({
               <div className="drawer-header">
                 <strong>
                   {activeDrawer === "openai"
-                    ? "Brain & Voice"
+                    ? workspaceSettings?.canChangeModel
+                      ? "Voice & AI"
+                      : "Voice"
                     : activeDrawer === "memory"
                       ? "Client Memory"
                       : assistantName}
@@ -1873,201 +1858,85 @@ export function WorkspaceFoundationConsole({
                 {activeDrawer === "openai" ? (
                   <>
                     <div className="drawer-group">
-                      <span className="drawer-label">AI Model</span>
-                      <div className="provider-stack">
-                        {AI_MODEL_OPTIONS.map((m) => (
+                      <span className="drawer-label">Voice</span>
+                      <div className="chip-grid">
+                        <button
+                          type="button"
+                          className="whisper-chip"
+                          data-active={!workspaceSettings?.settings.voiceEngine}
+                          title="The voice that comes with your plan"
+                          onClick={() => void saveWorkspacePatch({ voice: null })}
+                        >
+                          Plan voice
+                        </button>
+                        {(ceceConfig?.elevenlabs?.voices ?? []).slice(0, 8).map((v) => (
                           <button
-                            key={m.id}
+                            key={v.id}
                             type="button"
-                            className="provider-option"
+                            className="whisper-chip"
+                            title={v.description}
                             data-active={
-                              (ceceConfig?.model ?? "gpt-5.4-mini") === m.id
+                              workspaceSettings?.settings.voiceEngine === "elevenlabs" &&
+                              workspaceSettings.settings.voiceId === v.id
                             }
-                            onClick={() => void saveServerPatch({ model: m.id })}
+                            onClick={() => void saveWorkspacePatch({ voice: { engine: "elevenlabs", id: v.id } })}
                           >
-                            <span>{m.label}</span>
-                            {(ceceConfig?.model ?? "gpt-5.4-mini") === m.id && (
-                              <CheckIcon size={14} />
-                            )}
+                            {v.name}
+                          </button>
+                        ))}
+                        {VOICE_PRESETS.map((vp) => (
+                          <button
+                            key={vp.id}
+                            type="button"
+                            className="whisper-chip"
+                            data-active={
+                              workspaceSettings?.settings.voiceEngine === "openai" &&
+                              workspaceSettings.settings.voiceId === vp.id
+                            }
+                            onClick={() => void saveWorkspacePatch({ voice: { engine: "openai", id: vp.id } })}
+                          >
+                            {vp.label}
                           </button>
                         ))}
                       </div>
+                      <p className="memory-drawer-note">
+                        Your choice is saved for this workspace. When a plan&apos;s voice allowance is used up,
+                        Cece speaks with the free standard voice.
+                      </p>
                     </div>
 
-                    <div className="drawer-group">
-                      <span className="drawer-label">Neural Voice Engine</span>
-                      <div className="provider-stack">
-                        <button
-                          type="button"
-                          className="provider-option"
-                          data-active={
-                            (ceceConfig?.ttsProvider ?? "openai") === "openai" ||
-                            ceceConfig?.ttsProvider === "auto"
-                          }
-                          onClick={() =>
-                            void saveServerPatch({ ttsProvider: "openai", voice: "marin" })
-                          }
-                        >
-                          <span>OpenAI Neural (gpt-4o-mini-tts)</span>
-                          {((ceceConfig?.ttsProvider ?? "openai") === "openai" ||
-                            ceceConfig?.ttsProvider === "auto") && <CheckIcon size={14} />}
-                        </button>
-
-                        <button
-                          type="button"
-                          className="provider-option"
-                          disabled={!ceceConfig?.elevenlabs?.configured}
-                          data-active={ceceConfig?.ttsProvider === "elevenlabs"}
-                          onClick={() =>
-                            void saveServerPatch({
-                              ttsProvider: "elevenlabs",
-                              voice: ceceConfig?.elevenlabs?.voices[0]?.id ?? "EXAVITQu4vr4xnSDxMaL",
-                            })
-                          }
-                        >
-                          <span>
-                            {ceceConfig?.elevenlabs?.configured
-                              ? "ElevenLabs Flash"
-                              : "ElevenLabs (set ELEVENLABS_API_KEY)"}
-                          </span>
-                          {ceceConfig?.ttsProvider === "elevenlabs" && <CheckIcon size={14} />}
-                        </button>
-
-                        <button
-                          type="button"
-                          className="provider-option"
-                          disabled={!ceceConfig?.voicebox.reachable}
-                          data-active={
-                            ceceConfig?.ttsProvider === "voicebox" &&
-                            ceceConfig.voicebox.reachable
-                          }
-                          onClick={() =>
-                            void saveServerPatch({ ttsProvider: "voicebox" })
-                          }
-                        >
-                          <span>
-                            {ceceConfig?.voicebox.reachable
-                              ? `Voicebox Local (${ceceConfig.voicebox.profiles.length} voices)`
-                              : "Voicebox Local (launch app on 127.0.0.1:17493)"}
-                          </span>
-                          {ceceConfig?.ttsProvider === "voicebox" &&
-                            ceceConfig.voicebox.reachable && (
-                              <CheckIcon size={14} />
-                            )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {ceceConfig?.ttsProvider === "elevenlabs" && (ceceConfig.elevenlabs?.voices.length ?? 0) > 0 ? (
+                    {workspaceSettings?.canChangeModel ? (
                       <div className="drawer-group">
-                        <span className="drawer-label">ElevenLabs Voice</span>
-                        <div className="chip-grid">
-                          {ceceConfig.elevenlabs!.voices.map((v) => (
+                        <span className="drawer-label">AI model · admin</span>
+                        <div className="provider-stack">
+                          <button
+                            type="button"
+                            className="provider-option"
+                            data-active={!workspaceSettings.settings.chatModel}
+                            onClick={() => void saveWorkspacePatch({ chatModel: null })}
+                          >
+                            <span>Server default ({formatModelShort(ceceConfig?.model ?? "")})</span>
+                            {!workspaceSettings.settings.chatModel && <CheckIcon size={14} />}
+                          </button>
+                          {workspaceSettings.models.map((id) => (
                             <button
-                              key={v.id}
+                              key={id}
                               type="button"
-                              className="whisper-chip"
-                              title={v.description}
-                              data-active={ceceConfig.voice === v.id}
-                              onClick={() => void saveServerPatch({ ttsProvider: "elevenlabs", voice: v.id })}
+                              className="provider-option"
+                              data-active={workspaceSettings.settings.chatModel === id}
+                              onClick={() => void saveWorkspacePatch({ chatModel: id })}
                             >
-                              {v.name}
+                              <span>{formatModelShort(id)}</span>
+                              {workspaceSettings.settings.chatModel === id && <CheckIcon size={14} />}
                             </button>
                           ))}
                         </div>
                       </div>
-                    ) : ceceConfig?.ttsProvider === "voicebox" &&
-                    ceceConfig.voicebox.reachable &&
-                    ceceConfig.voicebox.profiles.length > 0 ? (
-                      <div className="drawer-group">
-                        <span className="drawer-label">Voicebox Voice</span>
-                        <div className="chip-grid">
-                          {/* Saved profiles first, then the first dozen built-in voices; the full list is long. */}
-                          {[
-                            ...ceceConfig.voicebox.profiles.filter((p) => p.kind === "profile"),
-                            ...ceceConfig.voicebox.profiles.filter((p) => p.kind !== "profile").slice(0, 12),
-                          ].map((prof) => (
-                            <button
-                              key={prof.id}
-                              type="button"
-                              className="whisper-chip"
-                              title={prof.engine ? `${prof.engine} · ${prof.id}` : prof.id}
-                              data-active={ceceConfig.voice === prof.id || ceceConfig.voice === prof.name}
-                              onClick={() =>
-                                void saveServerPatch({
-                                  ttsProvider: "voicebox",
-                                  voice: prof.id,
-                                })
-                              }
-                            >
-                              {prof.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="drawer-group">
-                        <span className="drawer-label">Voice Persona</span>
-                        <div className="chip-grid">
-                          {VOICE_PRESETS.map((vp) => (
-                            <button
-                              key={vp.id}
-                              type="button"
-                              className="whisper-chip"
-                              data-active={
-                                (ceceConfig?.voice ?? "marin") === vp.id
-                              }
-                              onClick={() =>
-                                void saveServerPatch({
-                                  ttsProvider: "openai",
-                                  voice: vp.id,
-                                })
-                              }
-                            >
-                              {vp.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    ) : null}
 
-                    <form className="drawer-group" onSubmit={handleSaveOpenAiKey}>
-                      <span className="drawer-label">
-                        OpenAI API Key{" "}
-                        {ceceConfig?.maskedKey ? `(${ceceConfig.maskedKey})` : ""}
-                      </span>
-                      <input
-                        type="password"
-                        className="drawer-input"
-                        value={openAiInput}
-                        onChange={(e) => setOpenAiInput(e.target.value)}
-                        placeholder={
-                          ceceConfig?.hasOpenAiKey
-                            ? "Replace OpenAI key (sk-...)"
-                            : "sk-..."
-                        }
-                        autoComplete="off"
-                      />
-                      {configError && (
-                        <span className="drawer-error">{configError}</span>
-                      )}
-                      <button
-                        type="submit"
-                        className="drawer-primary-btn"
-                        disabled={savingConfig || !openAiInput.trim()}
-                      >
-                        {savingConfig ? "Verifying…" : "Save API Key"}
-                      </button>
-                    </form>
+                    {configError && <span className="drawer-error">{configError}</span>}
 
                     <div className="drawer-row-actions">
-                      <button
-                        type="button"
-                        className="drawer-test-btn"
-                        onClick={() => void refreshConfig()}
-                      >
-                        Recheck Voicebox
-                      </button>
                       <button
                         type="button"
                         className="drawer-test-btn"
@@ -2209,76 +2078,14 @@ export function WorkspaceFoundationConsole({
                       )}
                     </div>
 
-                    <label className="drawer-toggle">
-                      <span>Proactive calls</span>
-                      <input
-                        type="checkbox"
-                        checked={activeWorkspace.preferences.proactiveCallsEnabled}
-                        onChange={(e) =>
-                          updateActiveWorkspace((ws) => ({
-                            ...ws,
-                            preferences: {
-                              ...ws.preferences,
-                              proactiveCallsEnabled: e.target.checked,
-                            },
-                          }))
-                        }
-                      />
-                    </label>
-
-                    <label className="drawer-toggle">
-                      <span>
-                        Quiet hours (
-                        {activeWorkspace.preferences.quietHoursStart.slice(0, 5)}–
-                        {activeWorkspace.preferences.quietHoursEnd.slice(0, 5)})
+                    <div className="drawer-group" aria-disabled="true">
+                      <span className="drawer-label">
+                        Calls from {assistantName} <span className="soon-badge">Coming soon</span>
                       </span>
-                      <input
-                        type="checkbox"
-                        checked={activeWorkspace.preferences.quietHoursEnabled}
-                        onChange={(e) =>
-                          updateActiveWorkspace((ws) => ({
-                            ...ws,
-                            preferences: {
-                              ...ws.preferences,
-                              quietHoursEnabled: e.target.checked,
-                            },
-                          }))
-                        }
-                      />
-                    </label>
-
-                    <button
-                      type="button"
-                      className="drawer-test-btn"
-                      onClick={handleQuietHoursTest}
-                    >
-                      Test quiet hours
-                    </button>
-
-                    <div className="drawer-group">
-                      <span className="drawer-label">Call threshold</span>
-                      <div className="segmented">
-                        {(["urgent", "important"] as CallMinUrgency[]).map((lvl) => (
-                          <button
-                            key={lvl}
-                            type="button"
-                            data-active={
-                              activeWorkspace.preferences.callMinUrgency === lvl
-                            }
-                            onClick={() =>
-                              updateActiveWorkspace((ws) => ({
-                                ...ws,
-                                preferences: {
-                                  ...ws.preferences,
-                                  callMinUrgency: lvl,
-                                },
-                              }))
-                            }
-                          >
-                            {lvl === "urgent" ? "Urgent only" : "All leads"}
-                          </button>
-                        ))}
-                      </div>
+                      <p className="memory-drawer-note">
+                        Once you connect a channel such as Facebook Messenger, {assistantName} can call you when
+                        something urgent comes in, with quiet hours and a call threshold set here.
+                      </p>
                     </div>
 
                     <div className="drawer-group">

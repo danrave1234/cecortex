@@ -1,4 +1,5 @@
-export type BuyerId = "carlo" | "hannah" | "marco";
+/** The id of one inquiry in the workspace's list, as the inquiry's source gave it. */
+export type BuyerId = string;
 
 import type { LookId } from "./ceceLooks";
 
@@ -9,7 +10,7 @@ export type CeceClientAction =
   | { type: "switch_workspace"; query?: string }
   | {
       type: "set_palette";
-      palette: "Estate Pine" | "Harbor Slate" | "Warm Ink" | "Bordeaux";
+      palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber";
     }
   | { type: "set_drawer"; drawer: "settings" | "openai" | "memory" | "none" }
   | {

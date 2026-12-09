@@ -37,7 +37,8 @@ import {
 } from "../../../../lib/ceceClientMemory";
 import { LOOKS, LOOK_IDS, type LookId } from "../../../../lib/ceceLooks";
 import { buildCecePrompt } from "../../../../lib/cecePersona";
-import { getCeceServerConfig } from "../../../../lib/ceceServerConfig";
+import { getCeceServerConfig, type TtsProviderPreference } from "../../../../lib/ceceServerConfig";
+import { readWorkspaceSettings, voiceChoice } from "../../../../lib/workspaceSettings";
 import {
   isPaidFreshClip,
   paidVoiceCostMicros,
@@ -64,7 +65,7 @@ interface RawSchemaAction {
   look: LookId | null;
   view: "focus" | "mobile" | null;
   query: string | null;
-  palette: "Estate Pine" | "Harbor Slate" | "Warm Ink" | "Bordeaux" | null;
+  palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber" | null;
   drawer: "settings" | "openai" | "memory" | "none" | null;
   proactiveCalls: boolean | null;
   quietHours: boolean | null;
@@ -207,11 +208,15 @@ function extractCompletedSpokenReply(partialJson: string): string | null {
   return null;
 }
 
-function detectBuyer(lower: string, activeLeadId: string): BuyerId {
-  if (/\b(hannah|garnetville|penthouse|parking)\b/.test(lower)) return "hannah";
-  if (/\b(marco|seaside|villa|loi|48)\b/.test(lower)) return "marco";
-  if (/\b(carlo|oakwood|2 pm|two o'clock|cash)\b/.test(lower)) return "carlo";
-  return (activeLeadId as BuyerId) || "carlo";
+/**
+ * The inquiry a request is about: the one whose customer's first name it mentions, else the
+ * one on screen. Undefined when the workspace has none, so no action can name a made-up one.
+ */
+function detectBuyer(lower: string, context: CeceAppContextPayload): BuyerId | undefined {
+  const words = new Set(lower.split(/[^\p{L}\p{N}']+/u).filter(Boolean));
+  const named = context.leads.find((lead) => words.has(firstNameOf(lead.buyerName).toLowerCase()));
+  if (named) return named.id;
+  return context.leads.find((lead) => lead.id === context.activeLeadId)?.id ?? context.leads[0]?.id;
 }
 
 function resolveKnownSiteUrl(rawTarget: string): string | null {
@@ -309,7 +314,7 @@ function matchLocalIntent(
   history: readonly ChatHistoryTurn[] = [],
 ): CeceChatTurnResponse | null {
   const lower = message.trim().toLowerCase();
-  const buyer = detectBuyer(lower, context.activeLeadId);
+  const buyer = detectBuyer(lower, context);
   const buyerObj = context.leads.find((l) => l.id === buyer) ?? context.leads[0];
   const waiting = context.leads.filter((l) => l.status !== "approved");
   const lastReply = [...history].reverse().find((turn) => turn.role === "assistant")?.content ?? "";
@@ -508,7 +513,7 @@ const RESPONSE_JSON_SCHEMA = {
             query: { type: ["string", "null"] },
             palette: {
               type: ["string", "null"],
-              enum: ["Estate Pine", "Harbor Slate", "Warm Ink", "Bordeaux", null],
+              enum: ["Green and gold", "Navy and teal", "Ink and bronze", "Wine and amber", null],
             },
             drawer: {
               type: ["string", "null"],
@@ -535,8 +540,8 @@ const RESPONSE_JSON_SCHEMA = {
               enum: ["approve", "hold", "show", "hide", null],
             },
             buyerId: {
+              // An id from the inquiries block; any other id is dropped by guardActions.
               type: ["string", "null"],
-              enum: ["carlo", "hannah", "marco", null],
             },
             browserOp: {
               type: ["string", "null"],
@@ -569,18 +574,21 @@ const RESPONSE_JSON_SCHEMA = {
   },
 };
 
+/** Which engine and voice speak a reply; unset fields fall back to the server's own. */
+type SpeechChoice = { provider?: TtsProviderPreference; voice?: string };
+
 async function attachAudio(
   turn: CeceChatTurnResponse,
   includeAudio: boolean,
   pendingTts: Promise<SynthesizedClip | null> | null,
   allowPaidVoice: boolean,
   onPaidClip: (clip: SynthesizedClip, text: string) => void,
-  preferredVoice?: "elevenlabs",
+  speech: SpeechChoice,
 ): Promise<CeceChatTurnResponse> {
   if (!includeAudio || !turn.spokenReply) return turn;
   const clip = pendingTts
     ? await pendingTts
-    : await synthesizeCeceSpeech(turn.spokenReply, { allowPaid: allowPaidVoice, provider: preferredVoice });
+    : await synthesizeCeceSpeech(turn.spokenReply, { allowPaid: allowPaidVoice, ...speech });
   if (!clip) return turn;
   if (isPaidFreshClip(clip)) onPaidClip(clip, turn.spokenReply);
   return {
@@ -689,14 +697,22 @@ export async function POST(request: Request) {
 
   const includeAudio = raw.includeAudio === true;
   const cfg = getCeceServerConfig();
-  const [memories, allowance] = await Promise.all([
+  const [memories, allowance, settings] = await Promise.all([
     listClientMemories(tenantId),
     loadAssistantAllowance(workspace, access),
+    readWorkspaceSettings(tenantId),
   ]);
-  const userId = access.user?.userId ?? null;
+  const userId = access.user.userId;
   if (allowance.locked) return trialEndedResponse();
-  // The plan's voice (the trial's ElevenLabs) is only a default: a voice engine picked in settings wins.
-  const planVoice = cfg.ttsProviderChosen ? undefined : (allowance.preferredVoice ?? undefined);
+  // The workspace's own voice wins; without one, the plan's voice (the trial's ElevenLabs), unless
+  // the server was told to use one engine for everything.
+  const chosenVoice = voiceChoice(settings);
+  const speech = chosenVoice ?? {
+    provider: cfg.ttsProviderChosen ? undefined : (allowance.preferredVoice ?? undefined),
+    voice: undefined,
+  };
+  // An admin may give a workspace its own model; otherwise the server's default.
+  const chatModel = settings.chatModel ?? cfg.openAiModel;
 
   /** Charges a paid spoken reply to the workspace. */
   const chargeVoice = (clip: SynthesizedClip, text: string) => {
@@ -720,7 +736,7 @@ export async function POST(request: Request) {
         null,
         allowance.paidVoice,
         chargeVoice,
-        planVoice,
+        speech,
       ),
     );
   };
@@ -753,9 +769,9 @@ export async function POST(request: Request) {
     { role: "user", content: message },
   ];
 
-  const isReasoningModel = /^(gpt-[56]|o[1-9])/i.test(cfg.openAiModel);
+  const isReasoningModel = /^(gpt-[56]|o[1-9])/i.test(chatModel);
   const openAiBody: Record<string, unknown> = {
-    model: cfg.openAiModel,
+    model: chatModel,
     messages,
     stream: true,
     stream_options: { include_usage: true },
@@ -824,7 +840,7 @@ export async function POST(request: Request) {
                 startedTtsForText = earlyReply.trim();
                 pendingTts = synthesizeCeceSpeech(startedTtsForText, {
                   allowPaid: allowance.paidVoice,
-                  provider: planVoice,
+                  ...speech,
                 }).catch(
                   () => null,
                 );
@@ -837,18 +853,18 @@ export async function POST(request: Request) {
       }
     }
 
-    logTurnUsage(tenantId, cfg.openAiModel, reportedUsage, selectedFacts.length, memories.length);
+    logTurnUsage(tenantId, chatModel, reportedUsage, selectedFacts.length, memories.length);
     // Counted whether or not the reply parses: the provider has already charged for it.
     const inputTokens = reportedUsage?.prompt_tokens ?? 0;
     const outputTokens = reportedUsage?.completion_tokens ?? 0;
     void recordAssistantUsage(workspace, userId, {
       category: "ai_tokens",
       provider: "openai",
-      model: cfg.openAiModel,
+      model: chatModel,
       quantity: inputTokens + outputTokens,
       inputTokens,
       outputTokens,
-      estimatedCostUsdMicros: chatCostUsdMicros(cfg.openAiModel, inputTokens, outputTokens),
+      estimatedCostUsdMicros: chatCostUsdMicros(chatModel, inputTokens, outputTokens),
       source: "web_chat",
     });
 
@@ -879,7 +895,7 @@ export async function POST(request: Request) {
       endConversation,
       actions,
       provider: "openai",
-      model: cfg.openAiModel,
+      model: chatModel,
       memories: updatedMemories,
       repliesLeft: allowance.modelRepliesLeft === null ? null : Math.max(0, allowance.modelRepliesLeft - 1),
     };
@@ -894,7 +910,7 @@ export async function POST(request: Request) {
         matchingPending,
         allowance.paidVoice,
         chargeVoice,
-        planVoice,
+        speech,
       ),
     );
   } catch {
