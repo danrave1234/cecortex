@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthShell } from "../../../components/auth/AuthShell";
 import { SetupForm } from "../../../components/auth/SetupForm";
@@ -19,19 +20,22 @@ export default async function SetupPage() {
   return (
     <AuthShell
       aside={
-        <form action="/auth/signout" method="post">
-          <button type="submit" className="auth-link">Sign out</button>
-        </form>
+        <div className="auth-aside">
+          <Link className="auth-link" href="/app/account">Account</Link>
+          <form action="/auth/signout" method="post">
+            <button type="submit" className="auth-link">Sign out</button>
+          </form>
+        </div>
       }
     >
       <div className="auth-panel auth-wide">
-        <p className="auth-tag">Step one</p>
+        <p className="auth-tag">Workspace setup</p>
         <h1 className="auth-title">
           <span className="auth-serif">Tell Cece</span>
           <span className="auth-fade">where she works.</span>
         </h1>
         <p className="auth-lede">
-          This creates your business&apos;s own workspace. What she learns here stays here.
+          Only your business name is required. You can add details later in Settings.
         </p>
         <SetupForm />
         <p className="auth-fine auth-who">Signed in as {user.email}</p>

@@ -4,6 +4,7 @@ import { parseSignInIdentifier, PASSWORD_MIN_LENGTH } from "@cecortex/domain";
 import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   requestPasswordResetAction,
+  resendConfirmationAction,
   signInWithPasswordAction,
   signUpAction,
   type PasswordFormState,
@@ -36,6 +37,7 @@ function ProviderMark({ provider }: { provider: AuthProvider }) {
 }
 
 const ERROR_TEXT: Record<string, string> = {
+  phone: "This phone may still ring. Sign in again and turn off “Ring this phone” in Calls.",
   callback: "The sign-in could not be completed. Please try again.",
   cancelled: "Sign-in was cancelled.",
   reset: "That reset link has expired or was already used. Ask for a new one.",
@@ -45,13 +47,14 @@ const ERROR_TEXT: Record<string, string> = {
 const INITIAL: PasswordFormState = { error: null };
 
 /** Which screen is showing: the account name, then the password (as Google does), or a new account. */
-type Step = "identifier" | "password" | "create" | "forgot";
+type Step = "identifier" | "password" | "create" | "forgot" | "confirm";
 
 const HEADINGS: Record<Step, [string, string]> = {
   identifier: ["Welcome back.", "Cece is waiting."],
   password: ["Welcome back.", "And your password."],
-  create: ["Nice to meet you.", "Let's get you set up."],
-  forgot: ["No trouble.", "Let's reset it."],
+  create: ["Meet Cece.", "Create an account with 25 free credits."],
+  forgot: ["Reset your", "password."],
+  confirm: ["Confirm your", "email address."],
 };
 
 function PasswordField({
@@ -74,6 +77,7 @@ function PasswordField({
         type={shown ? "text" : "password"}
         required
         minLength={minLength}
+        aria-describedby={minLength ? `${id}-hint` : undefined}
         maxLength={200}
         autoComplete={autoComplete}
         autoFocus={autoFocus}
@@ -83,6 +87,7 @@ function PasswordField({
         className="auth-reveal"
         onClick={() => setShown((value) => !value)}
         aria-pressed={shown}
+        aria-label={shown ? "Hide password" : "Show password"}
         aria-controls={id}
       >
         {shown ? "Hide" : "Show"}
@@ -91,25 +96,87 @@ function PasswordField({
   );
 }
 
+function EmailLinkForm({ next, identifier, confirm, expired }: {
+  next: string;
+  identifier: string;
+  confirm: boolean;
+  expired: boolean;
+}) {
+  const [value, setValue] = useState(identifier);
+  const [result, submit, pending] = useActionState(
+    confirm ? resendConfirmationAction : requestPasswordResetAction,
+    INITIAL,
+  );
+  return (
+    <form className="auth-form auth-step" action={submit}>
+      <input type="hidden" name="next" value={next} />
+      <div className="auth-field">
+        <label htmlFor="link-identifier">Email or username</label>
+        <input
+          id="link-identifier"
+          name="identifier"
+          type="text"
+          inputMode="email"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          required
+          maxLength={254}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          autoFocus={!identifier}
+        />
+        <small>
+          {confirm
+            ? "For a new account, open the latest confirmation link in this browser. Check your spam folder if it’s missing."
+            : "Open the link in this browser to choose a new password."}
+        </small>
+      </div>
+      {expired && !pending && !result.error && !result.notice ? (
+        <p className="auth-error" role="alert">{confirm ? ERROR_TEXT.link : ERROR_TEXT.reset}</p>
+      ) : null}
+      {result.error ? <p className="auth-error" role="alert">{result.error}</p> : null}
+      {result.notice ? <p className="auth-success" role="status">{result.notice}</p> : null}
+      <button type="submit" className="auth-pill auth-primary" disabled={pending}>
+        {pending ? "Sending the link" : confirm ? "Resend confirmation" : "Send reset link"}
+      </button>
+    </form>
+  );
+}
+
 export function SignInPanel({
+  initialStep,
   providers,
   next,
   errorCode,
 }: {
+  initialStep: Step;
   providers: AuthProvider[];
   next: string;
   errorCode: string | null;
 }) {
-  const [step, setStep] = useState<Step>("identifier");
+  const [step, setStep] = useState<Step>(initialStep);
+  const [signupEmail, setSignupEmail] = useState("");
+  const [signupUsername, setSignupUsername] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [identifierError, setIdentifierError] = useState<string | null>(null);
   const [oauthPending, setOauthPending] = useState<AuthProvider | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(
-    errorCode ? (ERROR_TEXT[errorCode] ?? ERROR_TEXT.callback ?? null) : null,
+    errorCode && errorCode !== "reset" && errorCode !== "link"
+      ? (ERROR_TEXT[errorCode] ?? ERROR_TEXT.callback ?? null)
+      : null,
   );
   const [signInState, signIn, signingIn] = useActionState(signInWithPasswordAction, INITIAL);
   const [signUpState, signUp, signingUp] = useActionState(signUpAction, INITIAL);
-  const [resetState, requestReset, requestingReset] = useActionState(requestPasswordResetAction, INITIAL);
+  useEffect(() => {
+    if (signInState.confirmationFor) setStep("confirm");
+  }, [signInState]);
+  useEffect(() => {
+    if (signUpState.confirmationFor) {
+      setIdentifier(signUpState.confirmationFor);
+      setStep("confirm");
+    }
+  }, [signUpState]);
   const identifierRef = useRef<HTMLInputElement | null>(null);
 
   // Going back to the first step puts the cursor where the person will type.
@@ -117,7 +184,7 @@ export function SignInPanel({
     if (step === "identifier") identifierRef.current?.focus();
   }, [step]);
 
-  const busy = signingIn || signingUp || requestingReset || oauthPending !== null;
+  const busy = signingIn || signingUp || oauthPending !== null;
 
   function continueToPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -133,12 +200,16 @@ export function SignInPanel({
 
   async function signInWith(provider: AuthProvider) {
     const client = createSupabaseBrowserClient();
-    if (!client) return;
+    if (!client) {
+      setOauthError("That sign-in option is unavailable right now.");
+      return;
+    }
     setOauthPending(provider);
     setOauthError(null);
     // The provider sends the visitor back to this site's own callback, which finishes the sign-in on the server.
     const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
-    const { error } = await client.auth.signInWithOAuth({ provider, options: { redirectTo } });
+    const { error } = await client.auth.signInWithOAuth({ provider, options: { redirectTo } })
+      .catch(() => ({ error: true }));
     if (error) {
       setOauthPending(null);
       setOauthError("That sign-in option is not available right now.");
@@ -148,23 +219,26 @@ export function SignInPanel({
   const [lead, follow] = HEADINGS[step];
 
   return (
-    <div className="auth-panel">
+    <div className="auth-panel" data-step={step}>
       <div className="auth-look">
         <CeceLook
           look="glyph"
           state={busy ? "thinking" : "idle"}
           primaryColor="#ffffff"
           accentColor="#8ffcff"
-          size={156}
+          size={step === "identifier" ? 156 : 96}
           greet
           ariaLabel="Cece"
         />
       </div>
-      <p className="auth-tag">{step === "create" ? "Create account" : step === "forgot" ? "Reset password" : "Sign in"}</p>
-      <h1 className="auth-title" key={step}>
+      {step !== "create" && (
+        <p className="auth-tag">{step === "forgot" ? "Reset password" : step === "confirm" ? "Check your inbox" : "Sign in"}</p>
+      )}
+      <h1 className="auth-title" key={`heading-${step}`}>
         <span className="auth-serif">{lead}</span>
-        <span className="auth-fade">{follow}</span>
+        {step !== "create" && <span className="auth-fade">{follow}</span>}
       </h1>
+      {step === "create" && <p className="auth-lede">{follow}</p>}
 
       {step === "identifier" ? (
         <form className="auth-form auth-step" onSubmit={continueToPassword} noValidate>
@@ -231,39 +305,14 @@ export function SignInPanel({
         </form>
       ) : null}
 
-      {step === "forgot" ? (
-        <form className="auth-form auth-step" action={requestReset}>
-          <div className="auth-field">
-            <label htmlFor="reset-identifier">Email or username</label>
-            <input
-              id="reset-identifier"
-              name="identifier"
-              type="text"
-              inputMode="email"
-              autoComplete="username"
-              autoCapitalize="none"
-              spellCheck={false}
-              required
-              maxLength={254}
-              defaultValue={identifier}
-              autoFocus
-            />
-            <small>We&apos;ll email a link to choose a new password.</small>
-          </div>
-          {resetState.error ? (
-            <p className="auth-error" role="alert">
-              {resetState.error}
-            </p>
-          ) : null}
-          {resetState.notice ? (
-            <p className="auth-success" role="status">
-              {resetState.notice}
-            </p>
-          ) : null}
-          <button type="submit" className="auth-pill auth-primary" disabled={busy}>
-            {requestingReset ? "Sending the link" : "Send reset link"}
-          </button>
-        </form>
+      {step === "forgot" || step === "confirm" ? (
+        <EmailLinkForm
+          key={step}
+          next={next}
+          identifier={identifier}
+          confirm={step === "confirm"}
+          expired={step === "confirm" ? errorCode === "link" : errorCode === "reset"}
+        />
       ) : null}
 
       {step === "create" ? (
@@ -271,12 +320,26 @@ export function SignInPanel({
           <input type="hidden" name="next" value={next} />
           <div className="auth-field">
             <label htmlFor="signup-email">Email</label>
-            <input id="signup-email" name="email" type="email" autoComplete="email" required maxLength={254} autoFocus />
+            <input
+              id="signup-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={254}
+              autoFocus
+              value={signupEmail}
+              onChange={(event) => setSignupEmail(event.target.value)}
+              readOnly={signingUp}
+            />
           </div>
           <div className="auth-field">
             <label htmlFor="signup-username">Username</label>
             <input
               id="signup-username"
+              value={signupUsername}
+              onChange={(event) => setSignupUsername(event.target.value)}
+              readOnly={signingUp}
               name="username"
               type="text"
               autoComplete="username"
@@ -285,25 +348,25 @@ export function SignInPanel({
               required
               minLength={3}
               maxLength={30}
+              aria-describedby="signup-username-hint"
               pattern="[A-Za-z0-9_.]{3,30}"
             />
-            <small>Letters, numbers, dots and underscores. You can sign in with it instead of your email.</small>
+            <small id="signup-username-hint">3 to 30 letters, numbers, dots or underscores.</small>
           </div>
           <div className="auth-field">
             <label htmlFor="signup-password">Password</label>
             <PasswordField id="signup-password" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} />
-            <small>At least {PASSWORD_MIN_LENGTH} characters.</small>
+            <small id="signup-password-hint">At least {PASSWORD_MIN_LENGTH} characters.</small>
           </div>
           {signUpState.error ? (
             <p className="auth-error" role="alert">
               {signUpState.error}
             </p>
           ) : null}
-          {signUpState.notice ? (
-            <p className="auth-success" role="status">
-              {signUpState.notice}
-            </p>
-          ) : null}
+          <p className="auth-fine">
+            OpenAI may use conversations to improve its models when sharing is enabled.{" "}
+            <a href="/privacy#ai-processing">How Cece handles your data</a>
+          </p>
           <button type="submit" className="auth-pill auth-primary" disabled={busy}>
             {signingUp ? "Creating your account" : "Create account"}
           </button>
@@ -332,16 +395,16 @@ export function SignInPanel({
         </>
       ) : null}
 
-      {oauthError ? (
+      {oauthError && (step === "identifier" || step === "create") ? (
         <p className="auth-error" role="alert">
           {oauthError}
         </p>
       ) : null}
 
       <p className="auth-fine">
-        {step === "create" || step === "forgot" ? (
+        {step === "create" || step === "forgot" || step === "confirm" ? (
           <>
-            {step === "forgot" ? "Remembered it?" : "Already have an account?"}{" "}
+            {step === "forgot" ? "Remembered it?" : step === "confirm" ? "Already confirmed?" : "Already have an account?"}{" "}
             <button type="button" className="auth-text-button" onClick={() => setStep("identifier")}>
               Sign in
             </button>
@@ -352,7 +415,9 @@ export function SignInPanel({
             <button type="button" className="auth-text-button" onClick={() => setStep("create")}>
               Create an account
             </button>
-            . Each account only ever sees its own workspace.
+            {step === "identifier" ? (
+              <> · <button type="button" className="auth-text-button" onClick={() => setStep("forgot")}>Forgot password?</button></>
+            ) : null}
           </>
         )}
       </p>

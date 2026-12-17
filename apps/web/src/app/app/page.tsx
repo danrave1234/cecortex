@@ -25,7 +25,7 @@ export default async function LiveAssistantPage() {
   // Without sign-in configured there is no workspace to open.
   if (!getSupabasePublicConfig()) redirect("/");
 
-  const user = await getSessionUser();
+  const user = await getSessionUser({ readProfile: true });
   if (!user) redirect("/login?next=/app");
 
   const workspaces = await loadUserWorkspaces(user);

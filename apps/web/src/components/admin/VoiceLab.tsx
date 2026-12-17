@@ -86,7 +86,7 @@ export function VoiceLab({ candidates }: { candidates: LabCandidate[] }) {
         </button>
       </div>
       <audio ref={audioRef} hidden />
-      <div className="adm-table-wrap">
+      <div className="adm-table-wrap" data-directory="voices">
         <table className="adm-table">
           <thead>
             <tr>
@@ -105,12 +105,12 @@ export function VoiceLab({ candidates }: { candidates: LabCandidate[] }) {
             ) : (
               rows.map((r) => (
                 <tr key={`${r.provider}:${r.voice}`}>
-                  <td>
+                  <td data-label="Voice">
                     <strong>{r.name}</strong>
                     {r.note ? <small>{r.note}</small> : null}
                   </td>
-                  <td>{r.engine}</td>
-                  <td className="adm-num">
+                  <td data-label="Engine">{r.engine}</td>
+                  <td data-label="Time to audio" className="adm-num">
                     {r.status === "done" ? (
                       <span data-fastest={r.ms === fastest ? "true" : undefined} className="adm-time">{r.ms} ms</span>
                     ) : r.status === "running" ? (
@@ -121,10 +121,10 @@ export function VoiceLab({ candidates }: { candidates: LabCandidate[] }) {
                       "—"
                     )}
                   </td>
-                  <td className="adm-num">{r.roundTripMs !== undefined ? `${r.roundTripMs} ms` : "—"}</td>
-                  <td className="adm-num">{r.kb !== undefined && r.status === "done" ? `${r.kb} KB` : "—"}</td>
-                  <td>{COST_PER_1K[r.provider]}</td>
-                  <td>
+                  <td data-label="In the browser" className="adm-num">{r.roundTripMs !== undefined ? `${r.roundTripMs} ms` : "—"}</td>
+                  <td data-label="Clip" className="adm-num">{r.kb !== undefined && r.status === "done" ? `${r.kb} KB` : "—"}</td>
+                  <td data-label="Cost / 1k chars">{COST_PER_1K[r.provider]}</td>
+                  <td data-label="Listen">
                     <button type="button" className="adm-pill" disabled={!r.audioUrl} onClick={() => play(r.audioUrl)}>
                       Play
                     </button>

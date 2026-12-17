@@ -41,9 +41,13 @@ export function NewPasswordForm() {
           {state.error}
         </p>
       ) : null}
-      <button type="submit" className="auth-pill auth-primary" disabled={pending}>
-        {pending ? "Saving" : "Save new password"}
-      </button>
+      {state.resetExpired ? (
+        <a href="/login?error=reset" className="auth-pill auth-primary">Request a new link</a>
+      ) : (
+        <button type="submit" className="auth-pill auth-primary" disabled={pending}>
+          {pending ? "Saving" : "Save new password"}
+        </button>
+      )}
     </form>
   );
 }

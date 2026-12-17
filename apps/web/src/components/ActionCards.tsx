@@ -1,8 +1,9 @@
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import type { CeceClientAction, DraftKind } from "../lib/ceceActions";
+import { GOOGLE_APPROVAL_UNAVAILABLE, type CeceClientAction, type DraftKind, type GoogleApproval } from "../lib/ceceActions";
+import type { GoogleCard, GoogleSave } from "../lib/googleCard";
 import { CheckIcon, CloseIcon } from "./icons";
 
 /**
@@ -11,10 +12,7 @@ import { CheckIcon, CloseIcon } from "./icons";
  * saved, settings changed) on the left. Every action she takes gets one, so nothing happens
  * out of sight.
  */
-/** Where saving a card to Google stands. */
-export type GoogleSave = { state: "idle" | "saving" | "saved" | "failed"; link?: string; error?: string };
-
-export type ActionCard = { id: string; at: number } & (
+export type ActionCard = { id: string; at: number; approval?: GoogleApproval } & (
   | { kind: "draft"; draftKind: DraftKind; to?: string; subject: string; body: string; gmail?: GoogleSave }
   | {
       /** An email to send from Gmail; `countdownUntil` is set while it counts down to sending on its own. */
@@ -54,9 +52,7 @@ export function isDeliverable(card: ActionCard): boolean {
 export interface GoogleCardActions {
   /** null while the connection is being checked. */
   connected: boolean | null;
-  addEvent: (card: Extract<ActionCard, { kind: "event" }>) => void;
-  saveDraft: (card: Extract<ActionCard, { kind: "draft" }>) => void;
-  sendEmail: (card: Extract<ActionCard, { kind: "send" }>) => void;
+  submit: (card: GoogleCard, mode: "manual" | "automatic" | "check") => void;
   /** Stops a card's countdown; it then waits for a press like any other. */
   cancelCountdown: (id: string) => void;
   openConnections: () => void;
@@ -81,10 +77,12 @@ export function newCardId(): string {
 
 /** The card a server action becomes, when it is one of the actions that carry content. */
 export function cardForAction(action: CeceClientAction): ActionCard | null {
-  const base = { id: newCardId(), at: Date.now() };
+  const base = { id: newCardId(), at: Date.now(), approval: "approval" in action ? action.approval : undefined };
+  const unavailable: GoogleSave | undefined = "approvalUnavailable" in action && action.approvalUnavailable
+    ? { state: "failed", error: GOOGLE_APPROVAL_UNAVAILABLE } : undefined;
   switch (action.type) {
     case "show_draft":
-      return { ...base, kind: "draft", draftKind: action.kind ?? "email", to: action.to, subject: action.subject, body: action.body };
+      return { ...base, kind: "draft", draftKind: action.kind ?? "email", to: action.to, subject: action.subject, body: action.body, gmail: unavailable };
     case "show_answer":
       return { ...base, kind: "answer", title: action.title, body: action.body };
     case "save_note":
@@ -92,7 +90,7 @@ export function cardForAction(action: CeceClientAction): ActionCard | null {
     case "read_page":
       return { ...base, kind: "page", url: action.url, ok: action.ok, title: action.title, reason: action.reason };
     case "send_email":
-      return { ...base, kind: "send", to: action.to, subject: action.subject, body: action.body, gmail: { state: "idle" } };
+      return { ...base, kind: "send", to: action.to, subject: action.subject, body: action.body, gmail: unavailable ?? { state: "idle" } };
     case "propose_event":
       return {
         ...base,
@@ -104,7 +102,7 @@ export function cardForAction(action: CeceClientAction): ActionCard | null {
         location: action.location,
         attendees: action.attendees,
         description: action.description,
-        calendar: { state: "idle" },
+        calendar: unavailable ?? { state: "idle" },
       };
     case "used_tool":
       return { ...base, kind: "tool", tool: action.tool, label: action.label, detail: action.detail, failed: action.failed };
@@ -156,10 +154,15 @@ export function eventWhen(card: Extract<ActionCard, { kind: "event" }>): string 
   const start = new Date(allDay ? `${card.start}T00:00:00Z` : card.start);
   const end = new Date(allDay ? `${card.end}T00:00:00Z` : card.end);
   if (Number.isNaN(start.getTime())) return card.start;
-  const day = start.toLocaleDateString("en-PH", { ...opts, weekday: "short", day: "numeric", month: "short" });
-  if (allDay) return `${day}, all day`;
+  const day = (d: Date) => d.toLocaleDateString("en-PH", { ...opts, weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  if (allDay) {
+    // The API stores the day after the final day as its exclusive end.
+    const last = new Date(end.getTime() - 86_400_000);
+    return day(start) === day(last) ? `${day(start)}, all day` : `${day(start)} through ${day(last)}, all day`;
+  }
   const time = (d: Date) => d.toLocaleTimeString("en-PH", { ...opts, hour: "numeric", minute: "2-digit" });
-  return Number.isNaN(end.getTime()) ? `${day}, ${time(start)}` : `${day}, ${time(start)} to ${time(end)}`;
+  const endDate = day(start) === day(end) ? "" : day(end) + ", ";
+  return `${day(start)}, ${time(start)} to ${endDate}${time(end)} · ${card.timeZone}`;
 }
 
 function hostOf(url: string): string {
@@ -234,14 +237,19 @@ function CopyButton({ text }: { text: string }) {
 }
 
 /** The bar that empties while an action counts down to running on its own, with Undo. */
-function Countdown({ until, verb, onUndo }: { until: number; verb: string; onUndo: () => void }) {
-  const [now] = useState(() => Date.now());
-  const remaining = Math.max(0, until - now);
+export function Countdown({ until, verb, onUndo }: { until: number; verb: string; onUndo: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [duration] = useState(() => Math.max(0, until - Date.now()));
+  const seconds = Math.max(1, Math.ceil((until - now) / 1000));
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
   return (
     <div className="action-card-countdown" role="timer">
-      <span className="action-card-countdown-bar" style={{ animationDuration: `${remaining}ms` }} />
+      <span className="action-card-countdown-bar" style={{ animationDuration: `${duration}ms` }} />
       <span className="action-card-countdown-text">
-        {verb} in {Math.ceil(remaining / 1000)} seconds. Say &ldquo;stop&rdquo; or
+        {verb} in {seconds} {seconds === 1 ? "second" : "seconds"}. Say &ldquo;stop&rdquo; or
       </span>
       <button type="button" className="action-card-btn action-card-btn-primary" onClick={onUndo}>
         Undo
@@ -255,6 +263,36 @@ function mailtoFor(card: Extract<ActionCard, { kind: "draft" }>): string {
 }
 
 /** The buttons under a card; `full` is the expanded view, which has no Expand button. */
+function GoogleCardButton({ card, google }: { card: GoogleCard; google: GoogleCardActions }) {
+  const save = card.kind === "event" ? card.calendar : card.gmail;
+  if (save?.state === "failed") return null;
+  if (save?.state === "saved") {
+    return save.link ? (
+      <a className="action-card-btn" href={save.link} target="_blank" rel="noopener noreferrer">
+        {card.kind === "event" ? "Open in Calendar" : "Open in Gmail"}
+      </a>
+    ) : null;
+  }
+  if (card.kind !== "draft" && card.countdownUntil && save?.state === "idle") {
+    return <Countdown until={card.countdownUntil} verb={card.kind === "send" ? "Sending" : "Adding"}
+      onUndo={() => google.cancelCountdown(card.id)} />;
+  }
+  if (save?.state === "check") {
+    return <button type="button" className="action-card-btn" onClick={() => google.submit(card, "check")}>Check status</button>;
+  }
+  if (!card.approval || google.connected === false) {
+    return <button type="button" className="action-card-btn" onClick={google.openConnections}>Check Google access</button>;
+  }
+  const label = card.kind === "event" ? "Add to Google Calendar" : card.kind === "send" ? "Send" : "Save to Gmail drafts";
+  return (
+    <button type="button" className="action-card-btn action-card-btn-primary"
+      disabled={save?.state === "saving" || google.connected === null}
+      onClick={() => google.submit(card, "manual")}>
+      {save?.state === "saving" ? "Waiting for Google…" : label}
+    </button>
+  );
+}
+
 function CardButtons({
   card,
   full,
@@ -271,70 +309,9 @@ function CardButtons({
   const expandable = card.kind === "draft" || card.kind === "answer" || card.kind === "note";
   return (
     <div className="action-card-buttons">
-      {card.kind === "send" && google ? (
-        card.countdownUntil && card.gmail.state === "idle" ? (
-          <Countdown until={card.countdownUntil} verb="Sending" onUndo={() => google.cancelCountdown(card.id)} />
-        ) : card.gmail.state === "saved" ? (
-          card.gmail.link ? (
-            <a className="action-card-btn" href={card.gmail.link} target="_blank" rel="noopener noreferrer">
-              Open in Gmail ↗
-            </a>
-          ) : null
-        ) : google.connected === false ? (
-          <button type="button" className="action-card-btn action-card-btn-primary" onClick={google.openConnections}>
-            Connect Google to send it
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="action-card-btn action-card-btn-primary"
-            disabled={card.gmail.state === "saving" || google.connected === null}
-            onClick={() => google.sendEmail(card)}
-          >
-            {card.gmail.state === "saving" ? "Sending…" : card.gmail.state === "failed" ? "Try sending again" : "Send"}
-          </button>
-        )
-      ) : null}
-      {card.kind === "event" && google && card.countdownUntil && card.calendar.state === "idle" ? (
-        <Countdown until={card.countdownUntil} verb="Adding" onUndo={() => google.cancelCountdown(card.id)} />
-      ) : card.kind === "event" && google ? (
-        card.calendar.state === "saved" ? (
-          card.calendar.link ? (
-            <a className="action-card-btn action-card-btn-primary" href={card.calendar.link} target="_blank" rel="noopener noreferrer">
-              Open in Calendar ↗
-            </a>
-          ) : null
-        ) : google.connected === false ? (
-          <button type="button" className="action-card-btn action-card-btn-primary" onClick={google.openConnections}>
-            Connect Google to add it
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="action-card-btn action-card-btn-primary"
-            disabled={card.calendar.state === "saving" || google.connected === null}
-            onClick={() => google.addEvent(card)}
-          >
-            {card.calendar.state === "saving" ? "Adding…" : card.calendar.state === "failed" ? "Try again" : "Add to Google Calendar"}
-          </button>
-        )
-      ) : null}
-      {card.kind === "draft" && card.draftKind === "email" && google?.connected ? (
-        card.gmail?.state === "saved" ? (
-          <a className="action-card-btn" href={card.gmail.link ?? "https://mail.google.com/mail/u/0/#drafts"} target="_blank" rel="noopener noreferrer">
-            Open Gmail drafts ↗
-          </a>
-        ) : (
-          <button
-            type="button"
-            className="action-card-btn action-card-btn-primary"
-            disabled={card.gmail?.state === "saving"}
-            onClick={() => google.saveDraft(card)}
-          >
-            {card.gmail?.state === "saving" ? "Saving…" : card.gmail?.state === "failed" ? "Try saving again" : "Save to Gmail drafts"}
-          </button>
-        )
-      ) : null}
+      {google && (card.kind === "send" || card.kind === "event" || (card.kind === "draft" && card.draftKind === "email")) && (
+        <GoogleCardButton card={card} google={google} />
+      )}
       {card.kind === "draft" || card.kind === "answer" || (card.kind === "send" && card.gmail.state !== "saved") || (card.kind === "note" && card.body) ? (
         <CopyButton text={cardText(card)} />
       ) : null}
@@ -380,6 +357,9 @@ export function ActionCardContent({
 }) {
   return (
     <>
+      {card.approval && (
+        <p className="action-card-hint">{card.kind === "send" ? "From" : "Google account"} · {card.approval.account}</p>
+      )}
       {card.kind === "draft" ? (
         <>
           {card.to ? (
@@ -427,14 +407,14 @@ export function ActionCardContent({
           <div className="action-card-body" data-full={full ? "true" : undefined}>
             {card.body}
           </div>
-          <p className="action-card-hint">
+          <p className="action-card-hint" role="status">
             {card.gmail.state === "saved"
               ? "Sent from your Gmail."
-              : card.gmail.state === "failed"
-                ? card.gmail.error ?? "It could not be sent."
-                : card.countdownUntil
-                  ? "You let Cece send emails on her own. Undo stops it."
-                  : "Nothing is sent until you press Send."}
+              : card.gmail.error ? card.gmail.error
+              : !card.approval ? "Check Google access and ask for a new card."
+              : card.gmail.state === "saving" ? "Waiting for Gmail to confirm."
+              : card.countdownUntil ? "Undo stops this email."
+              : "Nothing is sent until you press Send."}
           </p>
         </>
       ) : card.kind === "event" ? (
@@ -459,12 +439,14 @@ export function ActionCardContent({
             ) : null}
           </dl>
           {card.description ? <div className="action-card-body">{card.description}</div> : null}
-          <p className="action-card-hint">
+          <p className="action-card-hint" role="status">
             {card.calendar.state === "saved"
               ? "It is on your calendar."
-              : card.calendar.state === "failed"
-                ? card.calendar.error ?? "It could not be added."
-                : `Nothing is added until you press Add.${card.attendees?.length ? " Google may email the guests." : ""}`}
+              : card.calendar.error ? card.calendar.error
+              : !card.approval ? "Check Google access and ask for a new card."
+              : card.calendar.state === "saving" ? "Waiting for Calendar to confirm."
+              : card.countdownUntil ? "Undo stops this calendar addition."
+              : `Review the details before adding.${card.attendees?.length ? " Google may email the guests." : ""}`}
           </p>
         </>
       ) : card.kind === "tool" ? (
@@ -483,7 +465,7 @@ export function ActionCardContent({
           {card.detail ? <p className="action-card-hint">{card.detail}</p> : null}
         </>
       )}
-      {card.kind === "draft" && card.gmail?.state === "failed" ? (
+      {card.kind === "draft" && card.gmail?.error ? (
         <p className="action-card-hint">{card.gmail.error ?? "It could not be saved to Gmail."}</p>
       ) : null}
       <CardButtons card={card} full={full} onExpand={onExpand} onOpenNotes={onOpenNotes} google={google} />
@@ -579,6 +561,7 @@ export function ActionCardColumn({
   // the person, until another is picked. The others fold to their title, like a stack.
   const pendingId = (skip?: string) => newestFirst.find((c) => c.id !== skip && isDeliverable(c) && !isDone(c))?.id ?? null;
   const newestPending = pendingId();
+  const reduceMotion = useReducedMotion();
   const [openId, setOpenId] = useState<string | null>(newestPending);
   const newestId = newestFirst[0]?.id ?? null;
   useEffect(() => setOpenId(newestPending ?? newestId), [newestId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -613,7 +596,7 @@ export function ActionCardColumn({
           return (
           <motion.article
             key={card.id}
-            layout
+            layout={!reduceMotion && !counting}
             className="action-card"
             data-kind={card.kind}
             data-folded={folded ? "true" : undefined}
@@ -627,10 +610,10 @@ export function ActionCardColumn({
                     ? "false"
                     : undefined
             }
-            initial={{ opacity: 0, x: side === "right" ? 24 : -24, scale: 0.98 }}
+            initial={reduceMotion || counting ? false : { opacity: 0, x: side === "right" ? 24 : -24, scale: 0.98 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: side === "right" ? 16 : -16, scale: 0.98 }}
-            transition={{ type: "spring", stiffness: 320, damping: 30 }}
+            exit={reduceMotion ? undefined : { opacity: 0, x: side === "right" ? 16 : -16, scale: 0.98 }}
+            transition={reduceMotion || counting ? { duration: 0 } : { type: "spring", stiffness: 320, damping: 30 }}
           >
             {done ? (
               <div className="action-card-doneline">

@@ -5,27 +5,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   callAction,
   callsPlugin,
+  phoneRingsHere,
   readCallsOverview,
   registerThisPhone,
   ringFailureText,
   ringMeNow,
+  setPhoneRinging,
   type CallsOverview,
   type NativeCallStatus,
 } from "../lib/calls/client";
 import { isNativeApp, nativePlatform, onNativeBack, type PluginListener } from "../lib/nativeShell";
 import { PhoneDeclineIcon, PhoneRingIcon } from "./icons";
 import "./CeceCall.css";
-
-/** Set to "off" when the user chose not to have this phone ring. */
-const THIS_PHONE_KEY = "cecortex:calls:this-phone";
-
-function phoneRingsHere(): boolean {
-  try {
-    return window.localStorage.getItem(THIS_PHONE_KEY) !== "off";
-  } catch {
-    return true;
-  }
-}
 
 export interface ActiveCall {
   id: string;
@@ -177,6 +168,7 @@ export function CallsControl({
   const [native, setNative] = useState<NativeCallStatus | null>(null);
   const [ringsHere, setRingsHere] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [savingPhone, setSavingPhone] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const inApp = isNativeApp();
 
@@ -186,7 +178,10 @@ export function CallsControl({
     setNative(status);
     setRingsHere(phoneRingsHere());
     if (status && status.notifications === "granted" && phoneRingsHere()) {
-      await registerThisPhone(tenantSlug, status).catch(() => false);
+      const saved = await registerThisPhone(tenantSlug, status);
+      if (!saved && status.pushConfigured && phoneRingsHere()) {
+        setNote("This phone couldn’t register for calls. Reopen Calls to try again.");
+      }
     }
     setOverview(await readCallsOverview(tenantSlug).catch(() => null));
   }, [tenantSlug]);
@@ -210,20 +205,19 @@ export function CallsControl({
   };
 
   const setThisPhone = async (on: boolean) => {
+    setSavingPhone(true);
+    setNote(null);
     try {
-      window.localStorage.setItem(THIS_PHONE_KEY, on ? "on" : "off");
-    } catch {
-      // Without storage the choice lasts until the app restarts.
+      const updated = await setPhoneRinging(tenantSlug, on, native?.token);
+      if (!updated) {
+        setNote("This phone may still ring. Check your connection and try turning calls off again.");
+        return;
+      }
+      setRingsHere(on);
+      await refresh();
+    } finally {
+      setSavingPhone(false);
     }
-    setRingsHere(on);
-    if (!on && native?.token) {
-      await fetch("/api/calls/devices", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenantId: tenantSlug, token: native.token }),
-      }).catch(() => null);
-    }
-    await refresh();
   };
 
   const callMe = async () => {
@@ -285,7 +279,7 @@ export function CallsControl({
             ) : (
               <>
                 <label className="calls-row">
-                  <input type="checkbox" checked={ringsHere} onChange={(e) => void setThisPhone(e.target.checked)} />
+                  <input type="checkbox" checked={ringsHere} disabled={busy || savingPhone} onChange={(e) => void setThisPhone(e.target.checked)} />
                   <span>Ring this phone</span>
                 </label>
                 {ringsHere && native.notifications !== "granted" ? (
@@ -310,7 +304,7 @@ export function CallsControl({
 
           <div className="drawer-row-actions">
             {phones > 0 || (inApp && native?.supported) ? (
-              <button type="button" className="drawer-primary-btn" disabled={busy || !serverCanRing} onClick={() => void callMe()}>
+              <button type="button" className="drawer-primary-btn" disabled={busy || savingPhone || !serverCanRing} onClick={() => void callMe()}>
                 {busy ? "Calling…" : "Call me now"}
               </button>
             ) : null}
@@ -327,7 +321,7 @@ export function CallsControl({
               </button>
             ) : null}
           </div>
-          {note ? <span className="note-when">{note}</span> : null}
+          {note ? <span className="note-when" role="status">{note}</span> : null}
         </div>
       ) : null}
     </div>

@@ -1,10 +1,7 @@
 import Link from "next/link";
 import { AuthShell } from "./AuthShell";
 
-const CONTACT = "danravekeh123@gmail.com";
-
-/** Top-up amounts suggested in the email; any amount works. 1 credit = 1 peso of usage. */
-const TOP_UPS = [100, 500, 1000] as const;
+import { CONTACT, requestCredits, TOP_UPS } from "../../lib/creditTopUps";
 
 export interface CreditSummary {
   workspaceName: string;
@@ -15,15 +12,12 @@ export interface CreditSummary {
 
 /** Shown in place of the app once a workspace's credits are used up. */
 export function Paywall({ summary, email, isAdmin = false }: { summary: CreditSummary; email: string; isAdmin?: boolean }) {
-  const mail = (amount: number) =>
-    `mailto:${CONTACT}?subject=${encodeURIComponent(`Add ₱${amount} of CeCortex credits to ${summary.workspaceName}`)}&body=${encodeURIComponent(
-      `Hi, please add ₱${amount} of credits to my workspace "${summary.workspaceName}" (account ${email}).`,
-    )}`;
   return (
     <AuthShell
       aside={
         <div className="auth-aside">
           {isAdmin ? <Link className="auth-link" href="/admin">Admin</Link> : null}
+          <Link className="auth-link" href="/app/account">Account</Link>
           <form action="/auth/signout" method="post">
             <button type="submit" className="auth-link">Sign out</button>
           </form>
@@ -49,7 +43,7 @@ export function Paywall({ summary, email, isAdmin = false }: { summary: CreditSu
                 {amount.toLocaleString("en-PH")}
                 <small> credits</small>
               </p>
-              <a className={`auth-pill${index === 1 ? " auth-primary" : ""}`} href={mail(amount)}>
+              <a className={`auth-pill${index === 1 ? " auth-primary" : ""}`} href={requestCredits(amount, { workspace: summary.workspaceName, email })}>
                 Request ₱{amount.toLocaleString("en-PH")}
               </a>
             </article>
@@ -57,8 +51,7 @@ export function Paywall({ summary, email, isAdmin = false }: { summary: CreditSu
         </div>
 
         <p className="auth-fine auth-who">
-          Signed in as {email}. Online payment is coming; for now we send payment details by email and add the credits
-          once paid.
+          Signed in as {email}. For a different amount, email <a href={`mailto:${CONTACT}`}>{CONTACT}</a>.
         </p>
       </div>
     </AuthShell>

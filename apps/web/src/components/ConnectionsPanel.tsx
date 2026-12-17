@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { inboxGuidance } from "../lib/workspaceGuidance";
 import { connectInSystemBrowser, isNativeApp } from "../lib/nativeShell";
 
-interface AutoActions {
-  sendEmail: boolean;
-  addEvent: boolean;
-  saveDraft: boolean;
-}
+import type { AutoActions } from "../lib/autoActions";
+
+const PRESETS = [
+  { label: "Review first", settings: { sendEmail: false, addEvent: false, saveDraft: false } },
+  { label: "Brave mode", settings: { sendEmail: false, addEvent: true, saveDraft: true } },
+];
 
 const AUTO_CHOICES: Array<{ key: keyof AutoActions; label: string; ask: string; auto: string }> = [
   { key: "sendEmail", label: "Sending emails", ask: "Ask me", auto: "Send with 10s undo" },
@@ -19,64 +21,115 @@ const AUTO_CHOICES: Array<{ key: keyof AutoActions; label: string; ask: string; 
  * What the person lets Cece do without pressing a button, for when they are away from the
  * screen. Each still shows its card, and the timed ones can be stopped with Undo or "stop".
  */
-function AutoActionsSettings({ tenantSlug, assistantName, enabled }: { tenantSlug: string; assistantName: string; enabled: boolean }) {
+function AutoActionsSettings({
+  tenantSlug,
+  assistantName,
+  enabled,
+}: {
+  tenantSlug: string;
+  assistantName: string;
+  enabled: boolean;
+}) {
   const [value, setValue] = useState<AutoActions | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    void fetch(`/api/connections/settings?tenantId=${encodeURIComponent(tenantSlug)}`, { cache: "no-store" })
-      .then((res) => (res.ok ? (res.json() as Promise<{ autoActions: AutoActions }>) : null))
-      .then((data) => {
-        if (!cancelled && data) setValue(data.autoActions);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [tenantSlug]);
+  const pending = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const active = PRESETS.find(({ settings }) => value && AUTO_CHOICES.every(({ key }) => value[key] === settings[key]));
 
-  const choose = async (key: keyof AutoActions, on: boolean) => {
-    if (!value) return;
-    const previous = value;
-    setValue({ ...value, [key]: on });
+  useEffect(() => {
+    const controller = new AbortController();
+    setError(null);
+    void fetch(`/api/connections/settings?tenantId=${encodeURIComponent(tenantSlug)}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        if (!controller.signal.aborted) setValue(data.autoActions);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError("Could not load your settings.");
+      });
+    return () => controller.abort();
+  }, [tenantSlug, retry]);
+
+  const choose = async (changes: Partial<AutoActions>) => {
+    if (!value || pending.current) return;
+    pending.current = true;
+    setSaving(true);
     setError(null);
     try {
       const res = await fetch("/api/connections/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenantId: tenantSlug, autoActions: { [key]: on } }),
+        body: JSON.stringify({ tenantId: tenantSlug, autoActions: changes }),
       });
       if (!res.ok) throw new Error();
-      setValue(((await res.json()) as { autoActions: AutoActions }).autoActions);
+      setValue((await res.json()).autoActions);
     } catch {
-      setValue(previous);
-      setError("That could not be saved. Try again.");
+      setError("That could not be saved. Check your settings before trying again.");
+    } finally {
+      pending.current = false;
+      setSaving(false);
     }
   };
 
   return (
-    <div className="drawer-group connection-row">
+    <div className="drawer-group connection-row" aria-busy={saving}>
       <div className="connection-head">
         <strong>When {assistantName} acts</strong>
+        <span className="note-when" role="status">
+          {saving ? "Saving…" : value ? (active?.label ?? "Custom") : error ? "Unavailable" : "Loading…"}
+        </span>
       </div>
       <p className="memory-drawer-note">
-        For when you are away from the screen. Every action still shows its card. {assistantName} always asks first when
-        an email, post or page she read suggested it, or when an address did not come from you. At most 25 emails a
-        day.
+        These Google settings apply across your workspaces. Brave mode saves requested drafts immediately and adds
+        events without guests after 10 seconds. It leaves sending email up to you.
       </p>
-      {!enabled ? <span className="note-when">Connect Google first.</span> : null}
+      <div className="segmented" role="group" aria-label="Google action presets">
+        {PRESETS.map((preset) => (
+          <button
+            key={preset.label}
+            type="button"
+            disabled={!value || saving || (!enabled && preset.settings.addEvent)}
+            data-active={active === preset}
+            aria-pressed={active === preset}
+            onClick={() => void choose(preset.settings)}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
+      {error ? (
+        <span role="alert" className="drawer-error">
+          {error}
+        </span>
+      ) : null}
+      {error && !value ? (
+        <button type="button" className="drawer-test-btn" onClick={() => setRetry((n) => n + 1)}>
+          Retry
+        </button>
+      ) : null}
+      {!enabled ? <span className="note-when">Connect Google to enable automation.</span> : null}
+      <p className="memory-drawer-note">
+        Say “stop” or tap Undo during a countdown. Guest events and actions based on connected content need review.
+        Automatic sends require a direct request with the address, up to 25 per day.
+      </p>
       {AUTO_CHOICES.map((choice) => (
         <div key={choice.key} className="auto-choice">
           <span className="note-when">{choice.label}</span>
-          <div className="segmented">
+          <div className="segmented" role="group" aria-label={choice.label}>
             {([false, true] as const).map((on) => (
               <button
                 key={String(on)}
                 type="button"
-                disabled={!enabled || !value}
-                data-active={(value?.[choice.key] ?? false) === on}
-                onClick={() => void choose(choice.key, on)}
+                disabled={!value || saving || (on && !enabled)}
+                aria-pressed={value?.[choice.key] === on}
+                data-active={value?.[choice.key] === on}
+                onClick={() => void choose({ [choice.key]: on })}
               >
                 {on ? choice.auto : choice.ask}
               </button>
@@ -84,7 +137,6 @@ function AutoActionsSettings({ tenantSlug, assistantName, enabled }: { tenantSlu
           </div>
         </div>
       ))}
-      {error ? <span className="drawer-error">{error}</span> : null}
     </div>
   );
 }
@@ -98,12 +150,14 @@ export interface ConnectionsState {
   };
   facebook?: {
     available: boolean;
+    messengerEnabled: boolean;
     missing: string[];
     status: {
       connected: boolean;
       name: string | null;
       status: "active" | "expired" | null;
-      pages: Array<{ id: string; name: string }>;
+      messengerAvailable: boolean;
+      pages: Array<{ id: string; name: string; messengerAvailable: boolean }>;
       complete: boolean;
     } | null;
   };
@@ -141,7 +195,7 @@ export function ConnectionsPanel({
     const href = event.currentTarget.href;
     setError(null);
     setBusy(provider);
-    void connectInSystemBrowser(provider, tenantSlug)
+    void connectInSystemBrowser(provider, tenantSlug, new URL(href).searchParams.get("messenger") === "1")
       .then((handled) => {
         if (!handled) window.location.assign(href);
       })
@@ -170,8 +224,7 @@ export function ConnectionsPanel({
   return (
     <>
       <p className="memory-drawer-note">
-        Connect your accounts so {assistantName} can check your schedule and email when you ask. She only reads
-        them; anything she would add waits for you to press a button on its card.
+        Choose which accounts {assistantName} can use in this workspace. You can disconnect them here.
       </p>
 
       {!state ? <p className="memory-drawer-note">Loading…</p> : null}
@@ -191,13 +244,13 @@ export function ConnectionsPanel({
             </span>
           </div>
           <p className="memory-drawer-note">
-            Calendar: see your events and add the ones you approve. Gmail: search and read your email, and save
-            drafts. Nothing is ever sent.
+            {assistantName} can read your calendar and Gmail, prepare drafts, send emails and add events. You review
+            actions by default. Choose any exceptions below.
           </p>
           {status?.connected && status.email ? <span className="note-when">Signed in as {status.email}</span> : null}
           {status?.connected && !status.complete && status.status === "active" ? (
             <span className="drawer-error">
-              Some permissions are missing (sending email is new). Connect again and tick every box.
+              Some actions are unavailable. Connect again to grant the permissions you need.
             </span>
           ) : null}
           {!google.available ? (
@@ -207,7 +260,12 @@ export function ConnectionsPanel({
           ) : (
             <div className="drawer-row-actions">
               {status?.connected ? (
-                <button type="button" className="drawer-test-btn" disabled={busy !== null} onClick={() => void disconnect("google")}>
+                <button
+                  type="button"
+                  className="drawer-test-btn"
+                  disabled={busy !== null}
+                  onClick={() => void disconnect("google")}
+                >
                   {busy === "google" ? "Disconnecting…" : "Disconnect"}
                 </button>
               ) : null}
@@ -240,23 +298,32 @@ export function ConnectionsPanel({
             </span>
           </div>
           <p className="memory-drawer-note">
-            Your Page&apos;s posts, their reactions, comments, shares and views, so {assistantName} can tell you how a post did
-            and why. She only reads; she never posts or replies.
+            Ask {assistantName} about recent posts, reactions, comments, shares and views. She can draft a reply for you
+            to post.
           </p>
           {fb?.connected ? (
             <span className="note-when">
-              {fb.pages.length > 0 ? `Pages: ${fb.pages.map((p) => p.name).join(", ")}` : "No Page was shared. Connect again and choose your Page."}
+              {fb.pages.length > 0
+                ? `Pages: ${fb.pages.map((p) => p.name).join(", ")}`
+                : "No Page was shared. Connect again and choose your Page."}
             </span>
           ) : null}
           {fb?.connected && !fb.complete && fb.status === "active" ? (
-            <span className="drawer-error">Some permissions were not allowed. Connect again and allow them all.</span>
+            <span className="drawer-error">Some Page permissions are missing. Reconnect to review access.</span>
           ) : null}
           {!facebook.available ? (
-            isAdmin ? <span className="note-when">Server setup needed: {facebook.missing.join(", ")}.</span> : null
+            isAdmin ? (
+              <span className="note-when">Server setup needed: {facebook.missing.join(", ")}.</span>
+            ) : null
           ) : (
             <div className="drawer-row-actions">
               {fb?.connected ? (
-                <button type="button" className="drawer-test-btn" disabled={busy !== null} onClick={() => void disconnect("facebook")}>
+                <button
+                  type="button"
+                  className="drawer-test-btn"
+                  disabled={busy !== null}
+                  onClick={() => void disconnect("facebook")}
+                >
                   {busy === "facebook" ? "Disconnecting…" : "Disconnect"}
                 </button>
               ) : null}
@@ -273,9 +340,51 @@ export function ConnectionsPanel({
           )}
         </div>
       ) : null}
+      {facebook?.available && (
+        <div className="drawer-group connection-row">
+          <div className="connection-head">
+            <strong>Messenger</strong>
+            <span className="memory-cat-tag">
+              {fb?.messengerAvailable && fb.status === "active"
+                ? "Read only"
+                : facebook.messengerEnabled
+                  ? "Optional"
+                  : "Unavailable"}
+            </span>
+          </div>
+          <p className="memory-drawer-note">
+            {inboxGuidance(facebook.messengerEnabled, Boolean(fb?.messengerAvailable && fb.status === "active"))}{" "}
+            {assistantName} can’t send Messenger messages or open personal chats.
+          </p>
+          {fb?.messengerAvailable && fb.status === "active" && (
+            <span className="note-when">
+              Connected inboxes ·{" "}
+              {fb.pages
+                .filter((page) => page.messengerAvailable)
+                .map((page) => page.name)
+                .join(", ")}
+            </span>
+          )}
+          {facebook.messengerEnabled && (
+            <>
+              <span className="note-when">
+                Meta asks for Page messaging and management permissions to read the inbox.
+              </span>
+              <a
+                className="drawer-test-btn draft-open"
+                href={`/api/connections/facebook/start?tenantId=${encodeURIComponent(tenantSlug)}&messenger=1`}
+                onClick={(e) => connectFromApp(e, "facebook")}
+              >
+                {fb?.messengerAvailable ? "Review Messenger access" : "Connect Page inbox"}
+              </a>
+            </>
+          )}
+        </div>
+      )}
       {error ? <span className="drawer-error">{error}</span> : null}
 
       <AutoActionsSettings
+        key={tenantSlug}
         tenantSlug={tenantSlug}
         assistantName={assistantName}
         enabled={Boolean(status?.connected && status.status === "active")}

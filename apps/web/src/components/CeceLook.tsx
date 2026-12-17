@@ -72,12 +72,14 @@ export function CeceLook({
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(size * dpr);
     canvas.height = Math.round(size * dpr);
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let visible = false;
 
     let rafId = 0;
     let gaze: [number, number] = [0, 0];
     const paint = (now: number) => {
       const p = latest.current;
+      const reduce = preference.matches;
       engine.set(p.state);
       // Only a real level source replaces the synthetic rhythm; a missing one would read as silence.
       engine.level = p.getLevel ? () => p.getLevel?.() ?? 0 : null;
@@ -95,9 +97,22 @@ export function CeceLook({
       });
       if (!reduce) rafId = window.requestAnimationFrame(paint);
     };
-    rafId = window.requestAnimationFrame(paint);
-
+    const sync = () => {
+      window.cancelAnimationFrame(rafId);
+      if (visible && !document.hidden) rafId = window.requestAnimationFrame(paint);
+    };
+    // The workspace stays mounted behind Settings; don't animate invisible canvases.
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = Boolean(entry?.isIntersecting);
+      sync();
+    });
+    observer.observe(canvas);
+    preference.addEventListener("change", sync);
+    document.addEventListener("visibilitychange", sync);
     return () => {
+      observer.disconnect();
+      preference.removeEventListener("change", sync);
+      document.removeEventListener("visibilitychange", sync);
       window.cancelAnimationFrame(rafId);
       engineRef.current = null;
     };

@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useRef } from "react";
 import { addCreditsAction, createAccountAction, type AdminFormState } from "../../app/admin/actions";
+import { OverviewTools } from "./OverviewTools";
 
 const INITIAL: AdminFormState = { error: null };
 
@@ -18,9 +19,11 @@ export function AddCreditsForm({ tenantId }: { tenantId: string }) {
     <form action={action} className="adm-inline">
       <input type="hidden" name="tenantId" value={tenantId} />
       <input name="credits" type="number" step="0.01" placeholder="500" aria-label="Credits to add" required />
-      <input name="reason" type="text" maxLength={200} placeholder="GCash payment" aria-label="Note" />
+      <input name="reference" placeholder="Provider-reference" aria-label="Payment or correction reference" required minLength={6} maxLength={64} autoComplete="off" />
+      <input name="reason" type="text" maxLength={200} placeholder="Customer-visible note" aria-label="Note" />
+      <label className="adm-verify"><input name="verified" type="checkbox" value="yes" required />Verified amount and workspace</label>
       <button type="submit" className="adm-pill" disabled={pending}>
-        {pending ? "Adding" : "Add"}
+        {pending ? "Applying…" : "Apply"}
       </button>
       <Result state={state} />
     </form>
@@ -28,9 +31,11 @@ export function AddCreditsForm({ tenantId }: { tenantId: string }) {
 }
 
 export function CreateAccountForm() {
+  const form = useRef<HTMLFormElement>(null);
   const [state, action, pending] = useActionState(createAccountAction, INITIAL);
   return (
-    <form action={action} className="adm-create">
+    <form ref={form} action={action} className="adm-create">
+      <OverviewTools anchor={form} />
       <label>
         Email
         <input name="email" type="email" required maxLength={254} autoComplete="off" />
@@ -55,10 +60,7 @@ export function CreateAccountForm() {
         Business name <small>creates their workspace</small>
         <input name="businessName" type="text" maxLength={120} autoComplete="off" />
       </label>
-      <label>
-        Extra credits <small>on top of the 25 starter credits; what they paid</small>
-        <input name="extraCredits" type="number" min={0} max={1000000} step="0.01" placeholder="0" />
-      </label>
+      <p className="adm-note">New workspaces receive 25 starter credits. Record any paid top-up separately in Workspaces using its payment reference.</p>
       <label className="adm-wide">
         What the business does
         <textarea

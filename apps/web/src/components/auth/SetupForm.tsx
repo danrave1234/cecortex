@@ -7,6 +7,21 @@ const INITIAL: SetupFormState = { error: null };
 
 export function SetupForm() {
   const [state, action, pending] = useActionState(createWorkspaceAction, INITIAL);
+  const [details, setDetails] = useState({
+    name: "", assistantName: "Cece", role: "", businessProfile: "", assistantPurpose: "",
+  });
+  const [size, setSize] = useState("solo");
+  const ready = Boolean(state.createdWorkspaceId);
+  function field(name: keyof typeof details) {
+    return {
+      name,
+      value: details[name],
+      readOnly: pending,
+      onChange: (event: { target: { value: string } }) => {
+        setDetails({ ...details, [name]: event.target.value });
+      },
+    };
+  }
   // Read in the browser after mount, so the server and the first client render agree.
   const [timezone, setTimezone] = useState("UTC");
   useEffect(() => {
@@ -15,27 +30,40 @@ export function SetupForm() {
 
   return (
     <form className="auth-form" action={action}>
-      <div className="auth-field">
-        <label htmlFor="setup-name">Business name</label>
-        <input id="setup-name" name="name" type="text" required maxLength={120} autoComplete="organization" placeholder="Northwind Dental" />
-      </div>
-
-      <div className="auth-field">
-        <label htmlFor="setup-assistant">What should your assistant be called?</label>
-        <input id="setup-assistant" name="assistantName" type="text" maxLength={60} defaultValue="Cece" autoComplete="off" />
-        <small>You can change this later.</small>
-      </div>
+      {!ready ? (
+        <>
+          <div className="auth-field">
+            <label htmlFor="setup-name">Business name</label>
+            <input id="setup-name" {...field("name")} type="text" required maxLength={120} autoComplete="organization" placeholder="Northwind Dental" />
+          </div>
+          <div className="auth-field">
+            <label htmlFor="setup-assistant">Assistant name</label>
+            <input id="setup-assistant" {...field("assistantName")} type="text" maxLength={60} autoComplete="off" />
+          </div>
+          <fieldset className="auth-field auth-choice" disabled={pending}>
+            <legend>Who will use it?</legend>
+            <label>
+              <input type="radio" name="size" value="solo" checked={size === "solo"} onChange={() => setSize("solo")} />
+              <span>Just me</span>
+            </label>
+            <label>
+              <input type="radio" name="size" value="team" checked={size === "team"} onChange={() => setSize("team")} />
+              <span>My team</span>
+            </label>
+          </fieldset>
+        </>
+      ) : null}
 
       <div className="auth-field">
         <label htmlFor="setup-role">Your role</label>
-        <input id="setup-role" name="role" type="text" maxLength={120} autoComplete="organization-title" placeholder="Owner" />
+        <input id="setup-role" {...field("role")} type="text" maxLength={120} autoComplete="organization-title" placeholder="Owner" />
       </div>
 
       <div className="auth-field">
         <label htmlFor="setup-business">What does your business do?</label>
         <textarea
           id="setup-business"
-          name="businessProfile"
+          {...field("businessProfile")}
           rows={4}
           maxLength={4000}
           placeholder="What you sell or offer, where you are, your hours, prices and policies. Cece answers from this."
@@ -46,25 +74,13 @@ export function SetupForm() {
         <label htmlFor="setup-purpose">What will you use Cece for?</label>
         <textarea
           id="setup-purpose"
-          name="assistantPurpose"
+          {...field("assistantPurpose")}
           rows={3}
           maxLength={2000}
           placeholder="For example: remember customer details, answer questions about our services, keep notes."
         />
         <small>You can change both later in settings.</small>
       </div>
-
-      <fieldset className="auth-field auth-choice">
-        <legend>Who will use it?</legend>
-        <label>
-          <input type="radio" name="size" value="solo" defaultChecked />
-          <span>Just me</span>
-        </label>
-        <label>
-          <input type="radio" name="size" value="team" />
-          <span>My team</span>
-        </label>
-      </fieldset>
 
       <input type="hidden" name="timezone" value={timezone} />
 
@@ -75,8 +91,9 @@ export function SetupForm() {
       ) : null}
 
       <button type="submit" className="auth-pill auth-primary" disabled={pending}>
-        {pending ? "Creating your workspace" : "Create workspace"}
+        {pending ? "Saving" : ready ? "Save details" : "Create workspace"}
       </button>
+      {ready ? <a className="auth-text-button" href="/app">Open workspace</a> : null}
     </form>
   );
 }

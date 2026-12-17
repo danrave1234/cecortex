@@ -1,0 +1,39 @@
+/* Keep the same type, fields and focus states as sign-in. */
+.auth-page:has(.account-page)::before { display: none; }
+.auth-main:has(.account-page) { align-items: start; }
+.account-page {
+  width: min(100%, 42rem);
+  min-width: 0;
+  color-scheme: dark;
+  overflow-wrap: anywhere;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.account-page h1 { font-size: clamp(44px, 5vw, 60px); line-height: 1.04; }
+.account-email { color: #bababa; margin-top: 8px; }
+.account-section { border-top: 1px solid var(--auth-line); margin-top: 28px; padding-top: 24px; }
+.account-section h2 { font-size: 22px; line-height: 1.25; font-weight: 550; letter-spacing: -.015em; }
+.account-help { font-size: 15px; line-height: 1.48; color: #c2c2c2; max-width: 58ch; margin-top: 8px; }
+.account-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.account-section form { margin-top: 18px; }
+.account-section form > .auth-field { margin-block: 16px; }
+.account-section .auth-field label { font-size: 14px; color: #dadada; }
+.account-section label span, .account-section .auth-field small, .account-hint { color: #aaa; font-size: 13px; }
+.account-hint { margin-top: 8px; }
+.account-actions { display: flex; gap: 14px; align-items: center; margin-top: 18px; }
+.account-actions .auth-pill { width: auto; min-width: 150px; font-size: 15px; height: 46px; flex-shrink: 0; }
+.account-feedback { font-size: 14px; line-height: 1.4; color: #bcf4d7; }
+.account-error { color: #ffbcbc; }
+.account-code > div { display: flex; gap: 16px; }
+.account-code input { min-width: 0; max-width: 16rem; }
+.account-code button { white-space: nowrap; text-decoration: underline; text-underline-offset: 4px; }
+.account-reset { font-size: 14px; display: inline-flex; align-items: center; min-height: 44px; margin-top: 6px; color: #bbb; text-underline-offset: 4px; }
+.account-reset:hover { color: white; }
+.account-section .auth-input-wrap .auth-reveal { height: 44px; }
+@media (max-width: 620px) {
+  .auth-main:has(.account-page) { padding: 16px 22px 32px; }
+  .account-fields { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .account-section { margin-top: 24px; padding-top: 22px; }
+  .account-actions { flex-direction: column; align-items: stretch; gap: 0; }
+  .account-actions .auth-pill { width: 100%; }
+  .account-feedback:not(:empty) { margin-top: 12px; }
+}
