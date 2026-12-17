@@ -1,9 +1,21 @@
 # Cece context and memory: design
 
-Status: draft for the owner (2026-12-09). Section 9 lists the choices that need a decision.
-Section 8 lists what the first slice builds and what it leaves for later.
+## Current web behavior, 12 December 2026
 
-## 1. Where things stand
+Client facts live in Supabase. Web chat and the drawer resolve active membership and individual
+memory permissions on each request. The drawer reads 25 records at a time and supports name
+search. Chat considers the latest 100 active facts and, when that window fills, adds keyword
+matches from older records. A direct question about a client also checks matching names across
+the workspace. A shared first name prompts for a full name. Spoken recall reads up to two facts.
+
+The chat response reports whether memory changed. The client loads the records separately when
+the drawer is open. Under the [revision migration](../supabase/migrations/20261212000100_forget_memory_revisions.sql),
+forgetting a corrected fact also removes its superseded versions. See the
+[release checklist](RELEASE_CHECKLIST.md) for deployment steps.
+
+The remaining sections are the original design draft from 9 December 2026 and describe its starting point.
+
+## 1. Original baseline
 
 - **The prompt is rebuilt on every turn and starts with per-turn text.**
   `apps/web/src/lib/cecePersona.ts` writes one system message. It opens with the assistant's,

@@ -56,7 +56,7 @@ Her replies are read aloud by local or free voices (Voicebox, Edge), so they are
   yes-or-no question when it is her own suggestion.
 - She states only what is in saved memory, the open inquiries or the conversation, and says so
   when she does not know.
-- With no model key, `runLocalFallback` in `apps/web/src/app/api/cece/chat/route.ts` answers in
+- With no model key, `answerWithoutModel` in `apps/web/src/lib/chat/localAnswers.ts` answers in
   the same manner. A bare "yes" no longer approves a customer reply unless it answers her own
   question about that inquiry.
 - Every line sent to a voice passes through `prepareForSpeech` in
@@ -143,6 +143,7 @@ Not done, in the order worth doing (the machine has an RTX 4050 6 GB):
 2. Local transcription. An English-only model on the GPU (Parakeet, Moonshine, or
    distil / turbo Whisper through faster-whisper) removes the per-clip cost and the network hop.
    None of these has been benchmarked on this machine; test two or three with real recordings.
+   (2026-12-16: an English-only model would undo Taglish listening; see "Taglish listening".)
 3. Speak sooner. Stream the model reply and start the voice on the first sentence, and keep
    pre-made audio for her fixed lines ("Done.", "Very good.") so they play instantly.
 4. Local voice as the default. Kokoro through Voicebox is small and fast; OpenAI speech becomes
@@ -531,3 +532,172 @@ and test each sign-in and connection afterwards:
    Rebuild with the new address. Installed apps keep loading the old address, which then redirects.
 6. **Cloudflare Worker:** if calls are merged, set `CECORTEX_WEB_URL` to the new address.
 7. **Email:** CeCortex's own contact address (`LEGAL_CONTACT`) can then move to `@cecortex.com`.
+
+## Cece as an assistant, not a chat window (2026-12-15)
+
+Rules version `2026-12-15.1`, then `2026-12-15.2` (a desk is closed only when asked). Tested on `localhost` with the QA workspace, typed turns, voice muted.
+
+What was wrong, measured with the previous rules (`2026-12-12.1`):
+
+- "Walk me through what needs my attention first today" (a button on the Today desk) got "I do not
+  have today's queue to hand. Paste the leads." She could not see leads, collections, board tasks
+  or scheduled reviews, although the app holds them.
+- "Remind me every Monday at nine" got "I cannot set recurring reminders here".
+- "From now on, sign my emails as ..." was saved as a fact about a client named after the user,
+  so it came back only when a later message shared a word with it.
+- Advice was an eight-point generic list, spoken as "I have a concise plan ready".
+- `cachedInputTokens` was 0 on five consecutive turns: the prompt cache never hit.
+
+What changed:
+
+- **Rules** (`packages/domain/src/cece-context.ts`). She is told what the job is (finish the
+  request in the turn, close the loop, offer one real next step, put money and waiting customers
+  first), how to advise (recommendation first, from the business's own profile and numbers) and
+  how to write drafts (greeting, the fact, one ask, no padding, digits in writing).
+- **Business numbers** (`apps/web/src/lib/businessSnapshot.ts`). The `business_snapshot` tool is
+  offered to an owner with memory management when `INTEGRATIONS_ENCRYPTION_KEY` is set. It returns
+  counts and totals only: no customer name, contact or task title is sent to the model. Source and
+  campaign labels are sent, so the turn is treated as one that read outside text. It is read once
+  per turn.
+- **Desks.** `set_drawer` can open today, leads, boards, calendar, tasks, reports, brief and
+  strategy. The first five are dropped for anyone but the owner.
+- **Schedules** (`apps/web/src/lib/chat/schedules.ts`). `schedule_review` creates the same scheduled
+  review the Automation desk does, for the owner only, never in a turn that read outside text. A
+  briefing needs the word in the user's own message. The scheduler's answer decides what she says.
+- **Standing instructions** (`apps/web/src/lib/standingInstructions.ts`). Facts saved under the
+  subject "Standing instructions" are sent on every model turn inside `<preferences>` in the
+  workspace block. They show in the memory drawer and are removed there. They cannot grant a
+  permission: approvals stay with the server.
+- **Cost.** Each action now carries only its own fields (`RESPONSE_JSON_SCHEMA` uses `anyOf`),
+  earlier turns sit before the turn context, and requests carry `prompt_cache_key`.
+- **Honest failures.** A model call that fails says the connection dropped, and a turn that needs
+  `OPENAI_PRIVATE_API_KEY` says the key is missing. Both used to say "I didn't catch that".
+
+Measured after, same questions, `gpt-5.4-mini`:
+
+| | Before | After |
+| --- | --- | --- |
+| Input tokens per turn | about 2,540 | about 3,750 |
+| Cached input tokens | 0 on 5 of 5 turns | 3,584 and 2,688 on the 2 turns whose start was unchanged |
+| Output tokens, save one fact | 212 | 85 |
+| Output tokens, draft plus one fact | 499 | 177 |
+| Credits, the same five questions | 2.00 | 1.60 |
+
+Three of the five "after" turns were cold: the rules were edited twice during the run and saving a
+standing instruction changes the workspace block. A cold turn costs more than before (about 0.40
+credits against 0.28), a warm one less (0.09 and 0.21 against 0.33 and 0.49).
+
+Not verified, and still open:
+
+- `business_snapshot` with real records. The local machine has no `INTEGRATIONS_ENCRYPTION_KEY`;
+  the live check used a throwaway key, so leads and boards were reported as unreadable. The
+  figures are covered by `apps/web/test/businessSnapshot.test.ts` only.
+- `schedule_review` against the real scheduler, for the same reason. Locally it answered
+  "Scheduled reviews are unavailable right now".
+- Sending email. Google is not configured locally.
+- **A conversation needs `OPENAI_PRIVATE_API_KEY`.** Every turn with history uses the private
+  project (`needsPrivateProject` in the chat route), so without that key only the first message
+  of a conversation reaches the model. Set it wherever the app runs.
+- Two dev servers must not share `apps/web/.next`: start the second with `NEXT_DIST_DIR`, and
+  restore `apps/web/tsconfig.json` afterwards, because Next adds the folder to `include`.
+
+## Cleanup: one owner per decision (2026-12-15)
+
+No behaviour was changed on purpose except the two items marked below. `AGENTS.md` at the
+repository root is now the guide for agents, and `docs/SITE_MAP.md` lists every page, route,
+module, table and setting.
+
+- The chat route was 1,230 lines. It is now about 330 and only orders the steps, which live in
+  `apps/web/src/lib/chat/`: `localAnswers.ts`, `modelCall.ts`, `replySchema.ts`, `turnOutcome.ts`,
+  `turnEffects.ts`, `schedules.ts`.
+- What she finally says was assigned in four places, each able to overwrite the last. It is
+  decided once, in `settleSpokenReply`, from one ordered list of reasons.
+- Which model actions may go on was an inline filter in the route. It is `permitModelActions`.
+- Four functions for "the model is not answering" became one table, `WITHOUT_MODEL`.
+- Nine copies of the database-id pattern became `isUuid` in `packages/domain`. The owner check
+  written out in five places became `ownsDesks`. The address pattern in `guardActions` uses
+  `EMAIL_ADDRESS`. Dates in a user's time zone go through `lib/localTime.ts`.
+- Changed: tokens the provider counted are now recorded when a later tool round fails, not only
+  when the turn completes. Changed: a turn with no tokens counted writes no usage row.
+- Left alone: the dense modules for leads, boards and reviews (formatted afterwards; see the next
+  section), the stricter address check at the Gmail boundary in `connections/google.ts`, and the
+  `Cache-Control` header repeated in each route.
+
+## Formatting the lead, board and review code (2026-12-15)
+
+Prettier 3 is a root dev dependency, set by `.prettierrc.json` (120 columns, line endings left as
+they are) and `.prettierignore`. `pnpm format <files>` writes and `pnpm format:check <files>`
+checks. The repository has not been formatted as a whole: at 120 columns about 50 other files
+would change, several of them being edited by another session.
+
+Formatted: the 40 most compact files, all about leads, boards, scheduled reviews and reports.
+
+- Code: `leadDesk.ts`, `leadStore.ts`, `leadCsv.ts`, `boards.ts`, `boardStore.ts`,
+  `boardCalendar.ts`, `reviewTasks.ts`, `reviewStore.ts`, `reviewCalendar.ts`, `reports.ts`,
+  `reportReader.ts`, `reportArchive.ts`, `reportExport.ts` in `apps/web/src/lib`; the leads,
+  tasks, boards and internal reviews routes; `BoardDesk.tsx`, `LeadPanel.tsx`, `ReviewDesk.tsx`;
+  `apps/api/review-clock`.
+- Tests: the 18 test files for those modules in `apps/web/test`, `apps/api/test` and
+  `packages/db/test`.
+- Also the files written in the two changes above: the chat route, `lib/chat/*`,
+  `businessSnapshot.ts`, `localTime.ts` and their tests, checked the same way.
+
+3,070 lines became 6,329. Lines past 120 columns went from 337 to 29; the rest are long strings
+and template literals, which Prettier does not break.
+
+How it was checked to be layout only: each file's TypeScript syntax tree was compared with its
+saved copy, node by node, with literal values, parentheses removed, comments in order, and JSX
+text compared the way React renders it (so `{" "}` and a space on one line count as the same).
+All 40 matched. The check was first shown to catch a changed string, number, comment and JSX
+space. Then `pnpm typecheck` passed and all 677 tests passed.
+
+## Taglish listening (2026-12-16)
+
+Most owners mix Filipino and English, and every speech path was fixed to English, so Tagalog was
+dropped or translated. A workspace now chooses its speech language in the Voice desk: English or
+Taglish (`speech_language`, migration `20261216000100_speech_language.sql`).
+
+`packages/domain/src/speech-language.ts` holds what each provider is told, so the paths cannot
+disagree:
+
+| Path | English | Taglish |
+| --- | --- | --- |
+| Browser recognition | `en-US` | `fil-PH`; anything that must stay on the device keeps `en-US`, because the on-device packs are English |
+| Uploaded clips (OpenAI, Voicebox) | `language=en` | no language, and a prompt written in Taglish; OpenAI's docs do not list Tagalog |
+| Streamed speech (ElevenLabs Scribe) | `language_code=en` | `language_code=fil`, sent by the server with the token |
+
+Also:
+
+- The wake phrase stays "Hey Cece" in English.
+- Her rules tell her to answer in the user's own mix and never translate it
+  (`CECE_RULES_VERSION` 2026-12-16.1). Drafts still follow the recipient's language.
+- Edge's Filipino voices, Blessica and Angelo, are in the voice list. A three-letter language
+  code such as `fil-PH` used to fall back to Ava.
+- Common Tagalog is answered without the model: thanks ("salamat po"), stop ("wag", "teka",
+  "tama na"), done ("wala na"). A trailing "po" is dropped like "please". "Oo" and "po" are no
+  longer thrown away as noise.
+- Tagalog words that change a request ("huwag", "hindi", "pero", "kung", "teka", "muna") send it
+  to the model instead of a rule, and stop an email or event from running without a press.
+
+Not measured: which provider writes Taglish best. No independent Taglish accuracy figure exists.
+`scripts/compare-transcription.mjs` compares OpenAI (`gpt-4o-mini-transcribe` in both modes, and
+`gpt-transcribe`), ElevenLabs Scribe (v2 with `fil`, v3 with `fil` plus English) and Soniox
+(`stt-async-v6`) on recordings with what was said written next to each. It reports word error
+rate, failures, time and cost. About 100 short requests from real owners would settle it.
+
+Found while checking the docs:
+
+- OpenAI says `whisper-1`, `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` shut down on
+  26 February 2027. The upload path uses the last two, and `gpt-transcribe` is the named
+  successor. Its price was not confirmed, and `SERVER_LISTENING_USD_MICROS_PER_SECOND` would
+  need it before switching.
+- ElevenLabs' recorded-audio docs now recommend `scribe_v3`. Only v3 takes a second language.
+
+## Payments are recorded by hand (decided 2026-12-18)
+
+CeCortex does not take payments or connect a payment provider. The owner receives money their own
+way and records it. A sale with a balance has a Record payment button on the Leads desk: the
+owner enters what they received, and it is added to what was collected (`recordPayment` in
+`apps/web/src/lib/leadDesk.ts`). Collected never goes past the sale amount, and an amount over it
+is reported, not counted. A PayMongo payment-link version was built and removed the same day at
+the owner's request.
