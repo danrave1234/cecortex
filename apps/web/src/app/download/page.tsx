@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import { publicMetadata } from "../../lib/publicSite";
 import Link from "next/link";
 import QRCode from "qrcode";
 import { latestAndroidRelease, RELEASES_URL } from "../../lib/androidRelease";
@@ -7,24 +7,21 @@ import "../../components/auth/auth.css";
 import "../../components/legal/legal.css";
 import "./download.css";
 
-export const metadata: Metadata = {
-  title: "Get the phone app | CeCortex",
-  description: "Install CeCortex on your Android phone: Cece in your pocket, and calls from her when something urgent comes in.",
-};
+export const metadata = publicMetadata("download");
 
 // Re-read with the release, at most every ten minutes.
 export const revalidate = 600;
 
 /** Where people get the phone app: scan the code with the phone, or download straight on it. */
-export default async function DownloadPage({ searchParams }: { searchParams: Promise<{ pending?: string }> }) {
-  const [release, params] = await Promise.all([latestAndroidRelease(), searchParams]);
+export default async function DownloadPage() {
+  const release = await latestAndroidRelease();
   const shortLink = `${siteUrl()}/download/android`;
-  const qr = await QRCode.toString(shortLink, {
+  const qr = release ? await QRCode.toString(shortLink, {
     type: "svg",
     margin: 1,
     errorCorrectionLevel: "M",
     color: { dark: "#0c0c0c", light: "#ffffff" },
-  });
+  }) : "";
 
   return (
     <div className="auth-page legal-page download-page">
@@ -42,16 +39,19 @@ export default async function DownloadPage({ searchParams }: { searchParams: Pro
       </header>
 
       <main className="legal-main download-main">
-        <h1>Cece on your phone</h1>
+        <p className="auth-tag">Phone app</p>
+        <h1 className="auth-title">
+          <span className="auth-serif">Cece on your phone.</span>
+          <span className="auth-fade">Your workspace, in your pocket.</span>
+        </h1>
         <p className="download-lead">
-          The same Cece, in your pocket: talk to her hands-free, and let her call you through the app when something
-          urgent comes in.
+          Sign in with the same account to use your workspace, client notes and settings on your phone.
         </p>
 
         {release ? (
-          <section className="download-grid">
+          <section className="download-card download-grid">
             <div className="download-qr">
-              <div className="download-qr-code" aria-label="QR code to download the Android app" dangerouslySetInnerHTML={{ __html: qr }} />
+              <div className="download-qr-code" role="img" aria-label="QR code to download the Android app" dangerouslySetInnerHTML={{ __html: qr }} />
               <span>Scan with your Android phone&apos;s camera</span>
             </div>
             <div className="download-steps">
@@ -60,38 +60,36 @@ export default async function DownloadPage({ searchParams }: { searchParams: Pro
                 Version {release.version}
                 {release.sizeMb > 0 ? ` · ${release.sizeMb} MB` : ""}
               </p>
-              <a className="download-button" href="/download/android">
+              <a className="auth-pill auth-primary auth-inline download-cta" href="/download/android">
                 Download for Android
               </a>
               <ol>
-                <li>Scan the code, or open this page on your phone and tap Download.</li>
-                <li>Open the downloaded file. Android asks once to allow installs from your browser; allow it.</li>
-                <li>Install, open CeCortex, sign in and allow the microphone.</li>
+                <li>On your phone, tap Download for Android.</li>
+                <li>Open the APK and follow the Android installation prompts.</li>
+                <li>Sign in to CeCortex. Allow microphone access if you want to talk to Cece.</li>
               </ol>
               <p className="download-note">
-                New versions arrive inside the app, so you only download it once. It comes straight from CeCortex&apos;s{" "}
-                <a href={RELEASES_URL}>GitHub releases</a>, signed with our key, rather than from the Play Store.
+                This APK comes from <a href={RELEASES_URL}>CeCortex on GitHub</a>. Incoming calls require a build
+                with push notifications configured and permission to ring this phone.
               </p>
             </div>
           </section>
         ) : (
-          <section className="download-steps">
+          <section className="download-card download-steps">
             <h2>Android</h2>
             <p>
-              {params.pending
-                ? "The first Android release is being built. Check back shortly."
-                : "The Android app is on its way. Check back shortly."}{" "}
-              Until then, open <Link href="/app">the web app</Link> in your phone&apos;s browser and choose{" "}
+              The Android download is unavailable here right now. Check <a href={RELEASES_URL}>GitHub releases</a>{" "}
+              or open <Link href="/app">the web app</Link> in your phone&apos;s browser and choose{" "}
               <b>Add to Home screen</b>.
             </p>
           </section>
         )}
 
-        <section className="download-steps">
+        <section className="download-card download-steps">
           <h2>iPhone</h2>
           <p>
-            Coming later. For now, open <Link href="/app">the web app</Link> in Safari, tap Share, then{" "}
-            <b>Add to Home Screen</b>. Everything works except calls from Cece.
+            Open <Link href="/app">the web app</Link> in Safari, tap Share, then{" "}
+            <b>Add to Home Screen</b>. Incoming calls from Cece require the native app.
           </p>
         </section>
       </main>

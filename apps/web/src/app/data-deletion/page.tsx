@@ -1,7 +1,7 @@
-import type { Metadata } from "next";
+import { publicMetadata } from "../../lib/publicSite";
 import { LEGAL_CONTACT, LegalPage } from "../../components/legal/LegalPage";
 
-export const metadata: Metadata = { title: "Delete your data | CeCortex" };
+export const metadata = publicMetadata("data-deletion");
 
 /** How to have an account and its data deleted. Facebook Login requires a page like this. */
 export default function DataDeletionPage() {

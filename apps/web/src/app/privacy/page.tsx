@@ -1,8 +1,8 @@
-import type { Metadata } from "next";
+import { publicMetadata } from "../../lib/publicSite";
 import Link from "next/link";
 import { LEGAL_CONTACT, LegalPage } from "../../components/legal/LegalPage";
 
-export const metadata: Metadata = { title: "Privacy policy | CeCortex" };
+export const metadata = publicMetadata("privacy");
 
 /** What CeCortex collects, why, who processes it, and how to have it deleted. */
 export default function PrivacyPage() {
@@ -10,7 +10,7 @@ export default function PrivacyPage() {
     <LegalPage title="Privacy policy">
       <p>
         CeCortex runs Cece, a voice assistant for businesses. This page explains what we collect when you use
-        cecortex.vercel.app, what we use it for, and the choices you have.
+        Cece, how we use that information, and the choices you have.
       </p>
 
       <h2>What we collect</h2>
@@ -25,8 +25,15 @@ export default function PrivacyPage() {
           role, and your settings such as her name, voice and look.
         </li>
         <li>
-          <b>What you say to Cece:</b> the text of your requests and her replies, and the notes she saves when you ask
-          her to remember something.
+          We process the text of your requests and Cece&apos;s replies. Details saved in client memory are
+          available to members of your workspace who have permission to read them.
+        </li>
+        <li>
+          <b>Lead tracking:</b> the import preview runs in your browser. Saving a lead stores its contact details,
+          source, campaign, property, budget, stage, follow-up date and notes in encrypted records. Workspace owners
+          with memory management access can review or delete them in Leads. The lead tool prepares drafts locally;
+          it does not automatically message contacts or include these records in chat. Deleting a record removes
+          its opt-out flag, so check your own suppression list before importing again.
         </li>
         <li>
           <b>Your voice:</b> when you talk to Cece, short recordings of your speech are sent for transcription. We do
@@ -38,6 +45,10 @@ export default function PrivacyPage() {
         </li>
         <li>
           <b>Your Google account or Facebook Page, if you connect them:</b> see &ldquo;Google account data&rdquo; and &ldquo;Facebook Page data&rdquo; below.
+        </li>
+        <li>
+          If you enable calls from Cece, we register your phone with a push token. We store call details,
+          including the opening message and whether you answered, so the app can connect you to Cece.
         </li>
         <li>
           <b>Usage:</b> how many replies, seconds of listening and characters of speech your workspace has used, so we
@@ -56,20 +67,21 @@ export default function PrivacyPage() {
       <p>
         If you connect your Google account in Connections, Cece can read your Google Calendar events and your Gmail
         messages when you ask her about your schedule or email, add a calendar event when you press Add on its card,
-        save an email draft to Gmail, and send an email you asked for when you press Send. If you turn it on in
-        Connections, she can send emails, add events or save drafts without the press, after a ten-second countdown
-        you can stop; she never does that for something suggested by an email or page she read. She never deletes
-        anything. We ask Google for these permissions: view and edit events on your calendars, read your email,
-        manage drafts, and send email.
+        save an email draft to Gmail, and send an email you asked for when you press Send.
+        In Connections, you can choose which actions Cece may take automatically. You have ten seconds to cancel
+        an automatic send or calendar addition. Automatic drafts can save immediately.
+        We ask Google for permission to view and edit calendar events, read email, manage drafts and send email.
       </p>
       <ul>
         <li>
-          We use Google data only to answer you and to do what you approve, at the moment you ask. We do not store your
-          emails or events; only the access token Google gives us is stored, encrypted.
+          We use Google data to answer your questions and carry out approved actions. We store connection tokens
+          encrypted. For actions we keep the workspace and user IDs, action type, a fingerprint of the details,
+          timing, approval mode, status and Google confirmation ID when available. This record helps prevent
+          duplicate actions. It does not contain the email body, recipient list or event description.
         </li>
         <li>
-          To answer, the parts Cece reads are sent to OpenAI under an account that does not share data with OpenAI for
-          training. Google data is never used to train or improve AI models, ours or anyone else&apos;s.
+          To answer questions about your Google account, Cece sends relevant details to OpenAI using a
+          separate API key for connected accounts. We require model training to be disabled for this data.
         </li>
         <li>We do not sell Google data, use it for advertising, or let people read it except you.</li>
         <li>
@@ -88,9 +100,14 @@ export default function PrivacyPage() {
       <h2>Facebook Page data</h2>
       <p>
         If you connect a Facebook Page in Connections, Cece can read that Page&apos;s posts, their reactions, comments,
-        shares and view counts when you ask how a post did. She cannot post, reply or message on Facebook. We ask Meta
-        for these permissions: list your Pages, read their posts and engagement, read comments on them, and read their
-        insights.
+        shares and view counts when you ask how a post did. We request permission to list your Pages and read
+        posts, engagement, comments and insights.
+      </p>
+      <p>
+        If you also connect a Page inbox, Cece can read recent Messenger conversations, including names,
+        message text and timestamps, to answer questions or draft replies. Meta asks for Page messaging and
+        metadata management permissions for this access. Cece does not send replies, publish posts or
+        read your personal Messenger inbox.
       </p>
       <ul>
         <li>
@@ -98,7 +115,8 @@ export default function PrivacyPage() {
           Meta gives us, encrypted; we do not store posts or comments.
         </li>
         <li>
-          The parts Cece reads are sent to OpenAI under an account that does not share data with OpenAI for training.
+          Cece sends relevant Page content to OpenAI using a separate API key for connected accounts.
+          We require model training to be disabled for this data.
         </li>
         <li>
           You can disconnect at any time in Connections, which also removes our permissions at Facebook, or remove
@@ -107,24 +125,33 @@ export default function PrivacyPage() {
         </li>
       </ul>
 
-      <h2>Who processes it for us</h2>
+      <h2 id="ai-processing">Who processes your information</h2>
       <ul>
         <li>Supabase stores accounts, workspaces, notes and usage, in Singapore.</li>
         <li>Vercel hosts the website and the server code that runs Cece.</li>
         <li>OpenAI writes Cece&apos;s replies, and may transcribe speech.</li>
         <li>Microsoft speaks replies when a free voice is used: the reply text is sent to its speech service.</li>
         <li>ElevenLabs may transcribe speech and speak replies, depending on your voice and listening settings.</li>
-        <li>Google and Facebook, only if you choose to sign in with them or connect them.</li>
+        <li>Google and Facebook handle sign-in and account connections when you choose those options.</li>
+        <li>For incoming calls, Firebase Cloud Messaging delivers alerts on Android and Apple delivers alerts on iPhone.</li>
         <li>
           Your browser&apos;s own speech recognition, when Credit saver is on. Some browsers (for example Chrome) send that
           audio to their maker&apos;s servers to turn it into text; on-device recognition keeps it on your device.
         </li>
       </ul>
-      <p>These providers process the information only to provide their service to us.</p>
+      <p>
+        When sharing is enabled for an OpenAI project, OpenAI may use requests and replies to improve and train
+        its models. A request can include conversation history and relevant saved details. Please leave out
+        confidential information. Read about{" "}
+        <a href="https://help.openai.com/en/articles/10306912-sharing-feedback-evaluation-and-fine-tuning-data-and-api-inputs-and-outputs-with-openai">
+          OpenAI&apos;s data sharing settings
+        </a>.
+      </p>
 
       <h2>Cookies and storage</h2>
       <p>
-        We use cookies only to keep you signed in. Your browser also remembers a few display choices, such as Cece&apos;s
+        We use cookies to keep you signed in. When you register a phone for calls, a cookie identifies that
+        installation so signing out can stop calls on that phone. Your browser also remembers display choices, such as Cece&apos;s
         look on the homepage. We use no advertising or tracking cookies.
       </p>
 

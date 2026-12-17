@@ -1,8 +1,11 @@
 "use client";
 
-import { Instrument_Serif, Urbanist } from "next/font/google";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { SettingsWaves } from "./SettingsWaves";
+import { WorkspaceBrand } from "./WorkspaceBrand";
+import { CONTACT, requestCredits, TOP_UPS } from "../lib/creditTopUps";
+import { SIGN_UP_PATH } from "../lib/signInSteps";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   clamp,
   createEngine,
@@ -24,22 +27,6 @@ import {
 } from "../lib/ceceLooks";
 import "./CeCortexLandingPage.css";
 
-const sans = Urbanist({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
-  style: ["normal", "italic"],
-  variable: "--landing-sans",
-  display: "swap",
-});
-
-const serif = Instrument_Serif({
-  subsets: ["latin"],
-  weight: "400",
-  style: ["normal", "italic"],
-  variable: "--landing-serif",
-  display: "swap",
-});
-
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 /**
  * Screens where she docks to the left of the story text rather than above it. Landscape phones count:
@@ -48,7 +35,7 @@ const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const WIDE_STORY = "(min-width: 900px), (min-width: 640px) and (min-aspect-ratio: 3/2)";
 /** The widest frame she is placed in, matching --edge in the stylesheet, so she stays near the text on very wide screens. */
 const FRAME = 1680;
-const MAIL = "mailto:danravekeh123@gmail.com";
+const MAIL = `mailto:${CONTACT}`;
 const ACCESS_HREF = `${MAIL}?subject=Interested%20in%20CeCortex`;
 
 interface StoryStep {
@@ -73,29 +60,10 @@ const STORY_STEPS: readonly StoryStep[] = [
 const TINT_KEYS = ["A", "B", "C"] as const;
 const POKES: readonly MoodId[] = ["happy", "wink", "surprised", "curious"];
 
-/** The hero quote as it stands before she starts typing, and for good under reduced motion. */
-const SETTLED_BRIEF = "“Sale items can be returned within 14 days for store credit. That's what you told me.”";
-const BRIEFS = [
-  { text: "Sale items can be returned within 14 days for store credit. That's what you told me.", who: "Example, an online shop" },
-  { text: "Your notes say this patient prefers morning appointments and asked about whitening.", who: "Example, a dental clinic" },
-  { text: "I don't know the price for that repair yet. Tell me, and I'll remember it.", who: "Example, a repair service" },
-  { text: "This client asked for fragrance-free products last time. I saved that note.", who: "Example, a salon" },
-] as const;
-
-const PRINCIPLES = [
-  { lead: "I. Your own ", rest: "workspace", body: "Each business has its own private workspace. Its notes and settings stay there." },
-  { lead: "II. Your ", rest: "facts only", body: "She answers from what your business told her, not from guesses." },
-  { lead: "III. Honest about ", rest: "gaps", body: "When she doesn't know, she says so. She does not fill the gap." },
-  { lead: "IV. Remembers ", rest: "on request", body: "She saves notes about customers and the business. Ask her to forget one and she does." },
-  { lead: "V. Voice ", rest: "or text", body: "Say “Hey Cece”, tap her, or type. Pick a natural voice for her replies." },
-  { lead: "VI. Calls you, ", rest: "coming soon", body: "Coming soon: inquiries from channels like Facebook Messenger arrive in Cece, and she calls you when something urgent comes in, outside your quiet hours." },
-  { lead: "VII. Apps ", rest: "on the plan", body: "Cece runs in your browser today. Native phone and desktop apps are on the plan." },
-] as const;
-
-const PLANS = [
-  { name: "Starter", price: "₱100", body: "100 credits. Enough to use Cece for everyday questions and notes.", subject: "Add%20%E2%82%B1100%20of%20CeCortex%20credits" },
-  { name: "Regular", price: "₱500", body: "500 credits for a business that talks to Cece every day.", subject: "Add%20%E2%82%B1500%20of%20CeCortex%20credits" },
-  { name: "Busy", price: "₱1,000", body: "1,000 credits for heavy daily use with the premium voice.", subject: "Add%20%E2%82%B11%2C000%20of%20CeCortex%20credits" },
+const EXAMPLES = [
+  { lead: "Before a ", rest: "meeting", body: "“What did Ana ask for last time?”" },
+  { lead: "After a ", rest: "call", body: "“Remember that Ana prefers Tuesday mornings.”" },
+  { lead: "For the ", rest: "follow-up", body: "“Draft an email offering Ana a slot next Tuesday.”" },
 ] as const;
 
 // The marquee's two lanes; the second runs the other way.
@@ -161,9 +129,11 @@ function mountEntrances(page: HTMLElement): () => void {
     },
     { threshold: 0.12, rootMargin: "0px 0px -7% 0px" },
   );
+  page.classList.add("ccx-animated");
   for (const el of targets) seen.observe(el);
 
   return () => {
+    page.classList.remove("ccx-animated");
     seen.disconnect();
     for (const id of frames) cancelAnimationFrame(id);
   };
@@ -182,12 +152,11 @@ interface StageParts {
 /** What the stage reads from React each frame. */
 interface StageInputs {
   look: () => LookId;
-  /** True while the hero quote is typing. */
-  speaking: () => boolean;
 }
 
 /** What event handlers can ask of the running stage. */
 interface Stage {
+  setPaused(value: boolean): void;
   /** A tap on her in the hero. */
   poke(): void;
   lookChanged(): void;
@@ -212,7 +181,9 @@ interface Mini {
  * It writes straight to the DOM rather than through React state because it runs on every frame and scroll event.
  */
 function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StageParts, inputs: StageInputs): Stage {
-  const reduce = window.matchMedia(REDUCED_MOTION).matches;
+  const preference = window.matchMedia(REDUCED_MOTION);
+  let paused = false;
+  let reduce = preference.matches;
   const ctx = orb.getContext("2d");
   const panels = Array.from(story.querySelectorAll<HTMLElement>(".ccx-panel"));
   const ticks = Array.from(pin.querySelectorAll<HTMLElement>(".ccx-rail button"));
@@ -246,6 +217,7 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
     addMini(canvas, mini === "listen" ? listen : rest, () => lookById(inputs.look()), accent && primary ? tint(accent, primary) : STUDY_TINTS);
   }
 
+  const sea = tint("#9fffe0", "#236863");
   const col: Tints = { A: [...STUDY_TINTS.A], B: [...STUDY_TINTS.B], C: [...STUDY_TINTS.C] };
   let active = -1;
   let mode: "hero" | "end" = "hero";
@@ -286,8 +258,8 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
 
   const paint = (now: number) => {
     if (ctx && bigVisible) {
-      // Outside the story active is -1, which has no step: she wears the study tints there.
-      const goal = STORY_STEPS[active]?.col ?? STUDY_TINTS;
+      // Outside the story active is -1, which has no step: use the home palette.
+      const goal = STORY_STEPS[active]?.col ?? sea;
       for (const key of TINT_KEYS) col[key] = toward(col[key], goal[key], reduce ? 1 : 0.06);
       const g = geo();
       // She watches the pointer while it is moving, and looks around on her own once it rests.
@@ -315,7 +287,7 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
 
   const stateNow = (): StateName => {
     if (mode === "end") return "idle";
-    return STORY_STEPS[active]?.state ?? (inputs.speaking() ? "talking" : "idle");
+    return STORY_STEPS[active]?.state ?? "idle";
   };
 
   const frame = (now: number) => {
@@ -423,7 +395,7 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
         });
   if (onScreen) for (const m of minis) onScreen.observe(m.canvas);
 
-  // On phones the hero is a column, so a quote that wraps onto another line moves her slot down; follow it.
+  // Keep the canvas aligned with the responsive hero slot.
   const heroResized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measure());
 
   main.kick(); // she arrives with the same small pop a change of look gives
@@ -439,7 +411,18 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
   });
   if (!reduce) rafId = requestAnimationFrame(frame);
 
+  const syncMotion = () => {
+    reduce = paused || preference.matches;
+    cancelAnimationFrame(rafId);
+    if (!reduce) rafId = requestAnimationFrame(frame);
+  };
+  preference.addEventListener("change", syncMotion);
+
   return {
+    setPaused(value) {
+      paused = value;
+      syncMotion();
+    },
     poke() {
       // Looks without expressions still give their small pop.
       main.express(POKES[pokes++ % POKES.length] ?? "happy", 1500);
@@ -456,6 +439,7 @@ function mountStage({ page, orb, slot, story, pin, stateLabel, band }: StagePart
     },
     dispose() {
       disposed = true;
+      preference.removeEventListener("change", syncMotion);
       cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", measure);
@@ -495,48 +479,11 @@ function Reveal({ text }: { text: string }) {
   );
 }
 
-/**
- * The hero quote: Cece types the example lines in turn, and is in her talking state while she does.
- * It keeps its own state so that a keystroke re-renders only this quote.
- */
-function HeroQuote({ onSpeaking }: { onSpeaking: (speaking: boolean) => void }) {
-  // null until typing starts: the first brief stands whole.
-  const [typed, setTyped] = useState<{ line: number; text: string } | null>(null);
-
-  useEffect(() => {
-    if (window.matchMedia(REDUCED_MOTION).matches) return;
-    let timer = 0;
-    const type = (line: number, chars: number) => {
-      const full = BRIEFS[line]?.text ?? "";
-      const done = chars >= full.length;
-      setTyped({ line, text: `“${full.slice(0, chars)}${done ? "”" : ""}` });
-      onSpeaking(!done);
-      timer = done
-        ? window.setTimeout(() => type((line + 1) % BRIEFS.length, 0), 3400)
-        : window.setTimeout(() => type(line, chars + 1), 30);
-    };
-    setTyped({ line: 0, text: "" });
-    timer = window.setTimeout(() => type(0, 0), 1500);
-    return () => {
-      window.clearTimeout(timer);
-      onSpeaking(false);
-    };
-  }, [onSpeaking]);
-
-  return (
-    <blockquote className="ccx-said" data-in="up" style={delay(500)}>
-      <p>
-        <span>{typed ? typed.text : SETTLED_BRIEF}</span>
-        {typed && <span className="ccx-caret" />}
-      </p>
-      <footer>
-        Cece<small>{BRIEFS[typed?.line ?? 0]?.who}</small>
-      </footer>
-    </blockquote>
-  );
-}
-
-export function CeCortexLandingPage() {
+export function CeCortexLandingPage({ starterCredits, walkthrough, directory }: {
+  starterCredits: number;
+  walkthrough: ReactNode;
+  directory: ReactNode;
+}) {
   const [lookId, setLookId] = useState<LookId>(DEFAULT_LOOK);
   const [menuOpen, setMenuOpen] = useState(false);
   const [lookMenuOpen, setLookMenuOpen] = useState(false);
@@ -551,9 +498,9 @@ export function CeCortexLandingPage() {
   const lookBtnRef = useRef<HTMLButtonElement>(null);
   const lookMenuRef = useRef<HTMLDivElement>(null);
 
-  // The draw loop outlives renders, so it reads her look and whether she is speaking from here.
+  // The draw loop outlives renders, so it reads her look from here.
   const lookRef = useRef<LookId>(DEFAULT_LOOK);
-  const speakingRef = useRef(false);
+  const [paused, setPaused] = useState(false);
   const stageRef = useRef<Stage | null>(null);
 
   const chooseLook = useCallback((id: LookId) => {
@@ -565,10 +512,6 @@ export function CeCortexLandingPage() {
       /* not remembered, but still applied */
     }
     stageRef.current?.lookChanged();
-  }, []);
-
-  const setSpeaking = useCallback((speaking: boolean) => {
-    speakingRef.current = speaking;
   }, []);
 
   // Runs before the stage mounts, so her first frame is already in the remembered look.
@@ -601,7 +544,7 @@ export function CeCortexLandingPage() {
 
     const stage = mountStage(
       { page, orb, slot, story, pin, stateLabel, band },
-      { look: () => lookRef.current, speaking: () => speakingRef.current },
+      { look: () => lookRef.current },
     );
     stageRef.current = stage;
     return () => {
@@ -609,6 +552,10 @@ export function CeCortexLandingPage() {
       stage.dispose();
     };
   }, []);
+
+  useEffect(() => {
+    stageRef.current?.setPaused(paused);
+  }, [paused]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -631,28 +578,45 @@ export function CeCortexLandingPage() {
   }, []);
 
   return (
-    <div ref={pageRef} className={`ccx-page ${sans.variable} ${serif.variable}`}>
+    <div ref={pageRef} className="ccx-page">
       <canvas ref={orbRef} className="ccx-orb" aria-hidden="true" />
 
-      <header className="ccx-nav" data-in="fade">
-        <a className="ccx-logo" href="#top"><img className="ccx-logo-mark" src="/brand/cecortex-logo.svg" alt="" width={30} height={30} /><span><b>CE</b>CORTEX<sup>®</sup></span></a>
+      <header className="ccx-nav" inert={menuOpen}>
+        <a className="ccx-logo" href="#top" aria-label="CeCortex home"><WorkspaceBrand /></a>
         <nav className="ccx-nav-links" aria-label="Main">
-          <a href="#how">How she works</a>
-          <a href="#apps">The app</a>
-          <a href="#pricing">Pricing</a>
-          <Link href="/download">Get the app</Link>
-          <Link className="ccx-keep" href="/login">Sign in</Link>
-          <a className="ccx-keep" href={ACCESS_HREF} aria-label="Email us"><MailIcon /></a>
+          <a href="#how">How it works</a>
+          <a className="ccx-keep" href="/guides">Guides</a>
+          <a className="ccx-keep" href="/pricing">Pricing</a>
         </nav>
+        <Link className="ccx-enter" href="/login">Sign in <ArrowIcon /></Link>
       </header>
 
-      <main id="top">
+      <main id="top" inert={menuOpen}>
         <section className="ccx-hero">
-          <HeroQuote onSpeaking={setSpeaking} />
-          <button ref={slotRef} className="ccx-orb-slot" type="button" aria-label="Tap Cece" onClick={() => stageRef.current?.poke()} />
+          <div className="ccx-scene">
+            <SettingsWaves accent="#9fffe0" light={false} state="idle" paused={paused} />
+            <button ref={slotRef} className="ccx-orb-slot" type="button" aria-label="Tap Cece" onClick={() => stageRef.current?.poke()} />
+            <noscript>
+              <style>{".ccx-story,.ccx-orb-slot,.ccx-looks,.ccx-fab,.ccx-motion{display:none!important}"}</style>
+              <img src="/brand/cecortex-logo.svg" width={174} height={174} alt="Cece" />
+            </noscript>
+          </div>
           <div className="ccx-hero-title">
-            <h1><span className="ccx-serif" data-in="mask" style={delay(750)}>Meet Cece.</span><span className="ccx-fade" data-in="mask" style={delay(900)}>Your business voice assistant.</span></h1>
-            <Link className="ccx-pill" data-in="up" style={delay(1150)} href="/login">Start free <ArrowIcon /></Link>
+            <h1>Meet <em>Cece.</em></h1>
+            <p>Your business voice assistant. Ask about a client, draft a reply, or plan your day.</p>
+            <div className="ccx-start">
+              <Link className="ccx-pill" href={SIGN_UP_PATH}>Start free <ArrowIcon /></Link>
+              <a href="#examples">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+                Try an example
+              </a>
+            </div>
+          </div>
+          <div className="ccx-hero-foot">
+            <button className="ccx-motion" type="button" onClick={() => setPaused(!paused)}>
+              {paused ? "Resume motion" : "Pause motion"}
+            </button>
+            <a href="/pricing">{starterCredits} free credits · No subscription</a>
           </div>
         </section>
 
@@ -668,7 +632,7 @@ export function CeCortexLandingPage() {
             <article className="ccx-panel">
               <p className="ccx-tag">Step 1 of 5</p>
               <h2><span className="ccx-serif">She hears</span> you</h2>
-              <ol className="ccx-feat"><li>Say “Hey Cece”, then talk</li><li>Or tap her and talk</li><li>Or type, if you can&apos;t talk</li><li>Room noise filtered out</li></ol>
+              <ol className="ccx-feat"><li>Say “Hey Cece” on supported devices</li><li>Or tap her and talk</li><li>Or type, if you can&apos;t talk</li><li>Check the words she heard</li></ol>
               <div className="ccx-eg"><div className="ccx-who"><span>You, by voice</span><span>Example: an online shop</span></div><p className="ccx-bubble">Hey Cece, can a customer return something they bought on sale?</p></div>
             </article>
 
@@ -682,14 +646,14 @@ export function CeCortexLandingPage() {
             <article className="ccx-panel">
               <p className="ccx-tag">Step 3 of 5</p>
               <h2><span className="ccx-serif">She checks</span> what she knows</h2>
-              <ol className="ccx-feat"><li>Only what your business told her</li><li>Saved notes about customers</li><li>No guessing to fill a gap</li><li>Says so when she doesn&apos;t know</li></ol>
+              <ol className="ccx-feat"><li>Only what your business told her</li><li>Saved notes about customers</li><li>Check the source of a detail</li><li>Says so when she doesn&apos;t know</li></ol>
               <div className="ccx-eg"><div className="ccx-vol"><span className="ccx-on">You told her</span><span>Saved note</span><span>Not known</span></div><small>In this example, the shop told her that sale items can be returned within 14 days for store credit. She answers from that. If the shop had never told her, she would say she doesn&apos;t know.</small></div>
             </article>
 
             <article className="ccx-panel">
               <p className="ccx-tag">Step 4 of 5</p>
               <h2><span className="ccx-serif">She answers</span> you</h2>
-              <ol className="ccx-feat"><li>Out loud, in a natural voice</li><li>In text, when you typed</li><li>Short and direct</li><li>From your facts, not guesses</li></ol>
+              <ol className="ccx-feat"><li>Out loud, in a natural voice</li><li>In text, when you typed</li><li>Short and direct</li><li>Check important details before sharing</li></ol>
               <div className="ccx-eg ccx-talk"><p><b>Cece</b><span>Yes. Sale items can be returned within 14 days for store credit. That&apos;s what you told me.</span></p><p><b>You</b><span>And a cash refund?</span></p><p><b>Cece</b><span>I don&apos;t know. You haven&apos;t told me about cash refunds yet.</span></p></div>
             </article>
 
@@ -702,17 +666,19 @@ export function CeCortexLandingPage() {
           </div>
         </section>
 
+        {walkthrough}
+
         <section className="ccx-solid ccx-sec ccx-grad" id="about">
           <div className="ccx-wrap">
             <p className="ccx-tag" data-in="up">About Cece</p>
             <Reveal text="Cece is a voice assistant for any business. Tell her what yours does, and she answers from that. She remembers what you ask her to, and says so when she doesn't know." />
             <dl className="ccx-stats">
-              <div className="ccx-stat ccx-lit" data-in="up" style={delay(0)}><dt>Free starter credits</dt><dd><span data-count="25">25</span><small>Enough to try her on your own business.</small></dd></div>
+              <div className="ccx-stat ccx-lit" data-in="up" style={delay(0)}><dt>Free starter credits</dt><dd><span data-count={starterCredits}>{starterCredits}</span><small>Enough to try her on your own business.</small></dd></div>
               <div className="ccx-stat" data-in="up" style={delay(120)}><dt>Pesos of usage per credit</dt><dd><span data-count="1">1</span><small>Pay only for what you use. No subscription.</small></dd></div>
               <div className="ccx-stat" data-in="up" style={delay(240)}><dt>Ways to talk to her</dt><dd><span data-count="3">3</span><small>Say “Hey Cece”, tap her, or type.</small></dd></div>
               <div className="ccx-stat" data-in="up" style={delay(360)}><dt>Private workspace per business</dt><dd>1<small>Your notes and settings stay in it.</small></dd></div>
             </dl>
-            <p className="ccx-src" data-in="up">Replies, the premium voice and listening use credits; free voices use none. Top up by email for now.</p>
+            <p className="ccx-src" data-in="up">AI replies, premium voice and cloud listening can use credits. <a href="/pricing">See how credits work</a>.</p>
           </div>
         </section>
 
@@ -720,7 +686,7 @@ export function CeCortexLandingPage() {
           <div className="ccx-wrap">
             <p className="ccx-tag ccx-mid" data-in="up">Inside the app</p>
             <h2 className="ccx-big"><span data-in="mask" style={INLINE_BLOCK}><span className="ccx-serif">One Cece,</span> two screens</span></h2>
-            <p className="ccx-big-sub" data-in="up" style={delay(150)}>Cece runs in your browser today, on a phone or a computer. The screens below are examples. Native phone and desktop apps are on the plan.</p>
+            <p className="ccx-big-sub" data-in="up" style={delay(150)}>Preview the same workspace on your phone and computer. <Link href="/download">See phone options</Link> or <Link href="/app">open Cece in your browser</Link>.</p>
             <div className="ccx-stack">
               <article className="ccx-shot" style={{ "--i": 0 } as CSSProperties} data-in="scale">
                 <div className="ccx-shot-view">
@@ -736,9 +702,9 @@ export function CeCortexLandingPage() {
                 </div>
                 <dl className="ccx-shot-meta">
                   <div><dt>Surface</dt><dd className="ccx-surface">Phone view</dd></div>
-                  <div><dt>What it does</dt><dd>Talk to Cece hands-free. Say the wake phrase or tap her, then ask. Type instead when you can&apos;t talk.</dd></div>
+                  <div><dt>What it does</dt><dd>Type or tap the mic to talk. On supported devices, enable “Hey Cece” for hands-free use while the app is visible.</dd></div>
                   <div><dt>You can say</dt><dd>“Hey Cece”, then talk. Or tap the orb.</dd></div>
-                  <div><dt>Opens at</dt><dd>/app</dd></div>
+                  <div><dt>Phone</dt><dd><Link href="/download">Get the app</Link></dd></div>
                 </dl>
               </article>
               <article className="ccx-shot" style={{ "--i": 1 } as CSSProperties} data-in="scale">
@@ -753,7 +719,7 @@ export function CeCortexLandingPage() {
                   <div><dt>Surface</dt><dd className="ccx-surface">Desk view</dd></div>
                   <div><dt>What it does</dt><dd>Type to Cece when talking isn&apos;t practical. She answers from what your business told her, and says when she doesn&apos;t know.</dd></div>
                   <div><dt>Also works</dt><dd>By voice, the same as on a phone</dd></div>
-                  <div><dt>Opens at</dt><dd>/app</dd></div>
+                  <div><dt>Browser</dt><dd><Link href="/app">Open Cece</Link></dd></div>
                 </dl>
               </article>
               <article className="ccx-shot" style={{ "--i": 2 } as CSSProperties} data-in="scale">
@@ -781,9 +747,9 @@ export function CeCortexLandingPage() {
         </section>
 
         <section className="ccx-solid ccx-sec" style={NO_TOP_PADDING}>
-          <div className="ccx-wrap"><p className="ccx-tag" data-in="up">Product principles</p></div>
+          <div className="ccx-wrap"><h2 className="ccx-tag">What to ask Cece</h2></div>
           <div className="ccx-rules">
-            {PRINCIPLES.map((rule, i) => (
+            {EXAMPLES.map((rule, i) => (
               <div key={rule.lead} className="ccx-rule" data-in="left" style={delay(i * 90)}><h3>{rule.lead}<span>{rule.rest}</span></h3><p>{rule.body}</p></div>
             ))}
           </div>
@@ -819,7 +785,7 @@ export function CeCortexLandingPage() {
               <article className="ccx-name" data-in="up" style={delay(0)}><div className="ccx-face"><canvas className="ccx-m-look" data-mini="rest" data-accent="#2563EB" data-primary="#0F172A" /></div><h3>Her name</h3><small>Your choice</small><hr /><p>Keep the name Cece, or give her one that fits your business.</p></article>
               <article className="ccx-name" data-in="up" style={delay(110)}><div className="ccx-face"><canvas className="ccx-m-look" data-mini="rest" data-accent="#0D9488" data-primary="#111827" /></div><h3>What she knows</h3><small>What you tell her</small><hr /><p>Your services, prices and policies. She answers from that, and says when something is missing.</p></article>
               <article className="ccx-name" data-in="up" style={delay(220)}><div className="ccx-face"><div className="ccx-swatches"><span><i style={swatch("#184E3B", "#C89B3C")} />Green and gold</span><span><i style={swatch("#132A3A", "#0F766E")} />Navy and teal</span><span><i style={swatch("#222624", "#A37234")} />Ink and bronze</span><span><i style={swatch("#4A1D24", "#B45309")} />Wine and amber</span></div></div><h3>Your brand</h3><small>Four palettes, many voices</small><hr /><p>Pick a palette, then the voice she answers in. Your choice is saved for your workspace.</p></article>
-              <article className="ccx-name ccx-join" data-in="up" style={delay(330)}><h3>Make her yours?</h3><p>Sign up, tell her about your business, and pick her name, voice and colors.</p><Link className="ccx-pill" href="/login">Start free <ArrowIcon /></Link></article>
+              <article className="ccx-name ccx-join" data-in="up" style={delay(330)}><h3>Make her yours?</h3><p>Sign up, tell her about your business, and pick her name, voice and colors.</p><Link className="ccx-pill" href={SIGN_UP_PATH}>Start free <ArrowIcon /></Link></article>
             </div>
           </div>
         </section>
@@ -828,12 +794,19 @@ export function CeCortexLandingPage() {
           <div className="ccx-wrap">
             <p className="ccx-tag ccx-mid" data-in="up">Pay as you go</p>
             <h2 className="ccx-big"><span data-in="mask" style={INLINE_BLOCK}><span className="ccx-serif">Prepaid credits,</span> no subscription</span></h2>
-            <div className="ccx-plans">
-              {PLANS.map((plan, i) => (
-                <article key={plan.name} className="ccx-plan" data-in="up" style={delay(i * 120)}><h3>{plan.name}</h3><div className="ccx-price">{plan.price}<small> one-time</small></div><p>{plan.body}</p><a className="ccx-pill" href={`${MAIL}?subject=${plan.subject}`}>Request credits <ArrowIcon /></a></article>
+            <p className="ccx-big-sub">Start with {starterCredits} free credits. One credit covers ₱1 of usage. <a href="/pricing">See pricing details</a>.</p>
+            <ul className="ccx-prices">
+              {TOP_UPS.map((amount) => (
+                <li key={amount}>
+                  <a href={requestCredits(amount)}>
+                    <span>₱{amount.toLocaleString("en-PH")}</span>
+                    <span>{amount.toLocaleString("en-PH")} credits</span>
+                    <span><MailIcon /> Request by email</span>
+                  </a>
+                </li>
               ))}
-            </div>
-            <p className="ccx-fine" data-in="up">Every workspace starts with 25 free credits. One credit is one peso of usage. For now, email us to top up and we add the credits once paid.</p>
+            </ul>
+            <p className="ccx-fine">Interested? Email <a href={ACCESS_HREF}>{CONTACT}</a>.</p>
           </div>
         </section>
 
@@ -857,16 +830,17 @@ export function CeCortexLandingPage() {
           <div className="ccx-wrap">
             <div className="ccx-inner">
               <h2><span className="ccx-serif" data-in="mask" style={INLINE_BLOCK}>Try Cece on your business</span></h2>
-              <p data-in="up" style={delay(150)}>Sign up with email, a username or Google. Every workspace starts with 25 free credits. After that, top up by email and pay only for what you use.</p>
+              <p data-in="up" style={delay(150)}>Start with one client preference or a question your team answers every day.</p>
               <div className="ccx-row" data-in="up" style={delay(300)}>
-                <Link className="ccx-pill" href="/login">Start free <ArrowIcon /></Link>
+                <Link className="ccx-pill" href={SIGN_UP_PATH}>Start free <ArrowIcon /></Link>
                 <a className="ccx-pill" href={ACCESS_HREF}>Email to top up <ArrowIcon /></a>
               </div>
             </div>
           </div>
         </section>
+        <div className="ccx-solid"><div className="ccx-wrap">{directory}</div></div>
         <footer className="ccx-solid ccx-foot">
-          <div className="ccx-wrap"><span>CeCortex</span><span className="ccx-foot-links"><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><a href={MAIL}>danravekeh123@gmail.com</a></span></div>
+          <div className="ccx-wrap"><span>CeCortex</span><span className="ccx-foot-links"><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><a href={MAIL}>{CONTACT}</a></span></div>
           <span className="ccx-wordmark" aria-hidden="true" data-in="up">CECORTEX</span>
         </footer>
       </main>
@@ -893,10 +867,12 @@ export function CeCortexLandingPage() {
       <div className={menuOpen ? "ccx-menu ccx-open" : "ccx-menu"} id="ccx-menu" onClick={() => setMenuOpen(false)}>
         <nav aria-label="Menu">
           <a href="#how">How she works</a>
-          <a href="#about">About Cece</a>
-          <a href="#apps">The app</a>
+          <a href="#examples">Try an example</a>
+          <a href="/guides">Guides</a>
+          <a href="#apps">Inside the app</a>
+          <Link href="/download">Get the app</Link>
           <a href="#look">Her look</a>
-          <a href="#pricing">Pricing</a>
+          <a href="/pricing">Pricing</a>
           <a href={ACCESS_HREF}>Email us</a>
         </nav>
       </div>

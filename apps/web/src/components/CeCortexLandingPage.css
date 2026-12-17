@@ -16,15 +16,15 @@
 
 /* --line and --line-strong deliberately shadow the app tokens of the same name inside the page. */
 .ccx-page{
-  --black:#000; --coal:#0c0c0c; --band:#161616; --white:#fff; --grey:#9a9a9a;
+  --black:#060e12; --coal:#101d20; --band:#16282c; --white:#f4f6f1; --grey:#a6b6b7;
   --line:rgba(255,255,255,.16); --line-strong:rgba(255,255,255,.42);
   --iris:linear-gradient(100deg,#8ffcff,#4a6bff 45%,#8a3dff 75%,#e9dcff);
-  --sans:var(--landing-sans),system-ui,sans-serif; --serif:var(--landing-serif),Georgia,serif;
+  --sans:var(--font-sans),system-ui,sans-serif; --serif:var(--font-serif),Georgia,serif;
   --ease:cubic-bezier(.2,.7,.2,1);
   /* the hero and nav keep to a 1680px frame on very wide screens instead of hugging the far edges;
      the stage script uses the same width (FRAME) to place her beside the story and the closing band */
   --edge:max(clamp(24px,4vw,52px),calc((100% - 1680px) / 2));
-  background:var(--black);color:var(--white);font-family:var(--sans);font-size:16.5px;line-height:1.55;-webkit-font-smoothing:antialiased;overflow-x:clip;
+  isolation:isolate;background:var(--black);color:var(--white);font-family:var(--sans);font-size:16.5px;line-height:1.55;-webkit-font-smoothing:antialiased;overflow-x:clip;
 }
 /* :where() keeps these resets as weightless as the prototype's bare selectors, so any class below overrides them */
 :where(.ccx-page) *{margin:0;padding:0;box-sizing:border-box}
@@ -37,6 +37,8 @@
 .ccx-page :focus-visible{outline:2px solid #8ffcff;outline-offset:4px}
 .ccx-page ::selection{background:#fff;color:#000}
 .ccx-wrap{width:min(1240px,100% - 48px);margin-inline:auto}
+/* The floating menu sits above the headings of sections without top padding. */
+.ccx-page :is(#pricing,#look){scroll-margin-top:84px}
 .ccx-serif{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.01em}
 .ccx-ico{width:1em;height:1em;flex:none}
 
@@ -45,7 +47,7 @@
 
 /* entrances: hidden until scrolled into view, then played once */
 @media (prefers-reduced-motion:no-preference){
-  .ccx-page [data-in]:not(.ccx-in){opacity:0}
+  .ccx-page.ccx-animated [data-in]:not(.ccx-in){opacity:0}
   .ccx-page [data-in].ccx-in{animation:ccx-in-up 1s var(--ease) backwards;animation-delay:calc(var(--d,0) * 1ms)}
   .ccx-page [data-in="scale"].ccx-in{animation-name:ccx-in-scale;animation-duration:1.2s}
   .ccx-page [data-in="left"].ccx-in{animation-name:ccx-in-left}
@@ -71,7 +73,7 @@
 /* nav */
 .ccx-nav{position:absolute;top:0;left:0;right:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:26px var(--edge);font-size:14.5px;font-weight:500}
 .ccx-logo{display:inline-flex;align-items:center;gap:10px;font-size:23px;letter-spacing:.02em;text-decoration:none;font-weight:300}
-.ccx-logo-mark{width:30px;height:30px;flex:none;display:block}
+
 .ccx-logo b{font-weight:600}
 .ccx-logo sup{font-size:9px;margin-left:3px;vertical-align:10px}
 .ccx-nav-links{display:flex;align-items:center;gap:clamp(18px,3vw,46px)}
@@ -79,22 +81,60 @@
 .ccx-nav-links a:hover{color:var(--grey)}
 .ccx-nav-links .ccx-ico{font-size:20px}
 
-/* hero */
-.ccx-hero{position:relative;z-index:1;height:100vh;height:100svh;min-height:520px}
-/* sized by height as much as width, so she stays above the title on short laptop screens; capped for very large ones */
-.ccx-orb-slot{position:absolute;left:53%;top:42%;width:min(50vw,62vh,880px);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;cursor:pointer}
-.ccx-said{position:absolute;z-index:2;left:var(--edge);top:max(16vh,100px);width:min(24em,30vw);font-size:clamp(15px,.35vw + 10px,18px);line-height:1.6;color:#e9e9e9}
-.ccx-said p{min-height:6.4em}
-.ccx-said .ccx-caret{display:inline-block;width:2px;height:1em;background:#8ffcff;vertical-align:-2px;margin-left:2px;animation:ccx-blink 1s steps(2) infinite}
-@keyframes ccx-blink{50%{opacity:0}}
-.ccx-said footer{margin-top:18px;font-style:italic;font-weight:600;font-size:15.5px;line-height:1.5}
-.ccx-said footer small{display:block;font-weight:500;font-size:13px}
-.ccx-hero-title{position:absolute;z-index:2;left:var(--edge);bottom:clamp(32px,8vh,84px)}
-.ccx-hero h1{font-size:clamp(42px,min(5.7vw,9.5vh),100px);line-height:1.04;font-weight:300;font-style:italic;letter-spacing:-.025em;text-shadow:0 0 30px #000}
-.ccx-hero h1 span{display:block}
-.ccx-hero h1 .ccx-serif{font-size:1.08em;color:#dcdcdc}
-.ccx-hero h1 .ccx-fade{background:linear-gradient(90deg,#fff 45%,#8d8d8d);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.1em;text-shadow:none}
-.ccx-hero .ccx-pill{margin-top:30px}
+/* The fixed Cece canvas follows this slot into the scrolling story. */
+.ccx-nav,.ccx-hero-foot{width:min(1230px,89%);margin:auto;padding-inline:0}
+.ccx-nav{font-size:16px}
+.ccx-logo,.launch-logo{letter-spacing:-.045em}
+.ccx-logo img{width:44px;height:44px}
+.ccx-enter{display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:32px;padding:0 22px;min-height:44px;text-decoration:none}
+.ccx-enter:hover{background:var(--coal)}
+.ccx-hero{position:relative;min-height:max(100svh,560px);display:flex;align-items:center;justify-content:center;flex-direction:column;padding:90px 0 94px}
+.ccx-scene{display:grid;place-items:center;position:relative;width:100%;height:clamp(215px,39svh,520px)}
+.ccx-scene canvas{position:absolute;inset:-25% 0;width:100%;height:150%;z-index:-1;mask-image:linear-gradient(transparent,#000 17% 83%,transparent)}
+.ccx-orb-slot{width:clamp(160px,min(48vw,27svh),344px);aspect-ratio:1;border-radius:50%;cursor:pointer}
+.ccx-hero-title{position:relative;text-align:center;width:min(92%,780px)}
+.ccx-hero h1{font:400 clamp(68px,min(9vw,13svh),155px)/1 var(--serif);letter-spacing:-.035em}
+.ccx-hero em{color:#b8f4e3}
+.ccx-hero-title p{color:#c4d1d2;max-width:550px;margin:16px auto 0;font-size:clamp(18px,1.5vw,24px);line-height:1.42;text-wrap:balance}
+.ccx-hero-foot{position:absolute;bottom:20px;color:#a6b6b7;font-size:14px;display:flex;align-items:center;gap:20px}
+.ccx-hero-foot::before{content:"";height:1px;background:var(--line);flex:1}
+.ccx-hero-foot a,.ccx-motion{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
+.ccx-motion{order:-1}
+.ccx-hero-foot :is(button,a):hover,.ccx-start a:last-child:hover{color:#b8f4e3}
+@media(prefers-reduced-motion:reduce){.ccx-hero-foot .ccx-motion{display:none}}
+@media(max-width:720px){
+ .ccx-nav{font-size:14px;width:93%;padding:14px 0}
+ .ccx-nav .ccx-logo{font-size:18px;gap:5px}
+ .ccx-logo img{width:36px;height:36px}
+ .ccx-logo sup,.ccx-enter svg{display:none}
+ .ccx-nav-links{gap:14px}
+ .ccx-enter{border:0;padding:0}
+ .ccx-hero{padding:70px 0 75px}
+ .ccx-scene{height:min(35svh,365px)}
+ .ccx-hero h1{font-size:clamp(58px,17vw,88px)}
+ .ccx-hero-title p{font-size:17px;max-width:350px}
+ .ccx-hero-foot{font-size:13px;bottom:10px;gap:8px;width:92%}
+}
+@media(max-width:360px){
+ .ccx-nav .ccx-logo{font-size:15px}
+ .ccx-nav-links{gap:9px}
+ .ccx-hero-foot{font-size:12px}
+ .ccx-hero-title .ccx-start{gap:12px;font-size:14px;margin-top:14px}
+ .ccx-hero-title .ccx-pill{padding-inline:14px;height:46px}
+}
+@media(max-height:560px) and (orientation:landscape){
+ .ccx-hero{min-height:480px;padding:72px 0 60px}
+ .ccx-scene{height:146px}
+ .ccx-hero h1{font-size:55px}
+ .ccx-hero-title p{margin:6px auto;font-size:16px;max-width:460px}
+ .ccx-hero-title .ccx-start{margin-top:10px}
+ .ccx-hero-foot{bottom:4px}
+}
+.ccx-start{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:8px 22px;margin-top:26px}
+.ccx-start a:last-child{display:inline-flex;gap:8px;text-decoration:none;min-height:44px;align-items:center;text-underline-offset:4px;font-weight:500}
+.ccx-start .ccx-pill{background:#b8f4e3;color:#09201d;border:0;height:52px}
+.ccx-start .ccx-pill:hover{background:#dcfff6;color:#082723}
+@media(max-width:420px){.ccx-start{gap:6px 16px;font-size:15px}.ccx-start .ccx-pill{padding-inline:18px}}
 
 /* pinned story: the orb docks beside the text and changes state with each step */
 .ccx-story{position:relative;z-index:1;height:540vh}
@@ -265,14 +305,14 @@
 .ccx-look-menu button[aria-pressed="true"]{background:#fff;color:#000}
 
 /* pricing */
-.ccx-plans{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:clamp(40px,6vw,70px)}
-.ccx-plan{border-radius:20px;background:linear-gradient(#151515,#080808);border:1px solid #232323;padding:34px;display:flex;flex-direction:column;align-items:flex-start}
-.ccx-plan h3{font-size:17px;font-weight:500}
-.ccx-plan .ccx-price{font-size:clamp(50px,5.4vw,70px);font-weight:500;font-style:italic;letter-spacing:-.04em;line-height:1;margin:20px 0 26px}
-.ccx-plan .ccx-price small{font-size:17px;font-style:normal;font-weight:400;letter-spacing:0;color:var(--grey)}
-.ccx-plan p{font-size:15px;color:#d5d5d5;padding-top:20px;border-top:1px solid var(--line);width:100%;margin-bottom:34px}
-.ccx-plan p::before{content:"*";display:block;font-size:20px;line-height:1}
-.ccx-plan .ccx-pill{margin-top:auto}
+.ccx-prices{list-style:none;width:min(100%,780px);margin:clamp(32px,5vw,56px) auto 0;border-top:1px solid var(--line)}
+.ccx-prices a{display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:16px;padding:20px 12px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;text-decoration:none}
+.ccx-prices a:hover,.ccx-prices a:focus-visible{background:var(--coal)}
+.ccx-prices span:first-child{font-size:clamp(28px,4vw,44px);font-weight:500;letter-spacing:-.035em;line-height:1.1}
+.ccx-prices span:nth-child(2){color:#bdbdbd}
+.ccx-prices span:last-child{display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:500}
+.ccx-prices a:hover span:last-child,.ccx-prices a:focus-visible span:last-child{text-decoration:underline;text-underline-offset:4px}
+.ccx-prices .ccx-ico{font-size:20px}
 .ccx-fine{text-align:center;margin-top:24px;color:var(--grey);font-size:14.5px}
 
 /* voice marquee */
@@ -308,11 +348,16 @@
 .ccx-top-btn circle{fill:none;stroke:rgba(255,255,255,.25);stroke-width:1.5}
 .ccx-top-btn circle+circle{stroke:#fff;stroke-dasharray:144.5;stroke-dashoffset:calc(144.5 - 144.5 * var(--scroll,0))}
 .ccx-top-btn .ccx-ico{font-size:14px;transform:rotate(-45deg)}
-.ccx-menu{position:fixed;inset:0;z-index:39;background:rgba(0,0,0,.96);display:grid;place-items:center;opacity:0;visibility:hidden;transition:opacity .3s,visibility 0s .3s}
+.ccx-menu{position:fixed;inset:0;z-index:39;background:rgba(0,0,0,.96);display:grid;place-items:center;opacity:0;visibility:hidden;transition:opacity .3s,visibility 0s .3s;overflow-y:auto;overscroll-behavior:contain;padding:68px 0}
 .ccx-menu.ccx-open{opacity:1;visibility:visible;transition-delay:0s}
 .ccx-menu nav{display:grid;gap:6px;text-align:center}
-.ccx-menu a{font-family:var(--serif);font-style:italic;font-size:clamp(40px,7vw,78px);line-height:1.15;text-decoration:none;color:#9a9a9a}
+.ccx-menu a{font-family:var(--serif);font-style:italic;font-size:clamp(32px,min(7vw,10svh),78px);line-height:1.15;text-decoration:none;color:#9a9a9a}
 .ccx-menu a:hover{color:#fff}
+.ccx-page:not(.ccx-scrolled) .ccx-fab,.ccx-page:has(.ccx-menu.ccx-open) .ccx-fab:not(.ccx-menu-btn){visibility:hidden}
+.ccx-menu-btn[aria-expanded="true"] i{background:transparent}
+.ccx-menu-btn[aria-expanded="true"] i::before{top:0;transform:rotate(45deg)}
+.ccx-menu-btn[aria-expanded="true"] i::after{top:0;transform:rotate(-45deg)}
+.ccx-look-menu{max-height:calc(100svh - 160px);overflow-y:auto;overscroll-behavior:contain}
 
 @media (max-width:920px){
   .ccx-nav-links a:not(.ccx-keep){display:none}
@@ -327,41 +372,45 @@
   .ccx-rule p{width:auto;text-align:left}
   .ccx-names{grid-template-columns:1fr 1fr}
   .ccx-looks{grid-template-columns:repeat(4,1fr)}
-  .ccx-plans{grid-template-columns:1fr}
+  .ccx-nav-links a.ccx-keep{display:inline-flex;align-items:center;min-height:44px;white-space:nowrap}
 }
-/* portrait phones and tablets stack the hero; landscape phones keep the side-by-side layout below */
+
 @media (max-width:920px) and (max-aspect-ratio:3/2){
   .ccx-nav{padding-top:20px;padding-bottom:20px}
-  .ccx-hero{height:auto;min-height:100vh;min-height:100svh;padding:84px 24px 56px;display:flex;flex-direction:column}
-  .ccx-said,.ccx-hero-title{position:static;width:auto}
-  /* room for the longest brief at phone widths, so the orb below does not jump while she types */
-  .ccx-said p{min-height:5em}
-  .ccx-orb-slot{position:relative;left:auto;top:auto;transform:none;width:min(82vw,40vh,520px);margin:4px auto}
+
   .ccx-talk-band{align-items:flex-end;padding-bottom:110px}
   .ccx-talk-band .ccx-inner{max-width:none}
 }
-/* short landscape: quote top left, title bottom left, Cece to the right of both */
+
 @media (max-height:560px) and (min-aspect-ratio:3/2){
   .ccx-nav{padding-top:18px;padding-bottom:18px}
-  .ccx-hero{min-height:300px}
-  .ccx-said{top:72px;width:min(24em,40vw);font-size:14px;line-height:1.5}
-  .ccx-said p{min-height:4.5em}
-  .ccx-said footer{margin-top:8px}
-  .ccx-hero h1{font-size:clamp(30px,9.5vh,42px)}
-  .ccx-orb-slot{left:68%;top:46%;width:min(40vw,66vh)}
-  .ccx-hero .ccx-pill{margin-top:16px;height:44px}
 }
 @media (max-width:620px){
+  .ccx-look-btn,.ccx-top-btn{bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+  .ccx-look-menu{bottom:calc(74px + env(safe-area-inset-bottom,0px))}
+  .ccx-prices a{grid-template-columns:1fr auto;gap:4px 8px;padding:18px 0}
+  .ccx-prices span:nth-child(2){font-size:14px}
+  .ccx-prices span:last-child{grid-column:2;grid-row:1/3;font-size:14px}
   .ccx-names{grid-template-columns:1fr}
   .ccx-looks{grid-template-columns:1fr 1fr}
   .ccx-name .ccx-face{aspect-ratio:1/.62}.ccx-name .ccx-m-look{width:44%}
   .ccx-swatches{width:86%}
 }
+@media (max-width:400px){
+  .ccx-nav{padding-inline:16px;font-size:14px}
+  .ccx-nav-links{gap:12px}
+  .ccx-logo{font-size:18px;gap:6px}
+
+}
+/* Keep the opening action in view on short portrait phones, including a 320 × 568 screen. */
+@media (max-width:620px) and (max-height:760px) and (orientation:portrait){
+  .ccx-nav{padding-block:10px}
+}
 @media (prefers-reduced-motion:reduce){
-  .ccx-lane,.ccx-said .ccx-caret{animation:none !important}
+  .ccx-lane{animation:none !important}
   .ccx-lane{flex-wrap:wrap;width:auto;justify-content:center}
   .ccx-lane [aria-hidden]{display:none}
-  .ccx-panel{transition:none}
+  .ccx-page *,.ccx-page *::before,.ccx-page *::after{transition:none !important;animation:none !important}
 }
 
 .ccx-foot-links{display:inline-flex;gap:18px;flex-wrap:wrap}

@@ -7,5 +7,5 @@ import { latestAndroidRelease } from "../../../lib/androidRelease";
  */
 export async function GET(request: Request) {
   const release = await latestAndroidRelease();
-  return NextResponse.redirect(release ? release.apkUrl : new URL("/download?pending=1", request.url), 302);
+  return NextResponse.redirect(release ? release.apkUrl : new URL("/download", request.url), 302);
 }

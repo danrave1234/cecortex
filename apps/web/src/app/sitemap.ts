@@ -1,8 +1,7 @@
 import type { MetadataRoute } from "next";
-import { siteUrl } from "../lib/siteUrl";
+import { publicSlugs, publicUrl } from "../lib/publicSite";
 
 /** The public pages. */
 export default function sitemap(): MetadataRoute.Sitemap {
-  const base = siteUrl();
-  return ["", "/login", "/download", "/privacy", "/terms", "/data-deletion"].map((path) => ({ url: `${base}${path}` }));
+  return publicSlugs.map((slug) => ({ url: publicUrl(slug) }));
 }

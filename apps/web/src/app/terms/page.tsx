@@ -1,8 +1,8 @@
-import type { Metadata } from "next";
+import { publicMetadata } from "../../lib/publicSite";
 import Link from "next/link";
 import { LEGAL_CONTACT, LegalPage } from "../../components/legal/LegalPage";
 
-export const metadata: Metadata = { title: "Terms of service | CeCortex" };
+export const metadata = publicMetadata("terms");
 
 /** The rules for using CeCortex, written plainly. */
 export default function TermsPage() {
@@ -31,7 +31,11 @@ export default function TermsPage() {
       <h2>Using Cece well</h2>
       <ul>
         <li>Cece answers from what your business tells her. She can be wrong. Check anything important before you rely on it.</li>
-        <li>Drafts she writes are for you to review. She does not send messages for you.</li>
+        <li>
+          With Google connected, Cece can save drafts, send email and add calendar events at your request.
+          Review each action before you approve it. If you enable automatic actions, drafts can save immediately.
+          You have ten seconds to cancel an automatic send or calendar addition.
+        </li>
         <li>
           Do not use CeCortex for anything unlawful, to harass anyone, to collect other people&apos;s data without
           permission, or to try to break or overload the service.

@@ -5,7 +5,7 @@ import "./legal.css";
 
 /** Where people write about their data and these terms. Shown on every legal page. */
 export const LEGAL_CONTACT = "danravekeh123@gmail.com";
-export const LEGAL_UPDATED = "10 December 2026";
+export const LEGAL_UPDATED = "12 December 2026";
 
 /** The frame of the privacy, terms and data deletion pages: the site's wordmark and type. */
 export function LegalPage({ title, children }: { title: string; children: ReactNode }) {
@@ -25,6 +25,7 @@ export function LegalPage({ title, children }: { title: string; children: ReactN
         </nav>
       </header>
       <main className="legal-main">
+        <p className="auth-tag">Legal</p>
         <h1>{title}</h1>
         <p className="legal-updated">Last updated {LEGAL_UPDATED}</p>
         {children}

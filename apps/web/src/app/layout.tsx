@@ -8,6 +8,7 @@ import { siteUrl } from "../lib/siteUrl";
 // The same pairing as the homepage: Urbanist for text, Instrument Serif italic for what Cece says.
 const urbanist = Urbanist({
   subsets: ["latin"],
+  style: ["normal", "italic"],
   variable: "--font-sans",
   display: "swap",
 });
@@ -28,15 +29,9 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
-  openGraph: {
-    title: "Cece, your business voice assistant",
-    description: "A voice assistant that learns your business and answers from what you tell her.",
-    siteName: "CeCortex",
-    type: "website",
-  },
-  title: "Cece, your business voice assistant | CeCortex",
-  description:
-    "Cece is a personal AI assistant for any business. She learns what yours does, keeps working in the cloud, and brings important things to your attention.",
+  // Public pages opt in individually. Private pages never inherit a homepage canonical or preview.
+  title: "CeCortex",
+  robots: { index: false, follow: false },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
