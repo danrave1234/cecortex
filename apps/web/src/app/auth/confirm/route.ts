@@ -14,16 +14,19 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const tokenHash = url.searchParams.get("token_hash");
   const type = url.searchParams.get("type") as EmailOtpType | null;
-  const fallback = type === "recovery" ? "/login/reset" : "/app";
-  const next = safeNextPath(url.searchParams.get("next") ?? fallback);
+  const next = type === "recovery" ? "/login/reset" : safeNextPath(url.searchParams.get("next"));
 
-  const failed = () => NextResponse.redirect(new URL(`/login?error=link`, url.origin));
+  const failed = () => NextResponse.redirect(new URL(
+    type === "recovery" ? "/login?error=reset" : "/login?error=link",
+    url.origin,
+  ));
   if (!tokenHash || !type || !EMAIL_LINK_TYPES.includes(type)) return failed();
 
   const client = await createSessionClient();
   if (!client) return failed();
 
-  const { error } = await client.auth.verifyOtp({ type, token_hash: tokenHash });
+  const { error } = await client.auth.verifyOtp({ type, token_hash: tokenHash })
+    .catch(() => ({ error: { status: 503, code: "unavailable" } }));
   if (error) {
     console.error("[auth] email link failed", { type, status: error.status, code: error.code });
     return failed();

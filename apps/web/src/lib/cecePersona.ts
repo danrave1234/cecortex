@@ -27,7 +27,10 @@ export interface CecePromptParts {
 export function buildCecePrompt(
   context: CeceAppContextPayload,
   selectedFacts: readonly CeceMemoryFactLike[],
-  profile: Pick<CeceWorkspaceProfile, "userFullName" | "userRole" | "businessProfile" | "assistantPurpose"> = {},
+  profile: Pick<
+    CeceWorkspaceProfile,
+    "userFullName" | "userRole" | "businessProfile" | "assistantPurpose" | "standingInstructions" | "ownerDesks"
+  > = {},
   extras: CeceTurnExtras = {},
 ): CecePromptParts {
   return {
@@ -38,7 +41,8 @@ export function buildCecePrompt(
         viewMode: context.viewMode,
         orbState: context.orbState,
         activeLeadId: context.activeLeadId,
-        inquiries: context.leads,
+        // The web chat has no live inquiry feed yet. Its empty placeholder is not a checked inbox.
+        inquiries: context.leads.length ? context.leads : null,
       },
       selectedFacts,
       extras,

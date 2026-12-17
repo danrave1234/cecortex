@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readAutoActions, saveAutoActions } from "../../../../lib/autoActions";
+import { readAutoActions, saveAutoActions, type AutoActions } from "../../../../lib/autoActions";
 import { callerAndWorkspace, jsonBody } from "../../../../lib/connections/routes";
 
 export const runtime = "nodejs";
@@ -8,7 +8,12 @@ export const runtime = "nodejs";
 export async function GET(request: Request) {
   const who = await callerAndWorkspace(request, new URL(request.url).searchParams.get("tenantId"));
   if (!who.ok) return who.response;
-  return NextResponse.json({ autoActions: await readAutoActions(who.access.user.userId) });
+  try {
+    const autoActions = await readAutoActions(who.access.user.userId, true);
+    return NextResponse.json({ autoActions }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return NextResponse.json({ error: "settings_unavailable" }, { status: 503 });
+  }
 }
 
 export async function POST(request: Request) {
@@ -16,17 +21,26 @@ export async function POST(request: Request) {
   if (!body) return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   const who = await callerAndWorkspace(request, body.tenantId);
   if (!who.ok) return who.response;
+  const changes = body.autoActions;
+  const keys = ["sendEmail", "addEvent", "saveDraft"];
+  if (
+    !changes ||
+    typeof changes !== "object" ||
+    Array.isArray(changes) ||
+    !Object.keys(changes).length ||
+    Object.entries(changes).some(([key, value]) => !keys.includes(key) || typeof value !== "boolean")
+  ) {
+    return NextResponse.json({ error: "invalid_settings" }, { status: 400 });
+  }
+  const userId = who.access.user.userId;
   try {
-    const current = await readAutoActions(who.access.user.userId);
-    const patch = (typeof body.autoActions === "object" && body.autoActions !== null ? body.autoActions : {}) as Record<string, unknown>;
-    const next = {
-      sendEmail: typeof patch.sendEmail === "boolean" ? patch.sendEmail : current.sendEmail,
-      addEvent: typeof patch.addEvent === "boolean" ? patch.addEvent : current.addEvent,
-      saveDraft: typeof patch.saveDraft === "boolean" ? patch.saveDraft : current.saveDraft,
-    };
-    return NextResponse.json({ autoActions: await saveAutoActions(who.access.user.userId, next) });
-  } catch (error) {
-    console.error("[connections] settings", error instanceof Error ? error.message : error);
-    return NextResponse.json({ error: "settings_failed" }, { status: 500 });
+    // A full preset is a single profile update, even if a previous read failed.
+    const next =
+      Object.keys(changes).length === keys.length
+        ? (changes as AutoActions)
+        : { ...(await readAutoActions(userId, true)), ...changes };
+    return NextResponse.json({ autoActions: await saveAutoActions(userId, next) });
+  } catch {
+    return NextResponse.json({ error: "settings_failed" }, { status: 503 });
   }
 }

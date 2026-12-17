@@ -11,8 +11,6 @@
 const SOCKET_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 const MODEL_ID = "scribe_v2_realtime";
 const TARGET_RATE = 16000;
-/** A token unused this long is fetched again; ElevenLabs' tokens last 15 minutes. */
-const TOKEN_MAX_AGE_MS = 12 * 60_000;
 
 /**
  * Tells the screen that paid listening was refused (402: out of credits, 429: Credit saver or no
@@ -61,60 +59,34 @@ function toBase64(pcm: Int16Array): string {
   return btoa(binary);
 }
 
-interface CachedToken {
-  tenantId: string;
-  token: string;
-  at: number;
-}
-
-let spareToken: CachedToken | null = null;
-let spareRequest: Promise<void> | null = null;
-
-async function requestToken(tenantId: string): Promise<string | null> {
+/** A single-use token, and the language the workspace speaks in. */
+async function requestToken(
+  tenantId: string,
+  signal: AbortSignal,
+): Promise<{ token: string; languageCode: string } | null> {
   try {
     const res = await fetch("/api/cece/stream-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tenantId }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     });
+    if (signal.aborted) return null;
     if (!res.ok) {
       reportListeningRefused(res.status);
       return null;
     }
-    const data = (await res.json()) as { token?: unknown };
-    return typeof data.token === "string" && data.token ? data.token : null;
+    const data = (await res.json()) as { token?: unknown; languageCode?: unknown };
+    if (typeof data.token !== "string" || !data.token) return null;
+    const languageCode = typeof data.languageCode === "string" && /^[a-z]{2,3}$/.test(data.languageCode) ? data.languageCode : "en";
+    return { token: data.token, languageCode };
   } catch {
     return null;
   }
 }
 
-/** Fetches a token ahead of need, so opening the next stream waits on nothing. */
-export function prepareStreamingToken(tenantId: string): void {
-  if (!tenantId || spareRequest) return;
-  if (spareToken && spareToken.tenantId === tenantId && Date.now() - spareToken.at < TOKEN_MAX_AGE_MS) return;
-  spareRequest = requestToken(tenantId)
-    .then((token) => {
-      spareToken = token ? { tenantId, token, at: Date.now() } : null;
-    })
-    .finally(() => {
-      spareRequest = null;
-    });
-}
-
-async function takeToken(tenantId: string): Promise<string | null> {
-  const spare = spareToken;
-  spareToken = null;
-  const token =
-    spare && spare.tenantId === tenantId && Date.now() - spare.at < TOKEN_MAX_AGE_MS
-      ? spare.token
-      : await requestToken(tenantId);
-  // A token is used once: the next one is fetched now, while this utterance is spoken.
-  prepareStreamingToken(tenantId);
-  return token;
-}
-
 export class StreamingTranscriber {
+  private readonly tokenRequest = new AbortController();
   private socket: WebSocket | null = null;
   private pending: string[] = [];
   private failed = false;
@@ -136,16 +108,16 @@ export class StreamingTranscriber {
   }
 
   private async connect(): Promise<void> {
-    const token = await takeToken(this.tenantId);
-    if (!token || this.closed) {
+    const granted = await requestToken(this.tenantId, this.tokenRequest.signal);
+    if (!granted || this.closed) {
       this.fail();
       return;
     }
     const params = new URLSearchParams({
       model_id: MODEL_ID,
-      token,
+      token: granted.token,
       audio_format: "pcm_16000",
-      language_code: "en",
+      language_code: granted.languageCode,
       commit_strategy: "manual",
     });
     let socket: WebSocket;
@@ -157,10 +129,12 @@ export class StreamingTranscriber {
     }
     this.socket = socket;
     socket.onopen = () => {
+      if (this.closed) return;
       for (const message of this.pending) socket.send(message);
       this.pending = [];
     };
     socket.onmessage = (event) => {
+      if (this.closed) return;
       let message: { message_type?: string; text?: string; error?: string };
       try {
         message = JSON.parse(String(event.data)) as typeof message;
@@ -185,7 +159,7 @@ export class StreamingTranscriber {
 
   private send(message: string): void {
     if (this.failed || this.closed) return;
-    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(message);
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) this.socket.send(message);
     else this.pending.push(message);
   }
 
@@ -235,6 +209,9 @@ export class StreamingTranscriber {
     this.committed = null;
     if (!this.closed) {
       this.closed = true;
+      this.tokenRequest.abort();
+      this.pending = [];
+      this.onPartial = null;
       try {
         this.socket?.close();
       } catch {

@@ -47,11 +47,12 @@ export async function GET(request: Request) {
   const rules = creditRules();
   const month = toUtcBillingMonth();
   // Only usage since credits began is charged against them, so only that is shown.
-  const { data: quota } = await admin
+  const { data: quota, error: quotaError } = await admin
     .from("tenant_quotas")
     .select("credits_started_at")
     .eq("tenant_id", workspace.tenantId)
     .maybeSingle();
+  if (quotaError) return NextResponse.json({ error: "Credit history unavailable. Try again." }, { status: 500 });
   const since = typeof quota?.credits_started_at === "string" ? quota.credits_started_at : new Date(0).toISOString();
   const [usage, ledger, grants] = await Promise.all([
     readWorkspaceUsage(workspace.tenantId),
@@ -86,21 +87,22 @@ export async function GET(request: Request) {
     const kind = kindOf(row);
     const credits = creditsForCostMicros(Number(raw.estimated_cost_usd_micros) || 0, rules);
     if (raw.billing_month === month) byKind.set(kind, (byKind.get(kind) ?? 0) + credits);
-    if (recent.length < 40) {
+    if (recent.length < 1000) {
       recent.push({ at: String(raw.occurred_at), kind, label: KIND_LABEL[kind], detail: detailOf(kind, row), credits });
     }
   }
 
-  const round = (value: number) => Math.round(value * 100) / 100;
+
   return NextResponse.json(
     {
       balance: usage?.credits.balance ?? null,
       granted: usage?.credits.granted ?? null,
       unlimited: isAdminUser(access.user),
       thisMonth: [...byKind.entries()]
-        .map(([kind, credits]) => ({ kind, label: KIND_LABEL[kind], credits: round(credits) }))
+        .map(([kind, credits]) => ({ kind, label: KIND_LABEL[kind], credits }))
         .sort((a, b) => b.credits - a.credits),
-      recent: recent.map((item) => ({ ...item, credits: round(item.credits) })),
+      recent,
+      limited: recent.length >= 1000,
       topUps: (grants.data ?? []).map((g) => ({ at: String(g.created_at), credits: Number(g.credits), reason: String(g.reason ?? "") })),
     },
     { headers: { "Cache-Control": "no-store" } },

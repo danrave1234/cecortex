@@ -1,17 +1,28 @@
-import { clampText, redactSensitive, TURN_LIMITS } from "@cecortex/domain";
+import { clampText, prepareFactForStorage, TURN_LIMITS } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import {
   authorizeCeceRequest,
+  type CeceWorkspaceIdentity,
   resolveWorkspace,
   unknownWorkspaceResponse,
 } from "../../../../lib/ceceAccess";
 import {
   forgetClientFact,
-  listClientMemories,
+  clientMemoryPage,
   rememberClientFact,
 } from "../../../../lib/ceceClientMemory";
 
 export const runtime = "nodejs";
+
+const denied = () => NextResponse.json({ error: "You don’t have permission to do that in client memory." }, { status: 403 });
+
+async function page(workspace: CeceWorkspaceIdentity, offset = 0, subject = "") {
+  if (workspace.memoryAccess !== "manage" && workspace.memoryAccess !== "read") return denied();
+  const result = await clientMemoryPage(workspace.tenantId, offset, subject);
+  return NextResponse.json({ ...result, canManage: workspace.memoryAccess === "manage" }, {
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
 
 export async function GET(request: Request) {
   const access = await authorizeCeceRequest(request, "memory");
@@ -20,15 +31,14 @@ export async function GET(request: Request) {
   const workspace = await resolveWorkspace(new URL(request.url).searchParams.get("tenantId"), access);
   if (!workspace) return unknownWorkspaceResponse();
 
-  const facts = await listClientMemories(workspace.tenantId);
-  return NextResponse.json({ facts });
+  return page(workspace);
 }
 
 export async function POST(request: Request) {
   const access = await authorizeCeceRequest(request, "memory");
   if (!access.ok) return access.response;
 
-  let body: { tenantId?: unknown; clientName?: unknown; fact?: unknown; category?: unknown };
+  let body: Record<string, unknown>;
   try {
     body = ((await request.json()) ?? {}) as typeof body;
   } catch {
@@ -38,11 +48,20 @@ export async function POST(request: Request) {
   const workspace = await resolveWorkspace(body.tenantId, access);
   if (!workspace) return unknownWorkspaceResponse();
 
-  // A note typed by hand gets the same censoring as one heard by voice, so no card number or password is stored.
-  const fact = redactSensitive(clampText(body.fact, TURN_LIMITS.factChars)).redacted;
-  if (!fact) {
+  // Keep client names out of URLs and access logs.
+  if (body.action === "search") {
+    const offset = body.offset ?? 0;
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset > 2_147_483_647) {
+      return NextResponse.json({ error: "Invalid page offset." }, { status: 400 });
+    }
+    return page(workspace, offset, clampText(body.subject, TURN_LIMITS.nameChars));
+  }
+  if (body.action !== undefined) return NextResponse.json({ error: "Unknown action." }, { status: 400 });
+  if (workspace.memoryAccess !== "manage") return denied();
+  const fact = clampText(body.fact, TURN_LIMITS.factChars);
+  if (!prepareFactForStorage({ fact })) {
     return NextResponse.json(
-      { error: "Memory detail cannot be empty." },
+      { error: "Add a detail without sensitive information." },
       { status: 400 },
     );
   }
@@ -53,8 +72,7 @@ export async function POST(request: Request) {
     fact,
     category: typeof body.category === "string" ? body.category : null,
   });
-  const facts = await listClientMemories(workspace.tenantId);
-  return NextResponse.json({ fact: saved, facts });
+  return NextResponse.json({ fact: saved });
 }
 
 export async function DELETE(request: Request) {
@@ -77,6 +95,7 @@ export async function DELETE(request: Request) {
 
   const workspace = await resolveWorkspace(tenantId, access);
   if (!workspace) return unknownWorkspaceResponse();
+  if (workspace.memoryAccess !== "manage") return denied();
   if (!id) {
     return NextResponse.json(
       { error: "Missing memory id to remove." },
@@ -86,6 +105,5 @@ export async function DELETE(request: Request) {
 
   // The id is looked up inside this workspace's facts only, so another workspace's id removes nothing.
   const removed = await forgetClientFact({ tenantId: workspace.tenantId, id });
-  const facts = await listClientMemories(workspace.tenantId);
-  return NextResponse.json({ removed, facts });
+  return NextResponse.json({ removed });
 }

@@ -51,7 +51,7 @@ async function synthesizeElevenLabs(
     },
   );
   if (!res.ok) {
-    console.error("[elevenlabs] speech refused", { status: res.status, detail: (await res.text()).slice(0, 300) });
+    console.error("[elevenlabs] speech refused", { status: res.status });
     return null;
   }
   const arr = new Uint8Array(await res.arrayBuffer());
@@ -79,7 +79,6 @@ export interface LabResult {
  */
 export async function synthesizeForLab(provider: LabProvider, text: string, voice: string): Promise<LabResult> {
   const cfg = getCeceServerConfig();
-  const line = prepareForSpeech(text).slice(0, 600);
   const plain = prepareForSpeech(text, { respell: { Cece: "See-see" } }).slice(0, 600);
   const started = performance.now();
   let clip: Omit<SynthesizedClip, "cacheHit"> | null = null;

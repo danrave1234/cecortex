@@ -99,7 +99,8 @@ export async function probeVoicebox(voiceboxUrl: string): Promise<{
 
 /** The Edge voice to speak with: a full Edge voice name as given, otherwise Ava. */
 export function mapToEdgeNeuralVoice(voice: string): string {
-  return /^[a-z]{2}-[A-Z]{2}-[A-Za-z]+Neural$/.test(voice.trim()) ? voice.trim() : EDGE_DEFAULT_VOICE;
+  // Filipino voices have a three-letter language code ("fil-PH-BlessicaNeural").
+  return /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z]+Neural$/.test(voice.trim()) ? voice.trim() : EDGE_DEFAULT_VOICE;
 }
 
 export interface ElevenLabsVoice {
@@ -124,7 +125,7 @@ export async function listElevenLabsVoices(apiKey: string): Promise<ElevenLabsVo
     });
     if (!res.ok) {
       // ElevenLabs explains a refusal in the body (for example a plan that blocks server use).
-      console.error("[elevenlabs] voice list refused", { status: res.status, detail: (await res.text()).slice(0, 300) });
+      console.error("[elevenlabs] voice list refused", { status: res.status });
       return [];
     }
     const json = (await res.json()) as { voices?: Array<{ voice_id?: string; name?: string; labels?: Record<string, string> }> };
@@ -137,8 +138,8 @@ export async function listElevenLabsVoices(apiKey: string): Promise<ElevenLabsVo
       }));
     voiceListCache.__ceceElevenVoices = { at: Date.now(), voices };
     return voices;
-  } catch (error) {
-    console.error("[elevenlabs] voice list failed", error instanceof Error ? error.message : error);
+  } catch {
+    console.error("[elevenlabs] voice list failed");
     return [];
   }
 }

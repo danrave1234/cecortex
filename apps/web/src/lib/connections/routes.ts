@@ -53,24 +53,6 @@ export async function jsonBody(request: Request): Promise<Record<string, unknown
   }
 }
 
-/** The answer for a Google call that failed, without leaking Google's own error text. */
-export function googleFailure(error: unknown): NextResponse {
-  const reason = (error as { reason?: unknown })?.reason;
-  if (reason === "not_connected" || reason === "expired" || reason === "not_configured") {
-    return NextResponse.json({ error: `google_${reason}` }, { status: 409 });
-  }
-  console.error("[connections] google call failed", error instanceof Error ? error.message.slice(0, 300) : error);
-  return NextResponse.json({ error: "google_failed" }, { status: 502 });
-}
-
-/** A date ("2026-12-12") or a date-time with a zone offset, as the calendar accepts. */
-export function isCalendarTime(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    (/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-      (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/.test(value) && !Number.isNaN(Date.parse(value))))
-  );
-}
 
 export function isTimeZone(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 64) return false;
@@ -82,4 +64,3 @@ export function isTimeZone(value: unknown): value is string {
   }
 }
 
-export const EMAIL_ADDRESS = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/;

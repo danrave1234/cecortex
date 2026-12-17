@@ -22,6 +22,11 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
+      // Include redirects and callbacks that may never render an HTML head.
+      ...["app", "account", "admin", "api", "auth", "login"].map((prefix) => ({
+        source: `/${prefix}/:path*`,
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      })),
       {
         source: "/:path*",
         headers: [

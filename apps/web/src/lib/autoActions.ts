@@ -24,22 +24,32 @@ export function normalizeAutoActions(raw: unknown): AutoActions {
   };
 }
 
-export async function readAutoActions(userId: string): Promise<AutoActions> {
-  const client = createAdminClient();
-  if (!client) return NO_AUTO_ACTIONS;
-  const { data, error } = await client.from("profiles").select("auto_actions").eq("id", userId).maybeSingle();
-  // Fails closed: if the choice cannot be read, she asks.
-  if (error) return NO_AUTO_ACTIONS;
-  return normalizeAutoActions(data?.auto_actions);
+export async function readAutoActions(userId: string, strict = false): Promise<AutoActions> {
+  try {
+    const client = createAdminClient();
+    if (!client) throw new Error("Settings unavailable");
+    const { data, error } = await client.from("profiles").select("auto_actions").eq("id", userId).maybeSingle();
+    if (error || !data) throw new Error("Settings unavailable");
+    return normalizeAutoActions(data.auto_actions);
+  } catch {
+    // Chat must ask on failure. Settings must not display that fallback as a saved choice.
+    if (strict) throw new Error("Settings unavailable");
+    return NO_AUTO_ACTIONS;
+  }
 }
 
 export async function saveAutoActions(userId: string, next: AutoActions): Promise<AutoActions> {
   const client = createAdminClient();
   if (!client) throw new Error("SUPABASE_SERVICE_ROLE_KEY is needed to save settings.");
   const clean = normalizeAutoActions(next);
-  const { error } = await client.from("profiles").update({ auto_actions: clean }).eq("id", userId);
-  if (error) throw new Error("Could not save the setting.");
-  return clean;
+  const { data, error } = await client
+    .from("profiles")
+    .update({ auto_actions: clean })
+    .eq("id", userId)
+    .select("auto_actions")
+    .single();
+  if (error || !data?.auto_actions) throw new Error("Could not save the setting.");
+  return normalizeAutoActions(data.auto_actions);
 }
 
 /**
@@ -49,6 +59,13 @@ export async function saveAutoActions(userId: string, next: AutoActions): Promis
  */
 export function isTrustedRecipient(address: string, trustedText: readonly string[]): boolean {
   const needle = address.trim().toLowerCase();
-  if (!needle) return false;
-  return trustedText.some((text) => text.toLowerCase().includes(needle));
+  // Only whole addresses count. A suffix of another mailbox or a prefix
+  // of a longer domain must never qualify for automatic sending.
+  if (!needle.includes("@")) return false;
+  return trustedText.some((text) =>
+    text
+      .toLowerCase()
+      .split(/[\s,;<>()"\[\]]+/u)
+      .some((word) => word.replace(/[.!?]+$/, "") === needle),
+  );
 }

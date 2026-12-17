@@ -2,7 +2,9 @@ import { SupabaseFoundationRepository } from "@cecortex/db";
 import {
   CreateTenantInputSchema,
   isTenantSlug,
+  resolveEffectivePermissions,
   slugFromBusinessName,
+  TenantRoleSchema,
   type TenantType,
 } from "@cecortex/domain";
 import { snapshotWorkspace, type WorkspaceSnapshot } from "./loadWorkspaces";
@@ -17,12 +19,6 @@ import { saveWorkspaceSettings } from "./workspaceSettings";
  * rule here is fixed: every read starts from the user's own active memberships, and a tenant
  * is never looked up by a value the browser sent without that membership being matched first.
  */
-
-/**
- * How many workspaces one account may create. Every new workspace starts on the free trial with
- * its own daily allowance, so a second one would double what one sign-up can spend.
- */
-export const MAX_WORKSPACES_PER_USER = 1;
 
 export class WorkspaceSetupError extends Error {}
 
@@ -55,6 +51,7 @@ export interface MemberWorkspace {
   assistantName: string;
   /** The user's role in it: owner, admin, manager, agent or viewer. */
   role: string;
+  memoryAccess: "none" | "read" | "manage";
 }
 
 /**
@@ -68,7 +65,7 @@ export async function findMemberWorkspace(userId: string, requested: unknown): P
 
   const { data, error } = await client
     .from("tenant_memberships")
-    .select("role, tenants(id, slug, name, status, tenant_assistant_settings(assistant_name))")
+    .select("role, granted_permissions, revoked_permissions, tenants(id, slug, name, status, tenant_assistant_settings(assistant_name))")
     .eq("user_id", userId)
     .eq("status", "active");
   if (error) throw new Error("Could not read workspace memberships.");
@@ -89,6 +86,9 @@ export async function findMemberWorkspace(userId: string, requested: unknown): P
       | undefined;
     if (!tenant || tenant.status !== "active") continue;
     if (tenant.id !== requested && tenant.slug !== requested) continue;
+    const role = TenantRoleSchema.safeParse(row.role);
+    if (!role.success) return null;
+    const permissions = resolveEffectivePermissions(role.data, row.granted_permissions ?? [], row.revoked_permissions ?? []);
     const settings = Array.isArray(tenant.tenant_assistant_settings)
       ? tenant.tenant_assistant_settings[0]
       : tenant.tenant_assistant_settings;
@@ -97,7 +97,8 @@ export async function findMemberWorkspace(userId: string, requested: unknown): P
       slug: tenant.slug,
       name: tenant.name,
       assistantName: settings?.assistant_name?.trim() || "Cece",
-      role: String(row.role ?? ""),
+      role: role.data,
+      memoryAccess: !permissions.includes("memory:read") ? "none" : permissions.includes("memory:manage") ? "manage" : "read",
     };
   }
   return null;
@@ -118,15 +119,6 @@ export async function createUserWorkspace(
   const repository = requireRepository();
   await repository.ensureProfile({ id: user.userId, email: user.email, fullName: user.fullName });
 
-  const existing = await repository.listUserTenants(user.userId);
-  if (existing.length >= MAX_WORKSPACES_PER_USER) {
-    throw new WorkspaceSetupError(
-      MAX_WORKSPACES_PER_USER === 1
-        ? "Your account already has a workspace."
-        : `An account can have up to ${MAX_WORKSPACES_PER_USER} workspaces.`,
-    );
-  }
-
   const parsed = CreateTenantInputSchema.safeParse({
     name: input.name,
     slug: slugFromBusinessName(input.name, crypto.randomUUID().slice(0, 6)),
@@ -138,11 +130,13 @@ export async function createUserWorkspace(
   if (!parsed.success) {
     throw new WorkspaceSetupError("Enter a business name of up to 120 characters and an assistant name of up to 60.");
   }
-  const created = await repository.createTenantWorkspace(user.userId, parsed.data);
+  // The database checks membership under a profile lock and grants starter credits once.
+  const tenantId = await repository.createFirstWorkspace(user.userId, parsed.data);
+  if (!tenantId) throw new WorkspaceSetupError("Your account already has a workspace.");
   const businessProfile = input.businessProfile?.trim() ?? "";
   const assistantPurpose = input.assistantPurpose?.trim() ?? "";
   if (businessProfile || assistantPurpose) {
-    await saveWorkspaceSettings(created.tenant.id, user.userId, { businessProfile, assistantPurpose });
+    await saveWorkspaceSettings(tenantId, user.userId, { businessProfile, assistantPurpose });
   }
-  return created.tenant.id;
+  return tenantId;
 }

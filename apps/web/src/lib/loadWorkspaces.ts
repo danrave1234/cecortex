@@ -1,65 +1,42 @@
-import {
-  type FoundationRepository,
-  type TenantMemberWithProfile,
-} from "@cecortex/db";
+import type { FoundationRepository } from "@cecortex/db";
 import type {
-  AuditLogEntry,
-  CloudEvent,
-  MonthlyUsageRollup,
   Tenant,
-  TenantAiRoutingSettings,
   TenantAssistantSettings,
   TenantBranding,
-  TenantIntegration,
-  TenantQuota,
   UserDeliveryPreferences,
 } from "@cecortex/domain";
 
+/** This entire object is serialized to the browser for every role, including viewers. */
 export interface WorkspaceSnapshot {
-  tenant: Tenant;
-  branding: TenantBranding;
-  assistant: TenantAssistantSettings;
-  members: TenantMemberWithProfile[];
-  preferences: UserDeliveryPreferences;
-  quota: TenantQuota;
-  monthlyUsage: MonthlyUsageRollup;
-  auditLogs: AuditLogEntry[];
-  integrations: TenantIntegration[];
-  cloudEvents: CloudEvent[];
-  aiRouting: TenantAiRoutingSettings;
+  tenant: Pick<Tenant, "id" | "slug" | "name">;
+  branding: Pick<TenantBranding, "primaryColor" | "accentColor">;
+  assistant: Pick<TenantAssistantSettings, "assistantName">;
+  preferences: Pick<
+    UserDeliveryPreferences,
+    "proactiveCallsEnabled" | "quietHoursEnabled" | "quietHoursStart" | "quietHoursEnd" | "callMinUrgency"
+  >;
 }
 
-/**
- * Everything the console shows for one workspace, read through a repository as one member of it.
- * Null when that user has no overview of the tenant.
- */
+/** The service role bypasses RLS. Only copy the fields the console needs, including in nested objects. */
 export async function snapshotWorkspace(
-  repository: FoundationRepository,
+  repository: Pick<FoundationRepository, "getTenantOverview" | "getUserDeliveryPreferences">,
   tenantId: string,
   viewerUserId: string,
 ): Promise<WorkspaceSnapshot | null> {
   const overview = await repository.getTenantOverview(tenantId, viewerUserId);
-  if (!overview) return null;
-  const [members, preferences, auditLogs, integrations, cloudEvents, aiRouting] =
-    await Promise.all([
-      repository.listTenantMembers(tenantId),
-      repository.getUserDeliveryPreferences(tenantId, viewerUserId),
-      repository.listAuditLogs(tenantId, 20),
-      repository.listIntegrations(tenantId),
-      repository.listCloudEvents(tenantId, 20),
-      repository.getAiRoutingSettings(tenantId),
-    ]);
+  if (!overview || overview.tenant.status !== "active") return null;
+  const { tenant, branding, assistant } = overview;
+  const preferences = await repository.getUserDeliveryPreferences(tenantId, viewerUserId);
   return {
-    tenant: overview.tenant,
-    branding: overview.branding,
-    assistant: overview.assistant,
-    members,
-    preferences,
-    quota: overview.quota,
-    monthlyUsage: overview.monthlyUsage,
-    auditLogs,
-    integrations,
-    cloudEvents,
-    aiRouting,
+    tenant: { id: tenant.id, slug: tenant.slug, name: tenant.name },
+    branding: { primaryColor: branding.primaryColor, accentColor: branding.accentColor },
+    assistant: { assistantName: assistant.assistantName },
+    preferences: {
+      proactiveCallsEnabled: preferences.proactiveCallsEnabled,
+      quietHoursEnabled: preferences.quietHoursEnabled,
+      quietHoursStart: preferences.quietHoursStart,
+      quietHoursEnd: preferences.quietHoursEnd,
+      callMinUrgency: preferences.callMinUrgency,
+    },
   };
 }

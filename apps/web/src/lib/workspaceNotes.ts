@@ -1,4 +1,4 @@
-import { clampText, redactSensitive } from "@cecortex/domain";
+import { clampText, isUuid, redactSensitive } from "@cecortex/domain";
 import { createAdminClient } from "./supabase/server";
 
 /** A note the user keeps in the app: written by Cece when asked, or typed by the user. */
@@ -14,11 +14,11 @@ export interface WorkspaceNote {
 /** Matching the database's checks. */
 export const NOTE_LIMITS = { titleChars: 120, bodyChars: 4000, perWorkspace: 500 } as const;
 
-const WORKSPACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function notesClient(tenantId: string) {
+export const SPEND_RECORD = "__cece_private_spend_v1__";
+export const LEAD_RECORD = "__cece_private_lead_v1__";
+export function notesClient(tenantId: string) {
   // Anything but a checked workspace id is refused, so one workspace can never read another's notes.
-  if (!WORKSPACE_ID.test(tenantId)) throw new Error("Notes were requested without a valid workspace.");
+  if (!isUuid(tenantId)) throw new Error("Notes were requested without a valid workspace.");
   const admin = createAdminClient();
   if (!admin) throw new Error("SUPABASE_SERVICE_ROLE_KEY is needed to keep a workspace's notes.");
   return admin;
@@ -50,7 +50,7 @@ export function cleanNote(title: unknown, body: unknown): { title: string; body:
   let cleanTitle = redactSensitive(clampText(title, NOTE_LIMITS.titleChars)).redacted.trim();
   // A note asked for without a title is named after its first words.
   if (!cleanTitle && cleanBody) cleanTitle = clampText(cleanBody.split(/\n/)[0], 60).trim();
-  if (!cleanTitle) return null;
+  if (!cleanTitle || cleanTitle === LEAD_RECORD || cleanTitle === SPEND_RECORD) return null;
   return { title: cleanTitle, body: cleanBody };
 }
 
@@ -62,6 +62,8 @@ export async function listNotes(tenantId: string, limit = 100): Promise<Workspac
     .from("workspace_notes")
     .select(COLUMNS)
     .eq("tenant_id", tenantId)
+    .neq("title", LEAD_RECORD)
+    .neq("title", SPEND_RECORD)
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw new Error(`Could not read notes: ${error.message}`);
@@ -81,6 +83,8 @@ export async function createNote(input: {
   const { count } = await client
     .from("workspace_notes")
     .select("id", { count: "exact", head: true })
+    .neq("title", LEAD_RECORD)
+    .neq("title", SPEND_RECORD)
     .eq("tenant_id", input.tenantId);
   if ((count ?? 0) >= NOTE_LIMITS.perWorkspace) throw new Error("notes_full");
   const { data, error } = await client
@@ -99,6 +103,8 @@ export async function updateNote(tenantId: string, id: string, title: unknown, b
     .from("workspace_notes")
     .update({ title: note.title, body: note.body })
     .eq("tenant_id", tenantId)
+    .neq("title", LEAD_RECORD)
+    .neq("title", SPEND_RECORD)
     .eq("id", id)
     .select(COLUMNS)
     .maybeSingle();
@@ -111,6 +117,8 @@ export async function deleteNote(tenantId: string, id: string): Promise<boolean>
     .from("workspace_notes")
     .delete()
     .eq("tenant_id", tenantId)
+    .neq("title", LEAD_RECORD)
+    .neq("title", SPEND_RECORD)
     .eq("id", id)
     .select("id");
   if (error) throw new Error(`Could not delete the note: ${error.message}`);

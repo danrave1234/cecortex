@@ -2,6 +2,7 @@ import {
   estimateClipSeconds,
   isUnintelligibleSpeech,
   SERVER_LISTENING_USD_MICROS_PER_SECOND,
+  speechLanguageProfile,
 } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import { loadAssistantAllowance, recordUsageAfterResponse, trialEndedResponse } from "../../../../lib/assistantUsage";
@@ -14,15 +15,10 @@ import {
   analyzeWav16Pcm,
   isWhisperSilenceHallucination,
 } from "../../../../lib/speechSilenceGuard";
+import { readWorkspaceSettings } from "../../../../lib/workspaceSettings";
 import { normalizeCeceTranscript } from "../../../../lib/wakeWord";
 
 export const runtime = "nodejs";
-
-// Cece is spoken to in English. Without a fixed language a recogniser guesses from the sound alone,
-// and fast or clipped English is sometimes guessed as another language and written in its script.
-const SPEECH_LANGUAGE = "en";
-// A short hint of words it should expect, so the wake phrase is spelled the way the app matches it.
-const SPEECH_HINT = "Hey Cece. Cece, what's waiting? Approve, hold, remember.";
 
 function transcriptionResponse(rawText: string, provider: string) {
   const normalized = normalizeCeceTranscript(rawText);
@@ -80,8 +76,13 @@ export async function POST(request: Request) {
   // with Credit saver on, only the free local engine below may be used.
   const requestedWorkspace = formData.get("tenantId");
   const workspace = typeof requestedWorkspace === "string" ? await resolveWorkspace(requestedWorkspace, access) : null;
-  const allowance = await loadAssistantAllowance(workspace, access);
+  // The workspace's language decides what the transcriber is told; English without one.
+  const [allowance, settings] = await Promise.all([
+    loadAssistantAllowance(workspace, access),
+    workspace ? readWorkspaceSettings(workspace.tenantId) : null,
+  ]);
   if (allowance.locked) return trialEndedResponse();
+  const speech = speechLanguageProfile(settings?.speechLanguage);
   const secondsLeft = allowance.serverListeningSecondsLeft;
   const paidAllowed = allowance.serverListening && (secondsLeft === null || clipSeconds <= secondsLeft);
 
@@ -91,8 +92,9 @@ export async function POST(request: Request) {
       const oaiForm = new FormData();
       oaiForm.append("file", file, filename);
       oaiForm.append("model", model);
-      oaiForm.append("language", SPEECH_LANGUAGE);
-      oaiForm.append("prompt", SPEECH_HINT);
+      if (speech.transcriptionLanguage) oaiForm.append("language", speech.transcriptionLanguage);
+      // Words to expect, so the wake phrase is spelled the way the app matches it.
+      oaiForm.append("prompt", speech.transcriptionPrompt);
 
       const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
         method: "POST",
@@ -136,7 +138,7 @@ export async function POST(request: Request) {
       const vbForm = new FormData();
       vbForm.append("file", file, filename);
       vbForm.append("model", "whisper-1");
-      vbForm.append("language", SPEECH_LANGUAGE);
+      if (speech.transcriptionLanguage) vbForm.append("language", speech.transcriptionLanguage);
       const res = await fetch(`${cfg.voiceboxUrl}/v1/audio/transcriptions`, {
         method: "POST",
         body: vbForm,

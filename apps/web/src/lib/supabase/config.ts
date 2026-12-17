@@ -41,10 +41,14 @@ export function enabledAuthProviders(): AuthProvider[] {
     .map((item) => item.trim().toLowerCase())
     .filter(isAuthProvider);
   const unique = [...new Set(listed)];
-  return unique.length > 0 ? unique : ["google"];
+  return unique;
 }
 
 /** Where to send someone after sign-in: a path inside this app, or the app itself. */
 export function safeNextPath(value: unknown, fallback = "/app"): string {
-  return safeInternalPath(value, fallback);
+  const path = safeInternalPath(value, fallback);
+  const pathname = new URL(path, "https://local.invalid").pathname;
+  // A signed-in visitor is redirected out of /login. Sending them straight back loops.
+  if (pathname === "/login" || pathname === "/login/" || pathname.startsWith("/auth/")) return fallback;
+  return path;
 }

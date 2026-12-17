@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { facebookSetupMissing, facebookStatus } from "../../../lib/connections/facebook";
+import { facebookMessengerSetupMissing, facebookSetupMissing, facebookStatus } from "../../../lib/connections/facebook";
 import { googleSetupMissing, googleStatus } from "../../../lib/connections/google";
 import { callerAndWorkspace } from "../../../lib/connections/routes";
 
@@ -20,7 +20,10 @@ export async function GET(request: Request) {
     ]);
     return NextResponse.json({
       google: { available: googleMissing.length === 0, missing: googleMissing, status: google },
-      facebook: { available: facebookMissing.length === 0, missing: facebookMissing, status: facebook },
+      facebook: {
+        available: facebookMissing.length === 0, missing: facebookMissing, status: facebook,
+        messengerEnabled: facebookMessengerSetupMissing().length === 0,
+      },
     });
   } catch (error) {
     console.error("[connections]", error instanceof Error ? error.message : error);

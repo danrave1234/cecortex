@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { completeFacebookConnection, facebookConfig } from "../../../../../lib/connections/facebook";
+import { completeFacebookConnection, facebookConfig, facebookMessengerSetupMissing } from "../../../../../lib/connections/facebook";
 import { handBackToApp } from "../../../../../lib/connections/appReturn";
 import { cookieValue, FACEBOOK_COOKIE, facebookRedirectUri } from "../../../../../lib/connections/routes";
 import { getSessionUser } from "../../../../../lib/session";
@@ -10,6 +10,7 @@ export const runtime = "nodejs";
 
 function back(request: Request, outcome: string): NextResponse {
   const response = NextResponse.redirect(new URL(`/app?connection=${encodeURIComponent(outcome)}`, request.url));
+  response.headers.set("Cache-Control", "no-store");
   response.cookies.set(FACEBOOK_COOKIE, "", { path: "/api/connections/facebook", maxAge: 0 });
   return response;
 }
@@ -25,10 +26,10 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   if (url.searchParams.get("error")) return back(request, "facebook_declined");
 
-  let saved: { s?: unknown; t?: unknown } = {};
+  let saved: { s?: unknown; t?: unknown; u?: unknown; messenger?: unknown } = {};
   try {
     const raw = cookieValue(request, FACEBOOK_COOKIE);
-    saved = raw ? (JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as typeof saved) : {};
+    saved = raw ? (JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) ?? {}) : {};
   } catch {
     saved = {};
   }
@@ -36,15 +37,17 @@ export async function GET(request: Request) {
   const code = url.searchParams.get("code") ?? "";
   const matches =
     typeof saved.s === "string" &&
-    state.length === saved.s.length &&
+    state.length > 0 && Buffer.byteLength(state) === Buffer.byteLength(saved.s) &&
     timingSafeEqual(Buffer.from(state), Buffer.from(saved.s));
   if (!matches || !code) return back(request, "facebook_expired");
 
   const user = await getSessionUser();
-  if (!user) return back(request, "facebook_signed_out");
+  if (!user || user.userId !== saved.u) return back(request, "facebook_signed_out");
   const workspace = await findMemberWorkspace(user.userId, saved.t);
   const cfg = facebookConfig();
-  if (!workspace || !cfg) return back(request, "facebook_failed");
+  if (!workspace || workspace.tenantId !== saved.t || !cfg) return back(request, "facebook_failed");
+  const messenger = saved.messenger === true;
+  if (messenger && facebookMessengerSetupMissing().length) return back(request, "facebook_messenger_unavailable");
 
   try {
     const result = await completeFacebookConnection({
@@ -53,14 +56,17 @@ export async function GET(request: Request) {
       redirectUri: facebookRedirectUri(request),
       userId: user.userId,
       tenantId: workspace.tenantId,
+      messenger,
     });
     if (!result.ok) {
-      console.error("[connections] facebook connect failed", result.reason.slice(0, 200));
+      if (result.reason === "messenger_missing") return back(request, "facebook_messenger_missing");
+      console.error("[connections] facebook connect failed", result.reason);
       return back(request, "facebook_failed");
     }
+    if (result.messengerAvailable) return back(request, "facebook_messenger_connected");
     return back(request, result.pages > 0 ? "facebook_connected" : "facebook_no_pages");
-  } catch (error) {
-    console.error("[connections] facebook connect failed", error instanceof Error ? error.message.slice(0, 200) : error);
+  } catch {
+    console.error("[connections] facebook connect failed");
     return back(request, "facebook_failed");
   }
 }

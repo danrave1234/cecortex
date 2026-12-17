@@ -2,11 +2,13 @@
 
 import {
   clampText,
+  isUuid,
   isValidEmail,
   isValidUsername,
   normalizeUsername,
   passwordProblem,
 } from "@cecortex/domain";
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "../../lib/admin/access";
 import { createAdminClient } from "../../lib/supabase/server";
@@ -17,8 +19,6 @@ export interface AdminFormState {
   error: string | null;
   notice?: string | null;
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Every admin change to a workspace is written to that workspace's audit log. */
 async function audit(tenantId: string, actorUserId: string, action: string, summary: string, metadata: object) {
@@ -45,9 +45,19 @@ async function audit(tenantId: string, actorUserId: string, action: string, summ
 export async function addCreditsAction(_previous: AdminFormState, form: FormData): Promise<AdminFormState> {
   const actor = await requireAdmin();
   const tenantId = String(form.get("tenantId") ?? "");
-  const credits = Number(String(form.get("credits") ?? "").trim());
-  const reason = clampText(form.get("reason"), 200) || "Top-up";
-  if (!UUID.test(tenantId)) return { error: "Unknown workspace." };
+  const amount = String(form.get("credits") ?? "").trim();
+  if (!/^-?\d{1,7}(?:\.\d{1,2})?$/.test(amount)) return { error: "Enter a credit amount with up to two decimal places." };
+  const credits = Number(amount);
+  if (form.get("verified") !== "yes") return { error: "Verify the payment or correction and workspace before applying." };
+  if (credits < 0 && !clampText(form.get("reason"), 200).trim()) return { error: "Explain the correction." };
+  const reference = String(form.get("reference") ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9-]{5,63}$/.test(reference)) return { error: "Use a unique payment or correction reference (6–64 letters, numbers or hyphens)." };
+  // A receipt is unique across all workspaces and admins. Never key on the amount or destination:
+  // editing either while retrying an uncertain result must not create another grant.
+  const hex = createHash("sha256").update(`cecortex:receipt:v1:${reference}`).digest("hex");
+  const id = `${hex.slice(0,8)}-${hex.slice(8,12)}-8${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;
+  const reason = clampText(form.get("reason"), 200) || (credits < 0 ? "Correction" : "Top-up");
+  if (!isUuid(tenantId)) return { error: "Unknown workspace." };
   if (!Number.isFinite(credits) || credits === 0 || Math.abs(credits) > 1_000_000) {
     return { error: "Enter an amount of credits, for example 500 (or -50 to correct)." };
   }
@@ -58,10 +68,12 @@ export async function addCreditsAction(_previous: AdminFormState, form: FormData
   if (!admin) return { error: "SUPABASE_SERVICE_ROLE_KEY is not set on this server." };
   const { error } = await admin
     .from("credit_grants")
-    .insert({ tenant_id: tenantId, credits: rounded, reason, granted_by: actor.userId });
-  if (error) return { error: "The credits could not be added." };
+    .insert({ id, tenant_id: tenantId, credits: rounded, reason, granted_by: actor.userId });
+      if (error?.code === "23505") return { error: "Reference already recorded. No further credits applied. Check the original payment." };
+      if (error) return { error: "Could not confirm this adjustment. Check the balance and retry only with the same reference." };
 
   await audit(tenantId, actor.userId, "credits.added", `${rounded > 0 ? "Added" : "Removed"} ${Math.abs(rounded)} credits: ${reason}`, {
+    grantId: id,
     credits: rounded,
     reason,
   });
@@ -93,9 +105,7 @@ export async function createAccountAction(_previous: AdminFormState, form: FormD
   if (username !== null && !isValidUsername(username)) {
     return { error: "Usernames are 3 to 30 lower-case letters, numbers, dots or underscores." };
   }
-  if (!Number.isFinite(extraCredits) || extraCredits < 0 || extraCredits > 1_000_000) {
-    return { error: "Extra credits must be a number from 0 to 1000000, or empty." };
-  }
+  if (extraCredits !== 0) return { error: "Record paid credits separately with a verified payment reference." };
   if (!businessName && (businessProfile || assistantPurpose)) {
     return { error: "Add the business name too, so the workspace can be created with its details." };
   }
@@ -143,16 +153,7 @@ export async function createAccountAction(_previous: AdminFormState, form: FormD
       businessProfile,
       assistantPurpose,
     });
-    // The workspace already has its starter credits; a paying customer's first top-up is added on top.
-    if (extraCredits > 0) {
-      const { error: grantError } = await admin
-        .from("credit_grants")
-        .insert({ tenant_id: tenantId, credits: Math.round(extraCredits * 100) / 100, reason: "Top-up at account creation", granted_by: actor.userId });
-      if (grantError) {
-        revalidatePath("/admin");
-        return { error: `Account and workspace created for ${email}, but the extra credits were not added. Add them in the table below.${unsaved}` };
-      }
-    }
+
     await audit(tenantId, actor.userId, "account.created", "Account and workspace created from the admin dashboard", {
       extraCredits,
     });

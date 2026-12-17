@@ -1,7 +1,7 @@
 "use client";
 
 import { requireOnDevice, type OnDeviceSpeechStatus } from "./onDeviceSpeech";
-import { downsampleTo16kPcm, prepareStreamingToken, reportListeningRefused, StreamingTranscriber } from "./streamingStt";
+import { downsampleTo16kPcm, reportListeningRefused, StreamingTranscriber } from "./streamingStt";
 import { normalizeCeceTranscript, parseWakeUtterance } from "./wakeWord";
 
 export type WakeWatchStatus =
@@ -21,8 +21,13 @@ export interface SpeakOptions {
 }
 
 export interface ListenOptions {
+  conversation?: boolean;
   silenceTimeoutMs?: number;
   preferServerTranscribe?: boolean;
+  /** Follow-ups to a local wake may never leave the local recognizer. */
+  localOnly?: boolean;
+  /** Credit saver must not fall through to recording and uploading when recognition fails. */
+  allowServerFallback?: boolean;
   onInterim?: (transcript: string) => void;
   onFinal: (transcript: string) => void;
   onSilenceTimeout?: () => void;
@@ -30,13 +35,20 @@ export interface ListenOptions {
   onEnd?: () => void;
 }
 
+export interface ListenSession {
+  /** Finish this sentence and submit what was heard. */
+  stop(): void;
+  /** Hang up without submitting a partial sentence or accepting a late transcript. */
+  cancel(): void;
+}
+
 export interface WakeWordCallbacks {
   onWakeInterim?: () => void;
   onWakeTriggered: (commandAfterWake: string) => void;
   /** Speech was heard and transcribed but did not start with the wake phrase. */
-  onHeardWithoutWake?: (transcript: string) => void;
+  onHeardWithoutWake?: () => void;
   onStatusChange?: (status: WakeWatchStatus) => void;
-  /** True while the wake phrase is being recognised on this device, false while sound is uploaded for it. */
+  /** True while the wake phrase is being recognised on this device, false when off. */
   onPlacementChange?: (onDevice: boolean) => void;
 }
 
@@ -92,6 +104,19 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+function microphoneIssue(error: unknown): string {
+  const name = error && typeof error === "object" && "name" in error ? error.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError") return "mic_denied";
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "mic_missing";
+  if (name === "NotReadableError" || name === "AbortError") return "mic_busy";
+  return "mic_unsupported";
+}
+
+function canRecord(ctx: AudioContext | null): ctx is AudioContext {
+  return Boolean(ctx && typeof ctx.createScriptProcessor === "function" &&
+    typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function");
+}
+
 function encode16kWavBlob(pcm16: Int16Array): Blob {
   const sampleRate = 16000;
   const byteLength = pcm16.length * 2;
@@ -137,13 +162,12 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-class CeceSpeechController {
+export class CeceSpeechController {
   /** The workspace voice and transcription requests are charged to; set by the screen that owns it. */
   private workspaceId: string | null = null;
 
   setWorkspace(workspaceId: string | null): void {
     this.workspaceId = workspaceId?.trim() || null;
-    if (this.listeningEngine === "streaming" && this.workspaceId) prepareStreamingToken(this.workspaceId);
   }
 
   /** How speech becomes text: uploaded clips, or streamed to ElevenLabs while the user talks. */
@@ -151,7 +175,16 @@ class CeceSpeechController {
 
   setListeningEngine(engine: "standard" | "streaming"): void {
     this.listeningEngine = engine;
-    if (engine === "streaming" && this.workspaceId) prepareStreamingToken(this.workspaceId);
+  }
+
+  /**
+   * The browser's recognition language for the workspace: "fil-PH" for Taglish. Anything that
+   * must stay on the device keeps "en-US", because the on-device speech packs are English.
+   */
+  private browserLang = "en-US";
+
+  setBrowserLang(lang: string): void {
+    this.browserLang = /^[a-z]{2,3}-[A-Z]{2}$/.test(lang) ? lang : "en-US";
   }
 
   /** A new streamed utterance, or null when the workspace uses uploaded clips. */
@@ -174,7 +207,7 @@ class CeceSpeechController {
   private fetchTimeoutTimer: number | null = null;
   private fallbackTimer: number | null = null;
   private synthSpeaking = false;
-  private stoppedManually = false;
+  private playbackEpoch = 0;
 
   // Foreground mic capture + live input analyser
   private inputAnalyser: AnalyserNode | null = null;
@@ -184,15 +217,12 @@ class CeceSpeechController {
   private micProcessor: ScriptProcessorNode | null = null;
   private micSilentGain: GainNode | null = null;
 
-  // Passive VAD hands-free wake watch (primary path when OpenAI/Voicebox STT is available)
-  private wakeStream: MediaStream | null = null;
-  private wakeSource: MediaStreamAudioSourceNode | null = null;
-  private wakeProcessor: ScriptProcessorNode | null = null;
-  private wakeSilentGain: GainNode | null = null;
-  private wakeVadActive = false;
-  private wakeMicLevel = 0;
+  private suspended = false;
+  private currentListen: ListenSession | null = null;
+  private stopInterruption: (() => void) | null = null;
+  private wakeDeadline: ReturnType<typeof setTimeout> | null = null;
   private preferredDeviceId = "";
-  private gestureUnlockCleanup: (() => void) | null = null;
+
 
   private bufferCache = new Map<string, { buffer: AudioBuffer; provider: string }>();
 
@@ -201,8 +231,7 @@ class CeceSpeechController {
   private wakeCallbacks: WakeWordCallbacks | null = null;
   private wakeEnabled = false;
   private wakeBlocked = false;
-  private browserSttBroken = false;
-  private serverSttAvailable = false;
+
   private onDeviceWake: OnDeviceSpeechStatus = "unavailable";
   private isCommandListening = false;
   private wakeRestartTimer: number | null = null;
@@ -217,12 +246,19 @@ class CeceSpeechController {
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
       if (Ctor) {
-        this.audioCtx = new Ctor();
-        this.analyser = this.audioCtx.createAnalyser();
-        this.analyser.fftSize = 256;
-        this.analyser.smoothingTimeConstant = 0.78;
-        this.analyser.connect(this.audioCtx.destination);
-        this.freqBins = new Uint8Array(this.analyser.frequencyBinCount);
+        try {
+          this.audioCtx = new Ctor();
+          this.analyser = this.audioCtx.createAnalyser();
+          this.analyser.fftSize = 256;
+          this.analyser.smoothingTimeConstant = 0.78;
+          this.analyser.connect(this.audioCtx.destination);
+          this.freqBins = new Uint8Array(this.analyser.frequencyBinCount);
+        } catch {
+          // Some mobile webviews expose the constructor but cannot open an audio session.
+          this.audioCtx = null;
+          this.analyser = null;
+          return null;
+        }
       }
     }
     if (this.audioCtx && this.audioCtx.state === "suspended") {
@@ -269,43 +305,64 @@ class CeceSpeechController {
     return this.preferredDeviceId;
   }
 
-  getWakeMicLevel(): number {
-    return this.wakeVadActive ? this.wakeMicLevel : 0;
-  }
+  // Web Speech does not expose raw audio from a local wake session.
+  getWakeMicLevel(): number { return 0; }
 
-  /** Tells the wake watcher whether this browser can recognise English on the device. */
   setOnDeviceWakeStatus(status: OnDeviceSpeechStatus): void {
-    const was = this.onDeviceWake;
     this.onDeviceWake = status;
-    if (
-      status === "available" &&
-      was !== "available" &&
-      this.wakeEnabled &&
-      !this.synthSpeaking &&
-      !this.isCommandListening
-    ) {
-      // Move a running watcher over to the device straight away.
-      this.pauseWakeRecognition();
-      this.wakeBlocked = false;
-      this.startWakeSession();
-    }
+    if (this.wakeEnabled && status !== "available") this.disableWake("unsupported");
   }
 
+  private serverAllowed = true;
+  private cancelPaidCapture: (() => void) | null = null;
+
+  // A Saver transition can revoke a recording, never start one.
   setServerSttAvailable(available: boolean): void {
-    const prev = this.serverSttAvailable;
-    this.serverSttAvailable = available;
-    // Either way round the watcher moves: on to uploads when they become possible, off them when
-    // they stop being allowed (Credit saver), so a paid watcher never keeps running.
-    if (
-      available !== prev &&
-      this.wakeEnabled &&
-      !this.synthSpeaking &&
-      !this.isCommandListening
-    ) {
-      this.pauseWakeRecognition();
-      this.wakeBlocked = false;
-      this.startWakeSession();
-    }
+    this.serverAllowed = available;
+    if (!available) this.cancelPaidCapture?.();
+  }
+
+  private get captureBlocked(): boolean {
+    return this.suspended || this.pageHidden;
+  }
+
+  private get pageHidden(): boolean {
+    return typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+  }
+
+  get captureSuspended(): boolean {
+    return this.captureBlocked;
+  }
+
+  /** Only a direct mic or wake gesture can rearm a suspended page. */
+  armCapture(): boolean {
+    if (this.pageHidden) return false;
+    this.suspended = false;
+    return true;
+  }
+
+  suspendCapture(): void {
+    this.suspended = true;
+    this.disableWake("off");
+    this.stopInterruption?.();
+    this.currentListen?.cancel();
+    this.stop();
+  }
+
+  bindCaptureLifecycle(onSuspend: () => void): () => void {
+    const suspend = () => {
+      this.suspendCapture();
+      onSuspend();
+    };
+    const visibility = () => { if (this.pageHidden) suspend(); };
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", suspend);
+    visibility();
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", suspend);
+      this.suspendCapture();
+    };
   }
 
   getOutputFrequencyData(): Uint8Array | null {
@@ -381,48 +438,6 @@ class CeceSpeechController {
     if (this.micStream) {
       this.micStream.getTracks().forEach((t) => t.stop());
       this.micStream = null;
-    }
-  }
-
-  private clearGestureUnlock(): void {
-    if (this.gestureUnlockCleanup) {
-      this.gestureUnlockCleanup();
-      this.gestureUnlockCleanup = null;
-    }
-  }
-
-  private cleanupWakeVad(): void {
-    this.wakeVadActive = false;
-    this.wakeMicLevel = 0;
-    this.clearGestureUnlock();
-    if (this.wakeProcessor) {
-      try {
-        this.wakeProcessor.onaudioprocess = null;
-        this.wakeProcessor.disconnect();
-      } catch {
-        // ignore
-      }
-      this.wakeProcessor = null;
-    }
-    if (this.wakeSilentGain) {
-      try {
-        this.wakeSilentGain.disconnect();
-      } catch {
-        // ignore
-      }
-      this.wakeSilentGain = null;
-    }
-    if (this.wakeSource) {
-      try {
-        this.wakeSource.disconnect();
-      } catch {
-        // ignore
-      }
-      this.wakeSource = null;
-    }
-    if (this.wakeStream) {
-      this.wakeStream.getTracks().forEach((t) => t.stop());
-      this.wakeStream = null;
     }
   }
 
@@ -519,7 +534,7 @@ class CeceSpeechController {
         const res = await fetch("/api/cece/tts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: phrase, voice, provider, tenantId: this.workspaceId ?? undefined }),
+          body: JSON.stringify({ text: phrase, freeOnly: true, voice, provider, tenantId: this.workspaceId ?? undefined }),
           signal: AbortSignal.timeout(5500),
         });
         if (!res.ok) continue;
@@ -536,7 +551,7 @@ class CeceSpeechController {
   }
 
   stop(): void {
-    this.stoppedManually = true;
+    this.playbackEpoch++;
     if (this.fetchTimeoutTimer !== null) {
       window.clearTimeout(this.fetchTimeoutTimer);
       this.fetchTimeoutTimer = null;
@@ -562,6 +577,12 @@ class CeceSpeechController {
     this.synthSpeaking = false;
   }
 
+  /** A manual hang-up skips speech's normal completion callback. */
+  endConversation(): void {
+    this.stop();
+    this.scheduleWakeResume(220);
+  }
+
   private playDecodedBuffer(
     decoded: AudioBuffer,
     providerUsed: string,
@@ -570,7 +591,7 @@ class CeceSpeechController {
   ): void {
     const ctx = this.ensureAudioContext();
     const analyser = this.analyser;
-    if (!ctx || !analyser || !this.synthSpeaking || this.stoppedManually) {
+    if (!ctx || !analyser || !this.synthSpeaking) {
       return;
     }
     if (ctx.state === "suspended") {
@@ -608,7 +629,7 @@ class CeceSpeechController {
     options: SpeakOptions = {},
   ): Promise<void> {
     this.stop();
-    this.stoppedManually = false;
+    const epoch = this.playbackEpoch;
 
     if (typeof window === "undefined") {
       options.onStart?.(providerUsed);
@@ -620,6 +641,7 @@ class CeceSpeechController {
     this.synthSpeaking = true;
 
     const finish = () => {
+      if (epoch !== this.playbackEpoch) return;
       this.synthSpeaking = false;
       this.activeSource = null;
       if (this.fallbackTimer !== null) {
@@ -648,10 +670,10 @@ class CeceSpeechController {
       if (!ctx) throw new Error("No AudioContext");
       const arrBuf = base64ToArrayBuffer(audioBase64);
       const decoded = await ctx.decodeAudioData(arrBuf);
-      if (!this.synthSpeaking || this.stoppedManually) return;
+      if (!this.synthSpeaking || epoch !== this.playbackEpoch) return;
       this.playDecodedBuffer(decoded, providerUsed, options, finish);
     } catch {
-      if (this.stoppedManually) return;
+      if (epoch !== this.playbackEpoch) return;
       options.onStart?.("visual-cadence");
       this.fallbackTimer = window.setTimeout(finish, estimatedMs);
     }
@@ -659,7 +681,7 @@ class CeceSpeechController {
 
   async speak(text: string, options: SpeakOptions = {}): Promise<void> {
     this.stop();
-    this.stoppedManually = false;
+    const epoch = this.playbackEpoch;
 
     if (typeof window === "undefined") {
       options.onEnd?.();
@@ -670,6 +692,7 @@ class CeceSpeechController {
     this.synthSpeaking = true;
 
     const finish = () => {
+      if (epoch !== this.playbackEpoch) return;
       if (this.fetchTimeoutTimer !== null) {
         window.clearTimeout(this.fetchTimeoutTimer);
         this.fetchTimeoutTimer = null;
@@ -711,6 +734,8 @@ class CeceSpeechController {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             text,
+            // Paid chat audio arrives with the turn. Client greetings and fallback lines stay free.
+            freeOnly: true,
             voice: options.voice,
             provider: options.provider,
             tenantId: this.workspaceId ?? undefined,
@@ -718,6 +743,7 @@ class CeceSpeechController {
           signal: controller.signal,
         });
 
+        if (epoch !== this.playbackEpoch) return;
         if (this.fetchTimeoutTimer !== null) {
           window.clearTimeout(this.fetchTimeoutTimer);
           this.fetchTimeoutTimer = null;
@@ -736,11 +762,11 @@ class CeceSpeechController {
         this.bufferCache.set(cacheKey, entry);
       }
 
+      if (!this.synthSpeaking || epoch !== this.playbackEpoch) return;
       this.activeAbort = null;
-      if (!this.synthSpeaking || this.stoppedManually) return;
       this.playDecodedBuffer(entry.buffer, entry.provider, options, finish);
     } catch {
-      if (this.stoppedManually) return;
+      if (epoch !== this.playbackEpoch) return;
       options.onStart?.("visual-cadence");
       this.fallbackTimer = window.setTimeout(finish, estimatedMs);
     }
@@ -753,6 +779,8 @@ class CeceSpeechController {
    * interruptible by voice.
    */
   watchForInterruption(mode: "thinking" | "speaking", onVoice: () => void): () => void {
+    this.stopInterruption?.();
+    if (this.captureBlocked || this.wakeBlocked) return () => {};
     let stopped = false;
     let stream: MediaStream | null = null;
     let source: MediaStreamAudioSourceNode | null = null;
@@ -760,6 +788,8 @@ class CeceSpeechController {
 
     const stop = () => {
       stopped = true;
+      clearTimeout(limit);
+      if (this.stopInterruption === stop) this.stopInterruption = null;
       if (timer !== null) window.clearInterval(timer);
       timer = null;
       source?.disconnect();
@@ -768,12 +798,14 @@ class CeceSpeechController {
       stream = null;
     };
 
+    const limit = setTimeout(stop, 45000);
+    this.stopInterruption = stop;
     void (async () => {
       try {
         const ctx = this.ensureAudioContext();
         if (!ctx || !navigator.mediaDevices?.getUserMedia) return;
         const opened = await navigator.mediaDevices.getUserMedia({ audio: this.getMicConstraints() });
-        if (stopped) {
+        if (stopped || this.captureBlocked) {
           opened.getTracks().forEach((track) => track.stop());
           return;
         }
@@ -792,6 +824,7 @@ class CeceSpeechController {
         let voicedTicks = 0;
 
         timer = window.setInterval(() => {
+          if (stopped || this.captureBlocked) return;
           meter.getFloatTimeDomainData(samples);
           let sumSq = 0;
           for (const v of samples) sumSq += v * v;
@@ -822,26 +855,30 @@ class CeceSpeechController {
     this.wakeCallbacks = callbacks;
   }
 
+  private disableWake(status: "blocked" | "unsupported" | "off"): void {
+    if (status === "unsupported") this.onDeviceWake = "unavailable";
+    this.wakeEnabled = false;
+    this.wakeBlocked = status === "blocked";
+    if (this.wakeDeadline !== null) clearTimeout(this.wakeDeadline);
+    this.wakeDeadline = null;
+    this.pauseWakeRecognition();
+    this.wakeCallbacks?.onPlacementChange?.(false);
+    this.wakeCallbacks?.onStatusChange?.(status);
+  }
+
   setWakeWordEnabled(enabled: boolean): void {
-    this.wakeEnabled = enabled;
-    if (!enabled) {
-      this.pauseWakeRecognition();
-      this.wakeCallbacks?.onStatusChange?.("off");
-      return;
-    }
+    if (!enabled || this.captureBlocked) return this.disableWake("off");
+    if (this.onDeviceWake !== "available") return this.disableWake("unsupported");
+    this.wakeEnabled = true;
     this.wakeBlocked = false;
-    if (!this.synthSpeaking && !this.isCommandListening) {
-      this.startWakeSession();
-    }
+    if (this.wakeDeadline !== null) clearTimeout(this.wakeDeadline);
+    this.wakeDeadline = setTimeout(() => this.disableWake("off"), 5 * 60_000);
+    if (this.synthSpeaking || this.isCommandListening) this.wakeCallbacks?.onStatusChange?.("paused");
+    else this.startWakeSession();
   }
 
   retryWakeWord(): void {
-    this.wakeBlocked = false;
-    this.wakeEnabled = true;
-    this.unlockAudio();
-    if (!this.synthSpeaking && !this.isCommandListening) {
-      this.startWakeSession();
-    }
+    this.setWakeWordEnabled(true);
   }
 
   private pauseWakeRecognition(): void {
@@ -864,7 +901,7 @@ class CeceSpeechController {
       }
       this.wakeRecognition = null;
     }
-    this.cleanupWakeVad();
+
     if (this.wakeEnabled && !this.wakeBlocked) {
       this.wakeCallbacks?.onStatusChange?.("paused");
     }
@@ -872,7 +909,7 @@ class CeceSpeechController {
 
   private scheduleWakeResume(delayMs: number): void {
     if (
-      !this.wakeEnabled ||
+      this.captureBlocked || !this.wakeEnabled ||
       this.wakeBlocked ||
       this.synthSpeaking ||
       this.isCommandListening
@@ -888,310 +925,37 @@ class CeceSpeechController {
     }, delayMs);
   }
 
-  /**
-   * Hands-free Web Audio VAD wake-word watch backed by OpenAI / Voicebox STT.
-   * Uses a 500ms pre-roll ring buffer and sliding-window onset so "Hey Cece"
-   * is never clipped or reset by the /s/ consonant dip between syllables.
-   */
-  private startVadWakeSession(): void {
-    if (
-      !this.wakeEnabled ||
-      this.wakeBlocked ||
-      !this.serverSttAvailable ||
-      this.synthSpeaking ||
-      this.isCommandListening ||
-      this.wakeVadActive
-    ) {
-      return;
-    }
-
-    this.wakeVadActive = true;
-
-    void (async () => {
-      try {
-        const ctx = this.ensureAudioContext();
-        if (!ctx) {
-          this.wakeVadActive = false;
-          return;
-        }
-        if (ctx.state === "suspended") {
-          await ctx.resume().catch(() => {});
-        }
-        if (!this.wakeVadActive) return;
-
-        if (ctx.state === "suspended") {
-          this.wakeVadActive = false;
-          this.wakeCallbacks?.onStatusChange?.("needs-gesture");
-          this.clearGestureUnlock();
-          const onGesture = () => {
-            this.clearGestureUnlock();
-            this.unlockAudio();
-            if (
-              this.wakeEnabled &&
-              !this.wakeBlocked &&
-              !this.synthSpeaking &&
-              !this.isCommandListening
-            ) {
-              this.startWakeSession();
-            }
-          };
-          window.addEventListener("pointerdown", onGesture, {
-            capture: true,
-            once: true,
-          });
-          window.addEventListener("keydown", onGesture, {
-            capture: true,
-            once: true,
-          });
-          this.gestureUnlockCleanup = () => {
-            window.removeEventListener("pointerdown", onGesture, true);
-            window.removeEventListener("keydown", onGesture, true);
-          };
-          return;
-        }
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: this.getMicConstraints(),
-        });
-        if (!this.wakeVadActive) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-
-        this.wakeStream = stream;
-        this.wakeSource = ctx.createMediaStreamSource(stream);
-        const proc = ctx.createScriptProcessor(2048, 1, 1);
-        const silentGain = ctx.createGain();
-        silentGain.gain.value = 0;
-
-        this.wakeProcessor = proc;
-        this.wakeSilentGain = silentGain;
-        voiceBand(ctx, this.wakeSource).connect(proc);
-        proc.connect(silentGain);
-        silentGain.connect(ctx.destination);
-
-        this.wakeCallbacks?.onStatusChange?.("listening");
-
-        const PRE_ROLL_FRAMES = 12; // ~500ms at 48kHz / 2048 samples
-        const WINDOW_FRAMES = 8; // ~340ms sliding onset window
-        let preRoll: Float32Array[] = [];
-        let recentRms: number[] = [];
-        let capturing = false;
-        let noiseFloor = 0.008;
-        let peakRms = 0;
-        let lastVoiceAt = 0;
-        let clipStartedAt = 0;
-        let voicedFrames = 0;
-        let chunks: Float32Array[] = [];
-        let checkingWake = false;
-        // The utterance being streamed, when the workspace streams; null while uploading clips.
-        let wakeStream: StreamingTranscriber | null = null;
-        let wakeStreamTried = false;
-        // A knock, a cough or a door is short; "Hey Cece" is at least ~0.4 s of voice. Anything
-        // less could never wake her and would only use up listening time.
-        const couldBeWakePhrase = (frames: number, peak: number, voiced: number) =>
-          frames >= 6 && peak >= 0.018 && voiced >= 9;
-
-        proc.onaudioprocess = (ev) => {
-          if (
-            !this.wakeVadActive ||
-            checkingWake ||
-            this.synthSpeaking ||
-            this.isCommandListening
-          ) {
-            this.wakeMicLevel = 0;
-            return;
-          }
-          const input = ev.inputBuffer.getChannelData(0);
-          let sumSq = 0;
-          for (let i = 0; i < input.length; i++) {
-            const v = input[i] ?? 0;
-            sumSq += v * v;
-          }
-          const rms = Math.sqrt(sumSq / input.length);
-          const instantLevel = Math.min(1, rms * 14);
-          this.wakeMicLevel = this.wakeMicLevel * 0.5 + instantLevel * 0.5;
-
-          const now = performance.now();
-          const speechThreshold = Math.max(0.015, noiseFloor * 2.5);
-          const frameCopy = new Float32Array(input);
-
-          if (!capturing) {
-            preRoll.push(frameCopy);
-            if (preRoll.length > PRE_ROLL_FRAMES) {
-              preRoll.shift();
-            }
-            recentRms.push(rms);
-            if (recentRms.length > WINDOW_FRAMES) {
-              recentRms.shift();
-            }
-
-            let voicedCount = 0;
-            let windowPeakRms = 0;
-            for (const r of recentRms) {
-              if (r > speechThreshold) voicedCount++;
-              if (r > windowPeakRms) windowPeakRms = r;
-            }
-
-            if (voicedCount >= 4 && windowPeakRms >= Math.max(0.02, noiseFloor * 3)) {
-              capturing = true;
-              clipStartedAt = now;
-              lastVoiceAt = now;
-              voicedFrames = voicedCount;
-              peakRms = windowPeakRms;
-              chunks = preRoll.slice();
-              preRoll = [];
-              recentRms = [];
-              // The stream opens once the sound could be "Hey Cece" (below): each stream is
-              // charged at least STREAM_PREPAID_SECONDS, so a cough should not open one.
-              wakeStream = null;
-              wakeStreamTried = false;
-            } else if (rms <= speechThreshold) {
-              noiseFloor = Math.min(
-                0.05,
-                Math.max(0.003, noiseFloor * 0.96 + rms * 0.04),
-              );
-            }
-            return;
-          }
-
-          chunks.push(frameCopy);
-          peakRms = Math.max(peakRms, rms);
-          if (rms > Math.max(0.013, speechThreshold * 0.7)) {
-            lastVoiceAt = now;
-          }
-          if (rms > speechThreshold) voicedFrames++;
-          if (wakeStream) {
-            wakeStream.push([frameCopy], ctx.sampleRate);
-          } else if (!wakeStreamTried && couldBeWakePhrase(chunks.length, peakRms, voicedFrames)) {
-            // Everything heard so far goes in one block; the service reads it faster than real time.
-            wakeStreamTried = true;
-            wakeStream = this.startStream();
-            wakeStream?.push(chunks, ctx.sampleRate);
-          }
-
-          const silenceMs = now - lastVoiceAt;
-          const totalMs = now - clipStartedAt;
-
-          // "Hey Cece" followed by a request in the same breath: allow a full sentence and a short pause.
-          if (silenceMs > 700 || totalMs > 15000) {
-            const capturedChunks = chunks;
-            const clipPeak = peakRms;
-            const clipVoicedFrames = voicedFrames;
-            const clipStream = wakeStream;
-            wakeStream = null;
-            capturing = false;
-            peakRms = 0;
-            voicedFrames = 0;
-            chunks = [];
-            preRoll = [];
-            recentRms = [];
-
-            if (!couldBeWakePhrase(capturedChunks.length, clipPeak, clipVoicedFrames)) {
-              clipStream?.cancel();
-              return;
-            }
-            checkingWake = true;
-
-            /** The clip's text by upload: the standard engine, and streaming's fallback. */
-            const uploadClip = async (): Promise<string> => {
-              const fd = new FormData();
-              fd.append("file", encode16kWavBlob(downsampleTo16kPcm(capturedChunks, ctx.sampleRate)), "wake.wav");
-              fd.append("purpose", "wake");
-              const res = await fetch("/api/cece/transcribe", {
-                method: "POST",
-                body: this.withWorkspace(fd),
-                // A cold server start plus transcription can pass 6 s; giving up then dropped
-                // a correctly heard "Hey Cece" without a word.
-                signal: AbortSignal.timeout(15000),
-              });
-              if (!res.ok) {
-                reportListeningRefused(res.status);
-                return "";
-              }
-              const data = (await res.json()) as { text?: string };
-              return data.text ?? "";
-            };
-
-            void (async () => {
-              try {
-                const streamed = clipStream ? await clipStream.finish() : null;
-                const transcript = (streamed ?? (await uploadClip())).trim();
-                if (!this.wakeVadActive || !transcript) return;
-                const parsed = parseWakeUtterance(transcript);
-                if (parsed.matched && this.wakeVadActive) {
-                  this.wakeCallbacks?.onWakeInterim?.();
-                  this.pauseWakeRecognition();
-                  this.wakeCallbacks?.onWakeTriggered(parsed.commandAfterWake);
-                } else if (!parsed.matched) {
-                  this.wakeCallbacks?.onHeardWithoutWake?.(transcript);
-                }
-              } catch {
-                // Ignore transient wake check error
-              } finally {
-                checkingWake = false;
-              }
-            })();
-          }
-        };
-      } catch {
-        this.cleanupWakeVad();
-        this.wakeBlocked = true;
-        this.wakeCallbacks?.onStatusChange?.("blocked");
-      }
-    })();
-  }
-
   private startWakeSession(): void {
-    if (
-      !this.wakeEnabled ||
-      this.wakeBlocked ||
-      this.synthSpeaking ||
-      this.isCommandListening
-    ) {
-      return;
-    }
-
-    // On-device recognition comes first: free, private, and nothing is uploaded while she waits.
-    // Otherwise prefer the Web Audio VAD + OpenAI/Voicebox STT route whenever server STT is ready,
-    // avoiding the browser's cloud recognition sessions that can silently hang.
-    const onDevice = this.onDeviceWake === "available";
-    if (!onDevice && this.serverSttAvailable) {
-      this.wakeCallbacks?.onPlacementChange?.(false);
-      this.startVadWakeSession();
-      return;
-    }
-
+    if (this.captureBlocked || !this.wakeEnabled || this.wakeBlocked || this.synthSpeaking || this.isCommandListening) return;
     const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor || (this.browserSttBroken && !onDevice)) {
-      this.wakeCallbacks?.onStatusChange?.("blocked");
-      return;
-    }
-
+    if (!Ctor || this.onDeviceWake !== "available") return this.disableWake("unsupported");
     this.pauseWakeRecognition();
-
-    const recognition = new Ctor();
-    recognition.lang = "en-US";
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    if (onDevice) requireOnDevice(recognition);
+    let recognition: SpeechRecognitionLike;
+    try {
+      recognition = new Ctor();
+      recognition.lang = "en-US";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      requireOnDevice(recognition);
+    } catch {
+      return this.disableWake("unsupported");
+    }
     this.wakeRecognition = recognition;
-    this.wakeCallbacks?.onStatusChange?.("listening");
-    this.wakeCallbacks?.onPlacementChange?.(onDevice);
+    const current = () => this.wakeRecognition === recognition && !this.captureBlocked && this.wakeEnabled;
 
     let wakeNotified = false;
     let settled = false;
     let latestCommand = "";
 
     const triggerWake = () => {
-      if (settled) return;
+      if (settled || !current()) return;
       settled = true;
       this.pauseWakeRecognition();
       this.wakeCallbacks?.onWakeTriggered(latestCommand);
     };
 
     recognition.onresult = (event) => {
-      if (settled) return;
+      if (settled || !current()) return;
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
         if (!res) continue;
@@ -1221,77 +985,66 @@ class CeceSpeechController {
     };
 
     recognition.onerror = (event) => {
-      const err = event.error ?? "";
-      // An on-device failure other than silence or a mic problem means the language pack cannot be
-      // used here. Drop back to the previous route rather than leaving her deaf.
-      if (
-        onDevice &&
-        err !== "no-speech" &&
-        err !== "aborted" &&
-        err !== "not-allowed" &&
-        err !== "audio-capture"
-      ) {
-        this.onDeviceWake = "unavailable";
-        this.pauseWakeRecognition();
-        this.scheduleWakeResume(240);
-        return;
-      }
-      if (err === "network" || err === "service-not-allowed") {
-        this.browserSttBroken = true;
-        this.pauseWakeRecognition();
-        if (this.serverSttAvailable) {
-          this.startVadWakeSession();
-        } else {
-          this.wakeBlocked = true;
-          this.wakeCallbacks?.onStatusChange?.("blocked");
-        }
-        return;
-      }
-      if (err === "not-allowed" || err === "audio-capture") {
-        this.wakeBlocked = true;
-        this.pauseWakeRecognition();
-        this.wakeCallbacks?.onStatusChange?.("blocked");
-      }
+      if (!current() || event.error === "no-speech") return;
+      this.disableWake(event.error === "not-allowed" || event.error === "audio-capture" ? "blocked" : "unsupported");
     };
-
     recognition.onend = () => {
-      if (this.wakeRecognition === recognition) {
-        this.wakeRecognition = null;
-      }
-      if (
-        !settled &&
-        this.wakeEnabled &&
-        !this.wakeBlocked &&
-        !this.browserSttBroken &&
-        !this.synthSpeaking &&
-        !this.isCommandListening
-      ) {
-        this.scheduleWakeResume(240);
-      }
+      if (!current()) return;
+      if (wakeNotified) return triggerWake();
+      this.wakeRecognition = null;
+      this.scheduleWakeResume(500);
     };
-
     try {
       recognition.start();
-    } catch {
-      this.wakeRecognition = null;
-      if (this.serverSttAvailable) {
-        this.startVadWakeSession();
-      } else {
-        this.wakeBlocked = true;
-        this.wakeCallbacks?.onStatusChange?.("blocked");
+      if (current()) {
+        this.wakeCallbacks?.onPlacementChange?.(true);
+        this.wakeCallbacks?.onStatusChange?.("listening");
       }
+    } catch (error) {
+      this.disableWake(microphoneIssue(error) === "mic_denied" ? "blocked" : "unsupported");
     }
+  }
+
+  private unavailableListen(options: ListenOptions, reason: string): ListenSession {
+    this.isCommandListening = false;
+    if (this.wakeEnabled) {
+      this.disableWake(["mic_denied", "mic_busy", "mic_missing"].includes(reason) ? "blocked" : "unsupported");
+    }
+    options.onError?.(reason);
+    options.onEnd?.();
+    return { stop() {}, cancel() {} };
   }
 
   /**
    * 16 kHz mono PCM -> WAV capture with rolling live transcription every ~950ms
    * while the user is still speaking, plus an end-of-speech pause that grows with how long they talk.
    */
-  private startStreamingWavListen(options: ListenOptions): { stop: () => void } {
+  private startStreamingWavListen(options: ListenOptions): ListenSession {
+    if (this.captureBlocked || !this.serverAllowed || options.localOnly || !options.preferServerTranscribe || options.allowServerFallback === false) {
+      return this.unavailableListen(options, "needs_stt_provider");
+    }
+    const upload = new AbortController();
+    const ctx = this.ensureAudioContext();
+    if (!canRecord(ctx)) return this.unavailableListen(options, "mic_unsupported");
     this.isCommandListening = true;
+    let ended = false;
+    const idle = setTimeout(() => {
+      if (!finished && !heardSpeech) {
+        cancel();
+        options.onSilenceTimeout?.();
+      }
+    }, options.silenceTimeoutMs);
+    const cleanup = () => {
+      clearTimeout(idle);
+      this.cancelPaidCapture = null;
+      upload.abort();
+    };
     // Every way this session ends must hand the microphone back to the "Hey Cece" watcher.
     // Without this the watcher stayed paused after a listen that ended in silence.
     const endSession = () => {
+      if (ended) return;
+      ended = true;
+      cleanup();
       options.onEnd?.();
       if (!this.synthSpeaking && !this.isCommandListening) this.scheduleWakeResume(220);
     };
@@ -1314,6 +1067,7 @@ class CeceSpeechController {
       text: string;
       error?: string;
     }> => {
+      if (cancelled || this.captureBlocked) return { text: "" };
       const pcm16 = downsampleTo16kPcm(slice, sampleRate);
       const wav = encode16kWavBlob(pcm16);
       const fd = new FormData();
@@ -1321,9 +1075,10 @@ class CeceSpeechController {
       const res = await fetch("/api/cece/transcribe", {
         method: "POST",
         body: this.withWorkspace(fd),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.any([upload.signal, AbortSignal.timeout(10000)]),
       });
       const data = (await res.json()) as { text?: string; error?: string };
+      if (cancelled) return { text: "" };
       if (!res.ok) {
         reportListeningRefused(res.status);
         return { text: "", error: data.error ?? "transcribe_failed" };
@@ -1331,20 +1086,31 @@ class CeceSpeechController {
       return { text: normalizeCeceTranscript(data.text ?? "") };
     };
 
-    const finishCapture = async (mode: "submit" | "cancel") => {
+    const cancel = () => {
+      if (ended) return;
+      cancelled = true;
+      upload.abort();
+      liveStream?.cancel();
+      if (!finished) {
+        finished = true;
+        this.cleanupMicStream();
+        this.isCommandListening = false;
+      }
+      endSession();
+    };
+
+    this.cancelPaidCapture = () => {
+      cancel();
+      options.onError?.("listening_limit");
+    };
+
+    const finishCapture = async () => {
       if (finished) return;
       finished = true;
-      if (mode === "cancel") cancelled = true;
 
       const finalChunks = chunks.slice();
       this.cleanupMicStream();
       this.isCommandListening = false;
-
-      if (cancelled) {
-        liveStream?.cancel();
-        endSession();
-        return;
-      }
 
       if (!heardSpeech || finalChunks.length < 2) {
         liveStream?.cancel();
@@ -1355,6 +1121,7 @@ class CeceSpeechController {
 
       if (liveStream) {
         const streamed = await liveStream.finish();
+        if (cancelled) return;
         // Null means streaming failed: fall through to the upload below, so nothing is lost.
         if (streamed !== null) {
           const cleaned = normalizeCeceTranscript(streamed);
@@ -1387,6 +1154,7 @@ class CeceSpeechController {
         lastVoiceChunkIndex <= inFlightSnapshotEndIndex
       ) {
         const awaited = await inFlightInterim.catch(() => "");
+        if (cancelled) return;
         if (awaited) {
           const cleaned = normalizeCeceTranscript(awaited);
           const parsed = parseWakeUtterance(cleaned);
@@ -1406,6 +1174,7 @@ class CeceSpeechController {
 
       try {
         const res = await uploadWav(finalChunks);
+        if (cancelled) return;
         if (res.error) {
           options.onError?.(res.error);
         } else if (res.text) {
@@ -1419,6 +1188,7 @@ class CeceSpeechController {
           options.onSilenceTimeout?.();
         }
       } catch {
+        if (cancelled) return;
         options.onError?.("transcribe_failed");
       }
       endSession();
@@ -1429,15 +1199,16 @@ class CeceSpeechController {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: this.getMicConstraints(),
         });
-        if (finished) {
+        if (finished || this.captureBlocked) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
 
-        const ctx = this.ensureAudioContext();
-        if (!ctx) {
+        if (ctx.state === "suspended") {
           stream.getTracks().forEach((t) => t.stop());
-          void finishCapture("cancel");
+          finished = ended = true;
+          cleanup();
+          this.unavailableListen(options, "mic_needs_gesture");
           return;
         }
 
@@ -1475,7 +1246,7 @@ class CeceSpeechController {
         let speechStartedAt = 0;
         // How long a pause means "I have finished". People pause to think mid-thought, more so the
         // longer they talk, and a sentence left hanging on a joining word is plainly not over.
-        const TRAILING_OFF = /(?:and|but|so|because|then|or|if|when|that|which|with|to|for|of|the|a|um|uh)[,.…]*$/i;
+        const TRAILING_OFF = /\b(?:and|but|so|because|then|or|if|when|that|which|with|to|for|of|the|a|um|uh)[,.…]*$/i;
         const endPauseMs = (now: number): number => {
           if (TRAILING_OFF.test(lastInterimText.trim())) return 2000;
           // A short request is usually finished at the first real pause; a longer one gets more room.
@@ -1483,7 +1254,7 @@ class CeceSpeechController {
         };
 
         proc.onaudioprocess = (ev) => {
-          if (finished) return;
+          if (finished || this.captureBlocked) return;
           const input = ev.inputBuffer.getChannelData(0);
           let sumSq = 0;
           for (let i = 0; i < input.length; i++) {
@@ -1576,163 +1347,187 @@ class CeceSpeechController {
 
           // End of speech: she waits out a natural pause instead of answering at the first gap.
           if (heardSpeech && now - lastVoiceAt > endPauseMs(now)) {
-            void finishCapture("submit");
+            void finishCapture();
             return;
           }
           if (!heardSpeech && now - startedAt > initialSilenceMs) {
-            void finishCapture("cancel");
+            cancel();
             options.onSilenceTimeout?.();
             return;
           }
           if (now - startedAt > maxDurationMs) {
-            void finishCapture("submit");
+            void finishCapture();
           }
         };
-      } catch {
+      } catch (error) {
+        if (finished) return;
+        finished = ended = true;
+        cleanup();
         this.cleanupMicStream();
-        this.isCommandListening = false;
-        options.onError?.("mic_denied");
-        endSession();
+        this.unavailableListen(options, microphoneIssue(error));
       }
     })();
 
-    return {
-      stop: () => {
-        void finishCapture("submit");
-      },
-    };
+    return { stop: () => void finishCapture(), cancel };
   }
 
-  listen(options: ListenOptions): { stop: () => void } {
+  listen(options: ListenOptions): ListenSession {
+    if (this.captureBlocked) return this.unavailableListen(options, "mic_needs_gesture");
+    this.currentListen?.cancel();
+    let ended = false;
+    let session: ListenSession;
+    const idleMs = Math.min(15000, Math.max(250, options.silenceTimeoutMs || 7500));
+    // Wall-clock backstop for stalled devices, permission prompts and missing onend.
+    const limit = setTimeout(() => {
+      if (ended) return;
+      session.cancel();
+      options.onError?.("listening_timeout");
+    }, 45000);
+    session = this.beginListen({
+      ...options,
+      silenceTimeoutMs: idleMs,
+      onEnd: () => {
+        ended = true;
+        clearTimeout(limit);
+        if (this.currentListen === session) this.currentListen = null;
+        options.onEnd?.();
+      },
+    });
+    if (!ended) this.currentListen = session;
+    return session;
+  }
+
+  private beginListen(options: ListenOptions): ListenSession {
     this.stop();
+    this.wakeBlocked = false;
     this.pauseWakeRecognition();
     this.cleanupMicStream();
 
     if (this.activeRecognition) {
+      const previous = this.activeRecognition;
+      this.activeRecognition = null;
       try {
-        this.activeRecognition.abort();
+        previous.abort();
       } catch {
         // ignore
       }
-      this.activeRecognition = null;
     }
     if (this.commandSilenceTimer !== null) {
       window.clearTimeout(this.commandSilenceTimer);
       this.commandSilenceTimer = null;
     }
 
-    // On-device recognition comes first here too: no upload, no cost, and English only, so fast
-    // speech is never transcribed as another language. The server route is the fallback.
     const Ctor = getSpeechRecognitionCtor();
     const onDevice = this.onDeviceWake === "available";
-    if (!Ctor || (!onDevice && (options.preferServerTranscribe || this.browserSttBroken))) {
-      return this.startStreamingWavListen(options);
-    }
+    if (options.localOnly && (!onDevice || !Ctor)) return this.unavailableListen(options, "local_unavailable");
+    if (!options.localOnly && this.serverAllowed && options.preferServerTranscribe && options.allowServerFallback !== false &&
+        canRecord(this.ensureAudioContext())) return this.startStreamingWavListen(options);
+    if (!Ctor) return this.startStreamingWavListen(options);
 
-    const recognition = new Ctor();
-    recognition.lang = "en-US";
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    if (onDevice) requireOnDevice(recognition);
+    let recognition: SpeechRecognitionLike;
+    try {
+      recognition = new Ctor();
+      recognition.lang = onDevice ? "en-US" : this.browserLang;
+      recognition.continuous = !!options.conversation;
+      recognition.interimResults = true;
+      if (onDevice) requireOnDevice(recognition);
+    } catch (error) {
+      if (microphoneIssue(error) === "mic_denied") return this.unavailableListen(options, "mic_denied");
+      if (onDevice) this.disableWake("unsupported");
+      return this.unavailableListen(options, onDevice ? "local_unavailable" : "mic_unsupported");
+    }
     this.activeRecognition = recognition;
     this.isCommandListening = true;
 
     let finalTranscript = "";
     let lastInterim = "";
-    let timedOut = false;
-    let reportedError = false;
-    let fellBackToWav = false;
-    let wavHandle: { stop: () => void } | null = null;
+    let stopping = false;
 
-    const resetSilenceTimer = () => {
-      if (this.commandSilenceTimer !== null) {
-        window.clearTimeout(this.commandSilenceTimer);
-      }
-      if (options.silenceTimeoutMs && options.silenceTimeoutMs > 0) {
-        this.commandSilenceTimer = window.setTimeout(() => {
-          timedOut = true;
-          try {
-            recognition.stop();
-          } catch {
-            // ignore
-          }
-        }, options.silenceTimeoutMs);
-      }
-    };
-
-    resetSilenceTimer();
-
-    recognition.onresult = (event) => {
-      resetSilenceTimer();
-      let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        if (!res) continue;
-        const transcript = res[0]?.transcript ?? "";
-        if (res.isFinal) {
-          finalTranscript += transcript;
-        } else {
-          interim += transcript;
-        }
-      }
-      if (interim) {
-        lastInterim = normalizeCeceTranscript(interim);
-        options.onInterim?.(lastInterim);
-      }
-    };
-
-    recognition.onerror = (event) => {
-      const err = event.error ?? "mic_error";
-      // On the device, anything but silence or a mic problem means the pack cannot be used here.
-      const onDeviceFailed =
-        onDevice &&
-        err !== "no-speech" &&
-        err !== "aborted" &&
-        err !== "not-allowed" &&
-        err !== "audio-capture";
-      if (onDeviceFailed || err === "network" || err === "service-not-allowed") {
-        if (onDeviceFailed) this.onDeviceWake = "unavailable";
-        else this.browserSttBroken = true;
-        if (!fellBackToWav) {
-          fellBackToWav = true;
-          if (this.commandSilenceTimer !== null) {
-            window.clearTimeout(this.commandSilenceTimer);
-            this.commandSilenceTimer = null;
-          }
-          this.activeRecognition = null;
-          try {
-            recognition.onend = null;
-            recognition.abort();
-          } catch {
-            // ignore
-          }
-          wavHandle = this.startStreamingWavListen(options);
-        }
-        return;
-      }
-      if (err === "not-allowed") {
-        reportedError = true;
-        this.wakeBlocked = true;
-        this.wakeCallbacks?.onStatusChange?.("blocked");
-        options.onError?.("mic_denied");
-        return;
-      }
-      if (err !== "no-speech" && err !== "aborted") {
-        reportedError = true;
-        options.onError?.(err);
-      }
-    };
-
-    recognition.onend = () => {
-      if (fellBackToWav) return;
+    // Detach before aborting. Some browsers deliver onend synchronously with interim words.
+    const release = (abort: boolean) => {
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
       if (this.commandSilenceTimer !== null) {
         window.clearTimeout(this.commandSilenceTimer);
         this.commandSilenceTimer = null;
       }
       this.activeRecognition = null;
       this.isCommandListening = false;
+      if (abort) {
+        try {
+          recognition.abort();
+        } catch {
+          // The browser may already have stopped the recogniser.
+        }
+      }
+    };
 
-      const cleaned = normalizeCeceTranscript(finalTranscript || lastInterim);
+    const finish = () => {
+      if (this.activeRecognition !== recognition) return;
+      if (stopping) return;
+      stopping = true;
+      if (this.commandSilenceTimer !== null) window.clearTimeout(this.commandSilenceTimer);
+      this.commandSilenceTimer = window.setTimeout(() => {
+        if (this.activeRecognition !== recognition) return;
+        complete(true);
+      }, 1000);
+      try {
+        recognition.stop();
+      } catch {
+        recognition.onend?.();
+      }
+    };
+
+    const resetSilenceTimer = () => {
+      if (stopping) return;
+      if (this.commandSilenceTimer !== null) {
+        window.clearTimeout(this.commandSilenceTimer);
+      }
+      if (options.silenceTimeoutMs && typeof window.setTimeout === "function") {
+        this.commandSilenceTimer = window.setTimeout(finish, options.conversation && (lastInterim || finalTranscript) ? (lastInterim ? 1950 : 1150) : options.silenceTimeoutMs);
+      }
+    };
+
+    resetSilenceTimer();
+
+    recognition.onresult = (event) => {
+      if (this.activeRecognition !== recognition) return;
+      // Results include prior final phrases and the latest revision of partials.
+      finalTranscript = lastInterim = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const text = res?.[0]?.transcript?.trim();
+        if (!text) continue;
+        if (res?.isFinal) finalTranscript += " " + text;
+        else lastInterim += " " + text;
+      }
+      options.onInterim?.(normalizeCeceTranscript(finalTranscript + lastInterim));
+      resetSilenceTimer();
+    };
+
+    recognition.onerror = (event) => {
+      if (this.activeRecognition !== recognition) return;
+      const err = event.error ?? "mic_error";
+      if (err === "no-speech" || err === "aborted") {
+        finalTranscript = lastInterim = "";
+        recognition.onend?.();
+        return;
+      }
+      release(true);
+      if (err !== "not-allowed" && err !== "audio-capture") {
+        if (onDevice) this.disableWake("unsupported");
+        this.unavailableListen(options, onDevice ? "local_unavailable" : "needs_stt_provider");
+        return;
+      }
+      this.unavailableListen(options, err === "not-allowed" ? "mic_denied" : err === "audio-capture" ? "mic_missing" : err);
+    };
+
+    const complete = (abort: boolean) => {
+      if (this.activeRecognition !== recognition) return;
+      release(abort);
+
+      const cleaned = normalizeCeceTranscript(finalTranscript + lastInterim);
       if (cleaned) {
         const parsed = parseWakeUtterance(cleaned);
         options.onFinal(
@@ -1740,7 +1535,7 @@ class CeceSpeechController {
             ? parsed.commandAfterWake
             : cleaned,
         );
-      } else if (timedOut || !reportedError) {
+      } else {
         // Ending with nothing heard is silence, whether the timer or the recogniser noticed first.
         // Without this she could stay on "Listening" after a no-speech end.
         options.onSilenceTimeout?.();
@@ -1752,28 +1547,25 @@ class CeceSpeechController {
       }
     };
 
+    recognition.onend = () => complete(false);
     try {
       recognition.start();
-    } catch {
-      this.activeRecognition = null;
-      return this.startStreamingWavListen(options);
+    } catch (error) {
+      release(true);
+      if (microphoneIssue(error) === "mic_denied") return this.unavailableListen(options, "mic_denied");
+      if (onDevice) this.disableWake("unsupported");
+      return this.unavailableListen(options, onDevice ? "local_unavailable" : "mic_unsupported");
     }
 
     return {
+      cancel: () => {
+        if (this.activeRecognition !== recognition) return;
+        release(true);
+        options.onEnd?.();
+        this.scheduleWakeResume(220);
+      },
       stop: () => {
-        if (wavHandle) {
-          wavHandle.stop();
-          return;
-        }
-        if (this.commandSilenceTimer !== null) {
-          window.clearTimeout(this.commandSilenceTimer);
-          this.commandSilenceTimer = null;
-        }
-        try {
-          recognition.stop();
-        } catch {
-          // ignore
-        }
+        finish();
       },
     };
   }

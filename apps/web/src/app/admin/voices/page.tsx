@@ -41,7 +41,7 @@ export default async function VoiceLabPage() {
       <header className="adm-nav">
         <Link className="adm-logo" href="/">
           <img src="/brand/cecortex-logo.svg" alt="" width={28} height={28} />
-          <span><b>CE</b>CORTEX</span>
+          <span><b>CE</b>CORTEX<sup>®</sup></span>
         </Link>
         <nav>
           <Link href="/admin">Overview</Link>
@@ -52,7 +52,7 @@ export default async function VoiceLabPage() {
       <main className="adm-main">
         <p className="adm-tag">Admin</p>
         <h1 className="adm-title">
-          <span className="adm-serif">Voice lab.</span> Every voice, one line.
+          <span className="adm-serif">Voice lab.</span> <span className="adm-fade">Every voice, one line.</span>
         </h1>
         <p className="adm-lede">
           Each voice speaks the same line, one after another. Time is from sending the request to having the whole clip,

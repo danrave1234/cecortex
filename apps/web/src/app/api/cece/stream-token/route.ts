@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { STREAMING_LISTENING_USD_MICROS_PER_SECOND } from "@cecortex/domain";
+import { speechLanguageProfile, STREAMING_LISTENING_USD_MICROS_PER_SECOND } from "@cecortex/domain";
 import { loadAssistantAllowance, recordAssistantUsage, trialEndedResponse } from "../../../../lib/assistantUsage";
 import { authorizeCeceRequest, resolveWorkspace, unknownWorkspaceResponse } from "../../../../lib/ceceAccess";
 import { getCeceServerConfig } from "../../../../lib/ceceServerConfig";
@@ -51,7 +51,7 @@ export async function POST(request: Request) {
       { method: "POST", headers: { "xi-api-key": apiKey }, signal: AbortSignal.timeout(5000), cache: "no-store" },
     );
     if (!res.ok) {
-      console.error("[elevenlabs] realtime token refused", { status: res.status, detail: (await res.text()).slice(0, 300) });
+      console.error("[elevenlabs] realtime token refused", { status: res.status });
       return NextResponse.json({ error: "streaming_unavailable" }, { status: 503 });
     }
     const data = (await res.json()) as { token?: unknown };
@@ -68,11 +68,16 @@ export async function POST(request: Request) {
       source: "web_voice",
     });
     return NextResponse.json(
-      { token: data.token, maxSeconds: STREAM_SESSION_MAX_SECONDS },
+      {
+        token: data.token,
+        maxSeconds: STREAM_SESSION_MAX_SECONDS,
+        // The workspace's language, so the browser cannot pick a different one from the setting.
+        languageCode: speechLanguageProfile(settings.speechLanguage).elevenLabsLanguage,
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
-  } catch (error) {
-    console.error("[elevenlabs] realtime token failed", error instanceof Error ? error.message : error);
+  } catch {
+    console.error("[elevenlabs] realtime token failed");
     return NextResponse.json({ error: "streaming_unavailable" }, { status: 503 });
   }
 }

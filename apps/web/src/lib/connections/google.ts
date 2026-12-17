@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createAdminClient } from "../supabase/server";
+import { isValidCalendarRange, isValidCalendarTime } from "./calendarTime";
 import { openSecret, sealSecret, secretBoxReady } from "./secretBox";
 
 /**
@@ -18,7 +19,7 @@ export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.compose",
-  // Sending on its own needs its own permission; drafts and reading work without it.
+  // Users can grant send-only access without granting draft management.
   "https://www.googleapis.com/auth/gmail.send",
 ] as const;
 
@@ -98,7 +99,8 @@ async function tokenRequest(body: Record<string, string>): Promise<TokenResponse
     body: new URLSearchParams(body),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  const data = (await res.json().catch(() => ({}))) as TokenResponse;
+  const data = (await res.json().catch(() => null)) as TokenResponse | null;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return { error: "invalid_response" };
   if (!res.ok && !data.error) data.error = `http_${res.status}`;
   return data;
 }
@@ -127,6 +129,31 @@ export interface GoogleConnectionStatus {
   status: "active" | "expired" | null;
   /** True when every Google permission Cece uses was granted. */
   complete: boolean;
+  capabilities: GoogleCapabilities;
+}
+
+export interface GoogleCapabilities {
+  readEmail: boolean;
+  draftEmail: boolean;
+  sendEmail: boolean;
+  readCalendar: boolean;
+  createEvent: boolean;
+}
+
+// Google may grant a subset, or a broader, previously granted scope. In particular,
+// Gmail's compose scope includes sending. Cece still requires a separate send approval.
+export function googleCapabilities(scopes: string[]): GoogleCapabilities {
+  const has = (scope: string) => scopes.includes(`https://www.googleapis.com/auth/${scope}`);
+  const mail = scopes.includes("https://mail.google.com/") || has("gmail.modify");
+  const draftEmail = mail || has("gmail.compose");
+  const createEvent = has("calendar") || has("calendar.events") || has("calendar.events.owned");
+  return {
+    readEmail: mail || has("gmail.readonly"),
+    draftEmail,
+    sendEmail: draftEmail || has("gmail.send"),
+    readCalendar: createEvent || has("calendar.readonly") || has("calendar.events.readonly") || has("calendar.events.owned.readonly"),
+    createEvent,
+  };
 }
 
 interface ConnectionRow {
@@ -137,12 +164,14 @@ interface ConnectionRow {
   access_token_enc: string | null;
   access_token_expires_at: string | null;
   status: "active" | "expired";
+  updated_at: string;
+  metadata: { sent?: { day?: string; count?: number }; [key: string]: unknown };
 }
 
 async function readConnection(userId: string, tenantId: string): Promise<ConnectionRow | null> {
   const { data, error } = await admin()
     .from("user_connections")
-    .select("id, account_email, scopes, refresh_token_enc, access_token_enc, access_token_expires_at, status")
+    .select("id, account_email, scopes, refresh_token_enc, access_token_enc, access_token_expires_at, status, metadata, updated_at")
     .eq("user_id", userId)
     .eq("tenant_id", tenantId)
     .eq("provider", "google")
@@ -153,12 +182,14 @@ async function readConnection(userId: string, tenantId: string): Promise<Connect
 
 export async function googleStatus(userId: string, tenantId: string): Promise<GoogleConnectionStatus> {
   const row = await readConnection(userId, tenantId);
-  if (!row) return { connected: false, email: null, status: null, complete: false };
+  const capabilities = googleCapabilities(row?.status === "active" ? row.scopes : []);
+  if (!row) return { connected: false, email: null, status: null, complete: false, capabilities };
   return {
     connected: true,
     email: row.account_email,
     status: row.status,
-    complete: GOOGLE_SCOPES.every((s) => s === "openid" || s === "email" || row.scopes.includes(s)),
+    complete: Object.values(capabilities).every(Boolean),
+    capabilities,
   };
 }
 
@@ -225,17 +256,28 @@ export class GoogleNotConnected extends Error {
   }
 }
 
-/** A working access token, refreshed when it is about to expire. */
-async function accessToken(userId: string, tenantId: string): Promise<string> {
+export class GoogleOperationError extends Error {
+  constructor(readonly reason: "account_changed" | "missing_scope" | "invalid_event" | "invalid_email" | "unconfirmed") {
+    super(reason);
+  }
+}
+
+/** Keep the account, grants and bearer together for the entire operation. */
+async function authorizeGoogle(userId: string, tenantId: string, operation: keyof GoogleCapabilities, expectedAccount?: string) {
   const cfg = googleConfig();
   if (!cfg || !secretBoxReady()) throw new GoogleNotConnected("not_configured");
   const row = await readConnection(userId, tenantId);
   if (!row) throw new GoogleNotConnected("not_connected");
   if (row.status === "expired") throw new GoogleNotConnected("expired");
+  if (expectedAccount !== undefined &&
+      (!expectedAccount?.trim() || row.account_email?.trim().toLowerCase() !== expectedAccount.trim().toLowerCase())) {
+    throw new GoogleOperationError("account_changed");
+  }
+  if (!googleCapabilities(row.scopes)[operation]) throw new GoogleOperationError("missing_scope");
 
   const expiresAt = row.access_token_expires_at ? Date.parse(row.access_token_expires_at) : 0;
   const cached = row.access_token_enc ? openSecret(row.access_token_enc) : null;
-  if (cached && expiresAt - Date.now() > 60_000) return cached;
+  if (cached && expiresAt - Date.now() > 60_000) return { token: cached, row };
 
   const refresh = openSecret(row.refresh_token_enc);
   if (!refresh) throw new GoogleNotConnected("expired");
@@ -245,37 +287,86 @@ async function accessToken(userId: string, tenantId: string): Promise<string> {
     refresh_token: refresh,
     grant_type: "refresh_token",
   });
-  if (!tokens.access_token) {
-    // Revoked at Google, or the password changed: the person has to connect again.
+  if (tokens.error || !tokens.access_token?.trim()) {
     if (tokens.error === "invalid_grant") {
-      await admin().from("user_connections").update({ status: "expired", access_token_enc: null }).eq("id", row.id);
+      await admin().from("user_connections")
+        .update({ status: "expired", access_token_enc: null })
+        .eq("id", row.id).eq("updated_at", row.updated_at);
       throw new GoogleNotConnected("expired");
     }
-    throw new Error(`Google token refresh failed: ${tokens.error ?? "unknown"}`);
+    throw new Error("Google token refresh failed.");
   }
-  await admin()
-    .from("user_connections")
+
+  // Don't let a slow refresh overwrite a newly reconnected account.
+  const scopes = tokens.scope === undefined ? row.scopes : tokens.scope.split(/\s+/).filter(Boolean);
+  const { data, error } = await admin().from("user_connections")
     .update({
       access_token_enc: sealSecret(tokens.access_token),
       access_token_expires_at: new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000).toISOString(),
+      scopes,
     })
-    .eq("id", row.id);
-  return tokens.access_token;
+    .eq("id", row.id).eq("updated_at", row.updated_at).select("updated_at").maybeSingle();
+  if (error) throw new Error("Could not save the refreshed Google connection.");
+  if (!data) {
+    // A parallel read may have refreshed this same account first. Only reuse its
+    // saved bearer if the installation, account and permission still match.
+    const current = await readConnection(userId, tenantId);
+    if (!current || current.id !== row.id || current.status !== "active" ||
+        current.refresh_token_enc !== row.refresh_token_enc || current.account_email !== row.account_email) {
+      throw new GoogleOperationError("account_changed");
+    }
+    if (!googleCapabilities(current.scopes)[operation]) throw new GoogleOperationError("missing_scope");
+    const token = current.access_token_enc && openSecret(current.access_token_enc);
+    if (!token || !(Date.parse(current.access_token_expires_at ?? "") > Date.now())) {
+      throw new GoogleNotConnected("expired");
+    }
+    return { token, row: current };
+  }
+  if (!googleCapabilities(scopes)[operation]) throw new GoogleOperationError("missing_scope");
+  return { token: tokens.access_token, row: { ...row, updated_at: data.updated_at, scopes } };
 }
 
-async function googleFetch<T>(userId: string, tenantId: string, url: string, init: RequestInit = {}): Promise<T> {
-  const token = await accessToken(userId, tenantId);
+class GoogleRequestError extends Error {
+  constructor(readonly status: number) {
+    // Google's error body may contain the email, query or event itself.
+    super(`Google request failed (${status}).`);
+  }
+}
+
+async function googleFetch<T>(token: string, url: string, body?: object): Promise<T> {
+  const writing = body !== undefined;
   const res = await fetch(url, {
-    ...init,
-    headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    method: writing ? "POST" : "GET",
+    body: writing ? JSON.stringify(body) : undefined,
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     signal: AbortSignal.timeout(TIMEOUT_MS),
+    cache: "no-store",
+    redirect: "error",
+  }).catch(() => {
+    if (writing) throw new GoogleOperationError("unconfirmed");
+    throw new Error("Could not reach Google.");
   });
   if (res.status === 401) throw new GoogleNotConnected("expired");
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(`Google answered ${res.status}: ${detail.slice(0, 200)}`);
+  if (res.status === 403) {
+    const detail = await res.json().catch(() => null);
+    if (detail?.error?.errors?.some?.((issue: { reason?: string }) => issue.reason === "insufficientPermissions") ||
+        detail?.error?.details?.some?.((issue: { reason?: string }) => issue.reason === "ACCESS_TOKEN_SCOPE_INSUFFICIENT")) {
+      throw new GoogleOperationError("missing_scope");
+    }
   }
-  return (await res.json()) as T;
+  if (writing && (res.status === 408 || res.status >= 500)) throw new GoogleOperationError("unconfirmed");
+  if (!res.ok) throw new GoogleRequestError(res.status);
+  const result = await res.json().catch(() => null);
+  if (!result || typeof result !== "object" || Array.isArray(result) || result.error) {
+    if (writing) throw new GoogleOperationError("unconfirmed");
+    throw new Error("Invalid Google response.");
+  }
+  return result as T;
+}
+
+function confirmedId(id: unknown): string {
+  if (typeof id !== "string" || !id.trim() || /\s/.test(id)) throw new GoogleOperationError("unconfirmed");
+  return id;
 }
 
 // ---------- Calendar ----------
@@ -302,33 +393,56 @@ interface RawEvent {
 }
 
 function summarizeEvent(e: RawEvent): CalendarEventSummary {
+  const start = e.start?.dateTime ?? e.start?.date;
+  const end = e.end?.dateTime ?? e.end?.date;
+  if (!e.id?.trim() || !isValidCalendarTime(start) || !isValidCalendarTime(end) ||
+      (start.length === 10) !== (end.length === 10) || Date.parse(start) >= Date.parse(end)) {
+    throw new Error("Invalid Google Calendar event.");
+  }
   return {
     id: e.id,
     title: (e.summary ?? "(no title)").slice(0, 200),
-    start: e.start?.dateTime ?? e.start?.date ?? "",
-    end: e.end?.dateTime ?? e.end?.date ?? "",
-    allDay: Boolean(e.start?.date && !e.start?.dateTime),
+    start,
+    end,
+    allDay: start.length === 10,
     location: e.location?.slice(0, 200) ?? null,
     attendees: (e.attendees ?? []).map((a) => a.displayName ?? a.email ?? "").filter(Boolean).slice(0, 10),
-    link: e.htmlLink ?? null,
+    link: e.htmlLink && /^https:\/\/(?:www|calendar)\.google\.com\//i.test(e.htmlLink) ? e.htmlLink : null,
   };
 }
 
 export async function listCalendarEvents(
   userId: string,
   tenantId: string,
-  opts: { from: string; to: string; query?: string; max?: number },
+  opts: { from: string; to: string; query?: string; max?: number; onTruncated?: () => void },
 ): Promise<CalendarEventSummary[]> {
+  if (!isValidCalendarTime(opts.from) || !isValidCalendarTime(opts.to) ||
+      opts.from.length === 10 || opts.to.length === 10 || Date.parse(opts.from) >= Date.parse(opts.to)) {
+    throw new GoogleOperationError("invalid_event");
+  }
+  const { token } = await authorizeGoogle(userId, tenantId, "readCalendar");
+  const limit = Math.min(Math.max(opts.max ?? 15, 1), 25);
   const params = new URLSearchParams({
-    timeMin: opts.from,
-    timeMax: opts.to,
+    timeMin: new Date(opts.from).toISOString(),
+    timeMax: new Date(opts.to).toISOString(),
     singleEvents: "true",
     orderBy: "startTime",
-    maxResults: String(Math.min(Math.max(opts.max ?? 15, 1), 25)),
+    maxResults: String(limit),
   });
   if (opts.query) params.set("q", opts.query.slice(0, 120));
-  const data = await googleFetch<{ items?: RawEvent[] }>(userId, tenantId, `${CALENDAR}/events?${params.toString()}`);
-  return (data.items ?? []).map(summarizeEvent);
+  const events: CalendarEventSummary[] = [];
+  // Calendar can return a short (even empty) page with a continuation token.
+  for (let page = 0; page < 3; page++) {
+    const data = await googleFetch<{ items?: RawEvent[]; nextPageToken?: string }>(token, `${CALENDAR}/events?${params}`);
+    if (!Array.isArray(data.items)) throw new Error("Invalid Google Calendar response.");
+    events.push(...data.items.map(summarizeEvent));
+    if (!data.nextPageToken) return events;
+    if (events.length >= limit) break;
+    params.set("pageToken", data.nextPageToken);
+    params.set("maxResults", String(limit - events.length));
+  }
+  opts.onTruncated?.();
+  return events;
 }
 
 export interface NewCalendarEvent {
@@ -341,21 +455,39 @@ export interface NewCalendarEvent {
   attendees?: string[];
 }
 
-export async function createCalendarEvent(userId: string, tenantId: string, ev: NewCalendarEvent): Promise<CalendarEventSummary> {
-  const allDay = /^\d{4}-\d{2}-\d{2}$/.test(ev.start);
-  const when = (value: string) => (allDay ? { date: value } : { dateTime: value, timeZone: ev.timeZone });
-  const created = await googleFetch<RawEvent>(userId, tenantId, `${CALENDAR}/events`, {
-    method: "POST",
-    body: JSON.stringify({
-      summary: ev.title,
-      description: ev.description,
-      location: ev.location,
-      start: when(ev.start),
-      end: when(ev.end),
-      attendees: ev.attendees?.map((email) => ({ email })),
-    }),
+const EMAIL_ADDRESS = /^[^@\s,;<>\x00-\x1f\x7f]+@[^@\s,;<>\x00-\x1f\x7f]+\.[^@\s,;<>\x00-\x1f\x7f]+$/;
+
+export async function createCalendarEvent(
+  userId: string, tenantId: string, ev: NewCalendarEvent, expectedAccount?: string,
+): Promise<CalendarEventSummary> {
+  if (!ev.title.trim() || !isValidCalendarRange(ev.start, ev.end, ev.timeZone) ||
+      ev.attendees?.some((email) => !EMAIL_ADDRESS.test(email))) {
+    throw new GoogleOperationError("invalid_event");
+  }
+  const allDay = ev.start.length === 10;
+  const when = (value: string) => allDay ? { date: value } : {
+    dateTime: value.replace(/(T\d{2}:\d{2})(Z|[+-])/, "$1:00$2"),
+    timeZone: ev.timeZone,
+  };
+  const { token } = await authorizeGoogle(userId, tenantId, "createEvent", expectedAccount);
+  const created = await googleFetch<RawEvent>(token, `${CALENDAR}/events`, {
+    summary: ev.title,
+    description: ev.description,
+    location: ev.location,
+    start: when(ev.start),
+    end: when(ev.end),
+    attendees: ev.attendees?.map((email) => ({ email })),
   });
-  return summarizeEvent(created);
+  try {
+    confirmedId(created.id);
+    const event = summarizeEvent(created);
+    if (event.allDay === allDay && Date.parse(event.start) === Date.parse(ev.start) && Date.parse(event.end) === Date.parse(ev.end)) {
+      return event;
+    }
+  } catch {
+    // The request may already have added the event. Don't suggest another insert.
+  }
+  throw new GoogleOperationError("unconfirmed");
 }
 
 // ---------- Gmail ----------
@@ -378,8 +510,9 @@ interface RawMessage {
 
 interface RawPart {
   mimeType?: string;
+  filename?: string;
   headers?: Array<{ name: string; value: string }>;
-  body?: { data?: string };
+  body?: { data?: string; attachmentId?: string; size?: number };
   parts?: RawPart[];
 }
 
@@ -391,56 +524,10 @@ function decodeEntities(text: string): string {
   return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
 }
 
-export async function searchEmail(userId: string, tenantId: string, query: string, max = 8): Promise<EmailSummary[]> {
-  const params = new URLSearchParams({ q: query.slice(0, 200), maxResults: String(Math.min(Math.max(max, 1), 10)) });
-  const list = await googleFetch<{ messages?: Array<{ id: string }> }>(userId, tenantId, `${GMAIL}/messages?${params.toString()}`);
-  const ids = (list.messages ?? []).map((m) => m.id);
-  const messages = await Promise.all(
-    ids.map((id) =>
-      googleFetch<RawMessage>(
-        userId,
-        tenantId,
-        `${GMAIL}/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`,
-      ),
-    ),
-  );
-  return messages.map((m) => ({
-    id: m.id,
-    from: header(m, "From").slice(0, 200),
-    subject: header(m, "Subject").slice(0, 200) || "(no subject)",
-    date: header(m, "Date").slice(0, 60),
-    snippet: decodeEntities(m.snippet ?? "").slice(0, 240),
-    unread: (m.labelIds ?? []).includes("UNREAD"),
-  }));
-}
+const MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-function plainText(part: RawPart | undefined): string {
-  if (!part) return "";
-  if (part.mimeType === "text/plain" && part.body?.data) {
-    return Buffer.from(part.body.data, "base64url").toString("utf8");
-  }
-  for (const child of part.parts ?? []) {
-    const text = plainText(child);
-    if (text) return text;
-  }
-  if (part.mimeType === "text/html" && part.body?.data) {
-    return Buffer.from(part.body.data, "base64url")
-      .toString("utf8")
-      .replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ")
-      .replace(/<br\s*\/?>|<\/p>/gi, "\n")
-      .replace(/<[^>]+>/g, " ");
-  }
-  return "";
-}
-
-export async function readEmail(userId: string, tenantId: string, id: string): Promise<EmailSummary & { body: string }> {
-  if (!/^[A-Za-z0-9_-]{6,64}$/.test(id)) throw new Error("That is not an email id.");
-  const msg = await googleFetch<RawMessage>(userId, tenantId, `${GMAIL}/messages/${id}?format=full`);
-  const body = decodeEntities(plainText(msg.payload))
-    .replace(/\r/g, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
-    .slice(0, 5000);
+function emailSummary(msg: RawMessage, expectedId: string): EmailSummary {
+  if (msg.id !== expectedId || !msg.payload || typeof msg.payload !== "object") throw new Error("Invalid Gmail response.");
   return {
     id: msg.id,
     from: header(msg, "From").slice(0, 200),
@@ -448,19 +535,93 @@ export async function readEmail(userId: string, tenantId: string, id: string): P
     date: header(msg, "Date").slice(0, 60),
     snippet: decodeEntities(msg.snippet ?? "").slice(0, 240),
     unread: (msg.labelIds ?? []).includes("UNREAD"),
-    body,
   };
 }
 
-/** A header value that is safe to put in a raw message: no line breaks, non-ASCII encoded. */
-function headerValue(value: string): string {
-  const flat = value.replace(/[\r\n]+/g, " ").trim();
-  return /^[\x20-\x7e]*$/.test(flat) ? flat : `=?UTF-8?B?${Buffer.from(flat, "utf8").toString("base64")}?=`;
+export async function searchEmail(userId: string, tenantId: string, query: string, max = 8): Promise<EmailSummary[]> {
+  const params = new URLSearchParams({ q: query.slice(0, 200), maxResults: String(Math.min(Math.max(max, 1), 10)) });
+  const { token } = await authorizeGoogle(userId, tenantId, "readEmail");
+  const list = await googleFetch<{ messages?: Array<{ id: string }>; resultSizeEstimate?: number }>(token, `${GMAIL}/messages?${params}`);
+  if (!list.messages && list.resultSizeEstimate !== 0) throw new Error("Invalid Gmail search response.");
+  const ids = (list.messages ?? []).map((m) => m.id);
+  const messages = await Promise.all(ids.map(async (id) => {
+    if (typeof id !== "string" || !MESSAGE_ID.test(id)) throw new Error("Invalid Gmail message identifier.");
+    try {
+      const msg = await googleFetch<RawMessage>(
+        token, `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`,
+      );
+      return emailSummary(msg, id);
+    } catch (error) {
+      // A message deleted between list and get shouldn't hide the remaining matches.
+      if (error instanceof GoogleRequestError && error.status === 404) return null;
+      throw error;
+    }
+  }));
+  return messages.filter((message): message is EmailSummary => message !== null);
 }
 
-/** The raw RFC 2822 message Gmail takes, base64url. */
-function rawMessage(draft: { to?: string; subject: string; body: string }): string {
-  const to = draft.to && /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(draft.to) ? draft.to : "";
+/** Inspect only the main message. Skip attached text files and forwarded messages. */
+function bodyPart(part: RawPart, mimeType: string): RawPart | undefined {
+  if (part.filename || part.headers?.some((h) =>
+    h.name.toLowerCase() === "content-disposition" && /^\s*attachment\b/i.test(h.value))) return;
+  const type = part.mimeType?.toLowerCase();
+  if (type === mimeType && (part.body?.data || part.body?.attachmentId)) return part;
+  if (type?.startsWith("message/")) return;
+  for (const child of part.parts ?? []) {
+    const match = bodyPart(child, mimeType);
+    if (match) return match;
+  }
+}
+
+async function messageBody(token: string, id: string, payload: RawPart): Promise<string> {
+  const part = bodyPart(payload, "text/plain") ?? bodyPart(payload, "text/html");
+  let data = part?.body?.data;
+  const attachmentId = part?.body?.attachmentId;
+  // Some inline MIME bodies are stored separately, even when they aren't attachments.
+  if (!data && attachmentId && /^[\w-]+$/.test(attachmentId) && (part?.body?.size ?? 0) <= 1_000_000) {
+    const body = await googleFetch<{ data?: string }>(token, `${GMAIL}/messages/${id}/attachments/${attachmentId}`);
+    data = body.data;
+  }
+  if (!data) return "";
+  let text = Buffer.from(data, "base64url").toString("utf8");
+  if (part?.mimeType?.toLowerCase() === "text/html") {
+    text = decodeEntities(text.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<br\s*\/?>|<\/p>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " "));
+  }
+  return text.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 5000);
+}
+
+export async function readEmail(userId: string, tenantId: string, id: string): Promise<EmailSummary & { body: string }> {
+  if (!MESSAGE_ID.test(id)) throw new GoogleOperationError("invalid_email");
+  const { token } = await authorizeGoogle(userId, tenantId, "readEmail");
+  const msg = await googleFetch<RawMessage>(token, `${GMAIL}/messages/${id}?format=full`);
+  const summary = emailSummary(msg, id);
+  const body = await messageBody(token, id, msg.payload!);
+  return { ...summary, body };
+}
+
+/** Fold long UTF-8 subjects between encoded words, never inside a multibyte character. */
+function headerValue(value: string): string {
+  const flat = value.replace(/[\r\n]+/g, " ").trim();
+  if (/^[\x20-\x7e]*$/.test(flat)) return flat;
+  const words: string[] = [];
+  let word = "";
+  for (const char of flat) {
+    if (Buffer.byteLength(word + char) > 45) {
+      words.push(word);
+      word = "";
+    }
+    word += char;
+  }
+  words.push(word);
+  return words.map((s) => `=?UTF-8?B?${Buffer.from(s).toString("base64")}?=`).join("\r\n ");
+}
+
+function rawMessage(draft: { to?: string; subject: string; body: string }, sending: boolean): string {
+  const { to } = draft;
+  if ((sending && !to) || (to && !EMAIL_ADDRESS.test(to)) || !draft.body.trim()) {
+    throw new GoogleOperationError("invalid_email");
+  }
   const raw = [
     ...(to ? [`To: ${to}`] : []),
     `Subject: ${headerValue(draft.subject)}`,
@@ -468,7 +629,7 @@ function rawMessage(draft: { to?: string; subject: string; body: string }): stri
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
-    Buffer.from(draft.body, "utf8").toString("base64"),
+    Buffer.from(draft.body, "utf8").toString("base64").replace(/.{76}(?=.)/g, "$&\r\n"),
   ].join("\r\n");
   return Buffer.from(raw, "utf8").toString("base64url");
 }
@@ -480,49 +641,65 @@ export class SendLimitReached extends Error {
 }
 
 /**
- * Sends an email from the person's Gmail. Counted per day on their connection, so a runaway
- * conversation cannot send more than `dailyLimit` emails.
+ * Reserve before contacting Gmail. The database updates updated_at on each change,
+ * so concurrent approvals cannot both consume the same final slot. A timed-out send
+ * might have been accepted by Gmail and must continue to count against the limit.
  */
+async function reserveSend(userId: string, tenantId: string, dailyLimit: number, expectedAccount?: string) {
+  if (!Number.isSafeInteger(dailyLimit) || dailyLimit < 1) throw new SendLimitReached();
+  const today = new Date().toISOString().slice(0, 10);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const auth = await authorizeGoogle(userId, tenantId, "sendEmail", expectedAccount);
+    const { id, metadata, updated_at } = auth.row;
+    const count = metadata?.sent?.day === today ? metadata.sent.count ?? 0 : 0;
+    if (!Number.isSafeInteger(count) || count < 0 || count >= dailyLimit) throw new SendLimitReached();
+    const { data, error } = await admin().from("user_connections")
+      .update({ metadata: { ...metadata, sent: { day: today, count: count + 1 } } })
+      .eq("id", id).eq("updated_at", updated_at).select("id").maybeSingle();
+    if (error) throw new Error("Could not reserve the daily Gmail allowance.");
+    if (data?.id === id) return auth;
+  }
+  throw new Error("Another action changed the Gmail allowance.");
+}
+
+function mailLink(row: ConnectionRow, fragment: string) {
+  const account = row.account_email ? `?authuser=${encodeURIComponent(row.account_email)}` : "";
+  return `https://mail.google.com/mail/${account}#${fragment}`;
+}
+
 export async function sendGmail(
   userId: string,
   tenantId: string,
   email: { to: string; subject: string; body: string },
   dailyLimit: number,
+  expectedAccount?: string,
 ): Promise<{ id: string; link: string }> {
-  const row = await admin()
-    .from("user_connections")
-    .select("id, metadata")
-    .eq("user_id", userId)
-    .eq("tenant_id", tenantId)
-    .eq("provider", "google")
-    .maybeSingle();
-  if (!row.data) throw new GoogleNotConnected("not_connected");
-  const metadata = ((row.data as { metadata?: Record<string, unknown> }).metadata ?? {}) as {
-    sent?: { day?: string; count?: number };
-  };
-  const today = new Date().toISOString().slice(0, 10);
-  const sentToday = metadata.sent?.day === today ? (metadata.sent.count ?? 0) : 0;
-  if (sentToday >= dailyLimit) throw new SendLimitReached();
-
-  const sent = await googleFetch<{ id: string; threadId?: string }>(userId, tenantId, `${GMAIL}/messages/send`, {
-    method: "POST",
-    body: JSON.stringify({ raw: rawMessage(email) }),
-  });
-  await admin()
-    .from("user_connections")
-    .update({ metadata: { ...metadata, sent: { day: today, count: sentToday + 1 } } })
-    .eq("id", (row.data as { id: string }).id);
-  return { id: sent.id, link: `https://mail.google.com/mail/u/0/#sent/${sent.threadId ?? sent.id}` };
+  const raw = rawMessage(email, true);
+  const { token, row } = await reserveSend(userId, tenantId, dailyLimit, expectedAccount);
+  const sent = await googleFetch<{ id?: string; threadId?: string }>(token, `${GMAIL}/messages/send`, { raw });
+  const id = confirmedId(sent.id);
+  const thread = typeof sent.threadId === "string" && MESSAGE_ID.test(sent.threadId) ? sent.threadId : id;
+  return { id, link: mailLink(row, `sent/${encodeURIComponent(thread)}`) };
 }
 
 export async function createGmailDraft(
   userId: string,
   tenantId: string,
   draft: { to?: string; subject: string; body: string },
+  expectedAccount?: string,
 ): Promise<{ id: string; link: string }> {
-  const created = await googleFetch<{ id: string; message?: { id: string } }>(userId, tenantId, `${GMAIL}/drafts`, {
-    method: "POST",
-    body: JSON.stringify({ message: { raw: rawMessage(draft) } }),
-  });
-  return { id: created.id, link: `https://mail.google.com/mail/u/0/#drafts?compose=${created.message?.id ?? ""}` };
+  const raw = rawMessage(draft, false);
+  const { token, row } = await authorizeGoogle(userId, tenantId, "draftEmail", expectedAccount);
+  const created = await googleFetch<{ id?: string; message?: { id?: string } }>(token, `${GMAIL}/drafts`, { message: { raw } });
+  const id = confirmedId(created.id);
+  const message = created.message?.id;
+  const target = message && MESSAGE_ID.test(message) ? `drafts?compose=${message}` : "drafts";
+  return { id, link: mailLink(row, target) };
+}
+
+/** Server-only. Use the existing Google grant for the caller's primary calendar. */
+export async function boardGoogleGrant(user:string,tenant:string){
+  const {token,row}=await authorizeGoogle(user,tenant,"createEvent");
+  if(!row.account_email)throw Error("Missing calendar identity");
+  return {token,account:row.account_email.toLowerCase()};
 }

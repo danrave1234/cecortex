@@ -20,6 +20,8 @@ export async function GET(request: Request) {
   ]);
 
   return NextResponse.json({
+    // Preview only. This does not authorize account linking, inference, or a change of payer.
+    ...(process.env.CECE_CHATGPT_PLAN_PREVIEW === "true" ? { chatgptPlanPreview: true } : {}),
     hasOpenAiKey: Boolean(cfg.openAiApiKey),
     model: cfg.openAiModel,
     ttsProvider: cfg.ttsProvider,

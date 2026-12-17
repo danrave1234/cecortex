@@ -1,10 +1,9 @@
+import { isUuid } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import { authorizeCeceRequest, resolveWorkspace, unknownWorkspaceResponse } from "../../../../lib/ceceAccess";
 import { createNote, deleteNote, listNotes, updateNote } from "../../../../lib/workspaceNotes";
 
 export const runtime = "nodejs";
-
-const NOTE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
   try {
@@ -65,7 +64,7 @@ export async function PATCH(request: Request) {
   if (!body) return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   const workspace = await resolveWorkspace(body.tenantId, access);
   if (!workspace) return unknownWorkspaceResponse();
-  if (typeof body.id !== "string" || !NOTE_ID.test(body.id)) {
+  if (!isUuid(body.id)) {
     return NextResponse.json({ error: "Unknown note." }, { status: 404 });
   }
   try {
@@ -84,7 +83,7 @@ export async function DELETE(request: Request) {
   const workspace = await resolveWorkspace(params.get("tenantId"), access);
   if (!workspace) return unknownWorkspaceResponse();
   const id = params.get("id") ?? "";
-  if (!NOTE_ID.test(id)) return NextResponse.json({ error: "Unknown note." }, { status: 404 });
+  if (!isUuid(id)) return NextResponse.json({ error: "Unknown note." }, { status: 404 });
   try {
     const removed = await deleteNote(workspace.tenantId, id);
     return removed ? NextResponse.json({ ok: true }) : NextResponse.json({ error: "Unknown note." }, { status: 404 });

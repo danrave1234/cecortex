@@ -1,4 +1,5 @@
-import { WORKSPACE_PROFILE_LIMITS } from "@cecortex/domain";
+import { isSpeechLanguage, WORKSPACE_PROFILE_LIMITS, type SpeechLanguage } from "@cecortex/domain";
+import { CHAT_MODELS, type ChatModel } from "./chat/modelRegistry";
 import type { TtsProviderPreference } from "./ceceServerConfig";
 import { createAdminClient } from "./supabase/server";
 
@@ -10,18 +11,7 @@ import { createAdminClient } from "./supabase/server";
  * the model, because it decides what each reply costs.
  */
 
-/** Models an admin may give a workspace. Anything else is refused before it reaches the database. */
-export const CHAT_MODELS = [
-  "gpt-5.4-mini",
-  "gpt-5.6-luna",
-  "gpt-5.6-terra",
-  "gpt-5.4",
-  "gpt-5.5",
-  "gpt-5.5-pro",
-  "gpt-4.1-mini",
-  "gpt-4.1",
-] as const;
-export type ChatModel = (typeof CHAT_MODELS)[number];
+export { CHAT_MODELS, type ChatModel };
 
 /** Speech engines a workspace may choose: ElevenLabs (paid, within the plan) or Edge (free). */
 export const WORKSPACE_VOICE_ENGINES = ["elevenlabs", "edge"] as const;
@@ -41,6 +31,8 @@ export interface WorkspaceSettings {
   listeningEngine: ListeningEngine;
   /** Free voices and the browser's own listening, so only replies use credits. */
   creditSaver: boolean;
+  /** The language people speak to Cece in: English, or Filipino mixed with English. */
+  speechLanguage: SpeechLanguage;
 }
 
 export const LISTENING_ENGINES = ["standard", "streaming"] as const;
@@ -68,6 +60,7 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
   assistantPurpose: "",
   listeningEngine: "standard",
   creditSaver: false,
+  speechLanguage: "en",
 };
 
 /** Trims and caps a profile text to what the database accepts. */
@@ -95,15 +88,20 @@ export function voiceChoice(settings: WorkspaceSettings): { provider: TtsProvide
   return settings.voiceEngine && settings.voiceId ? { provider: settings.voiceEngine, voice: settings.voiceId } : null;
 }
 
+const SETTINGS_COLUMNS = "voice_provider, voice_id, chat_model, business_profile, assistant_purpose, listening_engine, credit_saver";
+/** Postgres's code for a column that does not exist. */
+const UNDEFINED_COLUMN = "42703";
+
 /** A workspace's settings; the defaults when none are stored or they cannot be read. */
 export async function readWorkspaceSettings(tenantId: string): Promise<WorkspaceSettings> {
   const client = createAdminClient();
   if (!client) return DEFAULT_WORKSPACE_SETTINGS;
-  const { data, error } = await client
-    .from("tenant_assistant_settings")
-    .select("voice_provider, voice_id, chat_model, business_profile, assistant_purpose, listening_engine, credit_saver")
-    .eq("tenant_id", tenantId)
-    .maybeSingle();
+  const read = (columns: string) =>
+    client.from("tenant_assistant_settings").select(columns).eq("tenant_id", tenantId).maybeSingle();
+  let { data, error } = await read(`${SETTINGS_COLUMNS}, speech_language`);
+  // A web release can reach a database whose speech-language migration has not run yet. Reading
+  // the rest keeps every other setting, and credit saver, as the workspace chose them.
+  if (error?.code === UNDEFINED_COLUMN) ({ data, error } = await read(SETTINGS_COLUMNS));
   if (error) {
     // A reply still goes out with the defaults; the cause is logged for the operator.
     console.error("[settings] could not read workspace settings", { tenantId, error: error.message });
@@ -111,14 +109,16 @@ export async function readWorkspaceSettings(tenantId: string): Promise<Workspace
     return { ...DEFAULT_WORKSPACE_SETTINGS, creditSaver: true };
   }
   if (!data) return DEFAULT_WORKSPACE_SETTINGS;
+  const row = data as unknown as Record<string, unknown>;
   return {
-    voiceEngine: isWorkspaceVoiceEngine(data.voice_provider) ? data.voice_provider : null,
-    voiceId: isVoiceId(data.voice_id) ? data.voice_id.trim() : null,
-    chatModel: isChatModel(data.chat_model) ? data.chat_model : null,
-    businessProfile: typeof data.business_profile === "string" ? data.business_profile : "",
-    assistantPurpose: typeof data.assistant_purpose === "string" ? data.assistant_purpose : "",
-    listeningEngine: isListeningEngine(data.listening_engine) ? data.listening_engine : "standard",
-    creditSaver: data.credit_saver === true,
+    voiceEngine: isWorkspaceVoiceEngine(row.voice_provider) ? row.voice_provider : null,
+    voiceId: isVoiceId(row.voice_id) ? row.voice_id.trim() : null,
+    chatModel: isChatModel(row.chat_model) ? row.chat_model : null,
+    businessProfile: typeof row.business_profile === "string" ? row.business_profile : "",
+    assistantPurpose: typeof row.assistant_purpose === "string" ? row.assistant_purpose : "",
+    listeningEngine: isListeningEngine(row.listening_engine) ? row.listening_engine : "standard",
+    creditSaver: row.credit_saver === true,
+    speechLanguage: isSpeechLanguage(row.speech_language) ? row.speech_language : "en",
   };
 }
 
@@ -136,6 +136,7 @@ export async function saveWorkspaceSettings(
     assistantPurpose?: string;
     listeningEngine?: ListeningEngine;
     creditSaver?: boolean;
+    speechLanguage?: SpeechLanguage;
   },
 ): Promise<WorkspaceSettings> {
   const client = createAdminClient();
@@ -150,6 +151,7 @@ export async function saveWorkspaceSettings(
   if (patch.assistantPurpose !== undefined) row.assistant_purpose = patch.assistantPurpose;
   if (patch.listeningEngine !== undefined) row.listening_engine = patch.listeningEngine;
   if (patch.creditSaver !== undefined) row.credit_saver = patch.creditSaver;
+  if (patch.speechLanguage !== undefined) row.speech_language = patch.speechLanguage;
   const { error } = await client.from("tenant_assistant_settings").upsert(row, { onConflict: "tenant_id" });
   if (error) throw new Error("Could not save the workspace settings.");
   return readWorkspaceSettings(tenantId);

@@ -1,16 +1,18 @@
 import { estimateModelCostUsdMicros } from "@cecortex/ai";
 import {
   applyCreditSaver,
+  type AssistantAllowance,
   creditBalance,
+  type CreditRules,
+  type CreditSaverReason,
   decideCreditAllowance,
   DEFAULT_CREDIT_RULES,
   FREE_ONLY_ALLOWANCE,
+  isUuid,
   UNLIMITED_ALLOWANCE,
-  type AssistantAllowance,
-  type CreditRules,
-  type CreditSaverReason,
 } from "@cecortex/domain";
 import { after, NextResponse } from "next/server";
+import type { RouteMetrics } from "./chat/routeMetrics";
 import { isAdminUser } from "./admin/access";
 import type { CeceAccess, CeceWorkspaceIdentity } from "./ceceAccess";
 import { createAdminClient } from "./supabase/server";
@@ -23,12 +25,10 @@ import { readWorkspaceSettings } from "./workspaceSettings";
  * workspace has nothing to charge, so on a deployed server it only gets the free services.
  */
 
-const DATABASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
 type GrantedAccess = Extract<CeceAccess, { ok: true }>;
 
 export function isMemberWorkspace(workspace: CeceWorkspaceIdentity | null): workspace is CeceWorkspaceIdentity {
-  return workspace !== null && DATABASE_ID.test(workspace.tenantId);
+  return workspace !== null && isUuid(workspace.tenantId);
 }
 
 /**
@@ -70,12 +70,16 @@ export async function readWorkspaceUsage(tenantId: string): Promise<WorkspaceUsa
   const { data, error } = await admin.rpc("credit_summary", { p_tenant_id: tenantId });
   const row = (Array.isArray(data) ? data[0] : data) as { granted?: number | string; used_cost_micros?: number | string } | null;
   if (error || !row) {
-    console.error("[usage] could not read credits", { tenantId, error: error?.message });
+    console.error("[usage] could not read credits", { tenantId });
     return null;
   }
   const rules = creditRules();
-  const granted = Number(row.granted) || 0;
-  const usedCostMicros = Number(row.used_cost_micros) || 0;
+  // An unreadable spend total must never reset the workspace to its full grant.
+  const numeric = (value: unknown) =>
+    typeof value === "number" || (typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value)) ? Number(value) : NaN;
+  const granted = numeric(row.granted);
+  const usedCostMicros = numeric(row.used_cost_micros);
+  if (!Number.isFinite(granted) || !Number.isSafeInteger(usedCostMicros) || usedCostMicros < 0) return null;
   const balance = creditBalance(granted, usedCostMicros, rules);
   return { credits: { granted, usedCostMicros, balance }, allowance: decideCreditAllowance(balance, rules) };
 }
@@ -111,8 +115,12 @@ export async function loadCreditState(workspace: CeceWorkspaceIdentity | null, a
 export async function loadAssistantAllowance(
   workspace: CeceWorkspaceIdentity | null,
   access: GrantedAccess,
-): Promise<AssistantAllowance> {
-  return (await loadCreditState(workspace, access)).allowance;
+): Promise<AssistantAllowance & { modelBudgetMicros: number | null }> {
+  const { allowance, unlimited, balance } = await loadCreditState(workspace, access);
+  const { phpPerUsd, markup } = creditRules();
+  const remaining = Math.floor(((balance ?? 0) * 1_000_000) / (phpPerUsd * markup));
+  const modelBudgetMicros = unlimited ? null : Number.isSafeInteger(remaining) ? Math.max(0, remaining) : 0;
+  return { ...allowance, modelBudgetMicros };
 }
 
 /** The answer the assistant routes give once a workspace's credits are used up. */
@@ -131,6 +139,7 @@ export interface AssistantUsageEntry {
   inputTokens?: number;
   outputTokens?: number;
   estimatedCostUsdMicros: number;
+  routing?: RouteMetrics;
   source: "web_chat" | "web_voice" | "web_listening" | "web_wake";
 }
 
@@ -170,9 +179,9 @@ export async function recordAssistantUsage(
     output_tokens: Math.max(0, Math.round(entry.outputTokens ?? 0)),
     estimated_cost_usd_micros: Math.max(0, Math.round(entry.estimatedCostUsdMicros)),
     idempotency_key: `web:${crypto.randomUUID()}`,
-    metadata: { source: entry.source },
+    metadata: { source: entry.source, ...(entry.routing ? { routing: entry.routing } : {}) },
   });
-  if (error) console.error("[usage] could not record usage", { tenantId: workspace.tenantId, error: error.message });
+  if (error) console.error("[usage] could not record usage", { tenantId: workspace.tenantId });
 }
 
 /** Cost of one model reply from the provider's own token counts, cached input at its own price. */

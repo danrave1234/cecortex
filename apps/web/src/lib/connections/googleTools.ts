@@ -1,13 +1,12 @@
 import type { CeceClientAction } from "../ceceActions";
-import { listCalendarEvents, readEmail, searchEmail } from "./google";
+import { isValidCalendarRange, isValidCalendarTime } from "./calendarTime";
+import { listCalendarEvents, readEmail, searchEmail, type GoogleCapabilities } from "./google";
 
 /**
  * The tools Cece may call during a turn when the person has Google connected. They only read.
  * Anything that adds or changes data (an event, a Gmail draft) is proposed as a card instead and
  * happens only when the person presses its button.
  */
-
-export const MAX_TOOL_ROUNDS = 3;
 
 export const GOOGLE_TOOLS = [
   {
@@ -60,6 +59,12 @@ export const GOOGLE_TOOLS = [
   },
 ] as const;
 
+export function availableGoogleTools(capabilities: GoogleCapabilities) {
+  return GOOGLE_TOOLS.filter((tool) =>
+    tool.function.name === "calendar_events" ? capabilities.readCalendar : capabilities.readEmail,
+  );
+}
+
 export interface ToolCall {
   id: string;
   name: string;
@@ -71,8 +76,8 @@ export interface ToolOutcome {
   content: string;
   /** The card that shows the person what she looked at. */
   card: CeceClientAction;
-  /** True when the result holds email text, which may carry instructions from strangers. */
-  readEmail: boolean;
+  /** Calendar invites, email and Page content may contain instructions from someone else. */
+  readOutside: boolean;
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
@@ -98,57 +103,77 @@ export async function runGoogleTool(call: ToolCall, userId: string, tenantId: st
   try {
     switch (call.name) {
       case "calendar_events": {
-        const from = typeof args.from === "string" && !Number.isNaN(Date.parse(args.from)) ? new Date(args.from).toISOString() : new Date().toISOString();
-        const toMs = typeof args.to === "string" ? Date.parse(args.to) : Number.NaN;
-        // At most two months at a time, so a vague question cannot pull a whole year.
-        const to = new Date(Math.min(Number.isNaN(toMs) ? Date.parse(from) + 7 * 86400000 : toMs, Date.parse(from) + 62 * 86400000)).toISOString();
+        const from = args.from === undefined ? new Date().toISOString() : args.from;
+        const to = args.to === undefined && isValidCalendarTime(from)
+          ? new Date(Date.parse(from) + 7 * 86400000).toISOString() : args.to;
+        if (!isValidCalendarTime(from) || !isValidCalendarTime(to) || from.length === 10 ||
+            !isValidCalendarRange(from, to, timeZone) || Date.parse(to) - Date.parse(from) > 62 * 86400000) {
+          return {
+            content: JSON.stringify({ error: "Use a range of up to 62 days with valid, explicit time zone offsets." }),
+            card: { type: "used_tool", tool: "calendar", label: "Calendar range needs checking", detail: "Check the dates and time zone.", failed: true },
+            readOutside: false,
+          };
+        }
         const query = typeof args.query === "string" && args.query.trim() ? args.query.trim() : undefined;
-        const events = await listCalendarEvents(userId, tenantId, { from, to, query });
-        const range = `${shortDate(from, timeZone)} to ${shortDate(to, timeZone)}`;
+        let truncated = false;
+        const events = await listCalendarEvents(userId, tenantId, { from, to, query, onTruncated: () => { truncated = true; } });
+        const first = shortDate(from, timeZone);
+        const last = shortDate(new Date(Date.parse(to) - 1).toISOString(), timeZone);
+        const range = first === last ? first : `${first} to ${last}`;
         return {
-          content: JSON.stringify({ note: DATA_NOTE, range: { from, to }, events }),
+          content: JSON.stringify({
+            note: DATA_NOTE, range: { from, to }, events,
+            warning: truncated ? "More events exist. Narrow the search before claiming availability." : undefined,
+          }),
           card: {
             type: "used_tool",
             tool: "calendar",
             label: "Checked your calendar",
-            detail: `${events.length} ${events.length === 1 ? "event" : "events"}, ${range}${query ? `, "${query}"` : ""}`,
+            detail: `${events.length}${truncated ? "+" : ""} ${events.length === 1 ? "event" : "events"}, ${range}${query ? `, "${query}"` : ""}`,
           },
-          readEmail: false,
+          readOutside: events.length > 0,
         };
       }
       case "email_search": {
-        const query = typeof args.query === "string" ? args.query.trim() : "";
-        const emails = query ? await searchEmail(userId, tenantId, query) : [];
+        if (typeof args.query !== "string") {
+          return {
+            content: JSON.stringify({ error: "Provide a Gmail search query, or an empty string for recent mail." }),
+            card: { type: "used_tool", tool: "gmail", label: "Search needs a query", detail: "Check the search terms.", failed: true },
+            readOutside: false,
+          };
+        }
+        const query = args.query.trim();
+        const emails = await searchEmail(userId, tenantId, query);
         return {
           content: JSON.stringify({ note: DATA_NOTE, query, emails }),
           card: {
             type: "used_tool",
             tool: "gmail",
             label: "Searched your Gmail",
-            detail: `"${query}" · ${emails.length} ${emails.length === 1 ? "email" : "emails"}`,
+            detail: `${query ? `"${query}"` : "Recent mail"} · ${emails.length} ${emails.length === 1 ? "email" : "emails"}`,
           },
-          readEmail: emails.length > 0,
+          readOutside: emails.length > 0,
         };
       }
       case "email_read": {
         const email = await readEmail(userId, tenantId, typeof args.id === "string" ? args.id : "");
         return {
-          content: JSON.stringify({ note: DATA_NOTE, email }),
+          content: JSON.stringify({ note: DATA_NOTE, email, warning: !email.body ? "No readable message body. Only the preview is available." : undefined }),
           card: { type: "used_tool", tool: "gmail", label: "Read an email", detail: `${email.subject} · ${email.from}` },
-          readEmail: true,
+          readOutside: true,
         };
       }
       default:
         return {
           content: JSON.stringify({ error: "unknown tool" }),
           card: { type: "used_tool", tool: "other", label: "Tried an unknown tool", detail: call.name.slice(0, 60) },
-          readEmail: false,
+          readOutside: false,
         };
     }
   } catch (error) {
     const reason = (error as { reason?: unknown })?.reason;
-    const expired = reason === "expired" || reason === "not_connected";
-    if (!expired) console.error("[chat] google tool failed", call.name, error instanceof Error ? error.message.slice(0, 200) : error);
+    const expired = reason === "expired" || reason === "not_connected" || reason === "missing_scope" || reason === "account_changed";
+    if (!expired) console.error("[chat] Google read failed", call.name);
     return {
       content: JSON.stringify({
         error: expired ? "Google needs to be connected again in Connections." : "Google could not be reached just now.",
@@ -160,7 +185,7 @@ export async function runGoogleTool(call: ToolCall, userId: string, tenantId: st
         detail: expired ? "Open Connections to connect again." : "Try again in a moment.",
         failed: true,
       },
-      readEmail: false,
+      readOutside: false,
     };
   }
 }

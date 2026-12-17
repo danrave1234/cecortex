@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "../../components/admin/admin.css";
 import { AddCreditsForm, CreateAccountForm } from "../../components/admin/AdminForms";
+import { readiness } from "../../lib/admin/readiness";
 import { requireAdmin } from "../../lib/admin/access";
 import { LOW_BALANCE_SAVER_CREDITS } from "@cecortex/domain";
 import { loadAdminOverview } from "../../lib/admin/data";
@@ -17,14 +18,20 @@ const minutes = (seconds: number) => `${Math.round(seconds / 6) / 10} min`;
 
 export default async function AdminPage() {
   const admin = await requireAdmin();
-  const data = await loadAdminOverview();
+  const [data, health] = await Promise.all([loadAdminOverview(), readiness()]);
+  const checks = [
+    ["Single-transaction signup", health.signup], ["Google action approvals", health.google],
+    ["Android push credentials", health.android], ["iPhone push credentials", health.ios],
+    ["Web call signing secret", health.calls],
+  ] as const;
+  const attention = checks.filter(([, status]) => status !== "Configured").length;
 
   return (
     <div className="adm-page">
       <header className="adm-nav">
         <Link className="adm-logo" href="/">
           <img src="/brand/cecortex-logo.svg" alt="" width={28} height={28} />
-          <span><b>CE</b>CORTEX</span>
+          <span><b>CE</b>CORTEX<sup>®</sup></span>
         </Link>
         <nav>
           <Link href="/admin">Overview</Link>
@@ -36,13 +43,18 @@ export default async function AdminPage() {
       <main className="adm-main">
         <p className="adm-tag">Admin</p>
         <h1 className="adm-title">
-          <span className="adm-serif">Good day.</span> Here is CeCortex.
+          <span className="adm-serif">Workspace</span> <span className="adm-fade">overview.</span>
         </h1>
         <p className="adm-lede">Signed in as {admin.email}.</p>
 
         {data.error ? <p className="adm-msg adm-msg-error">{data.error}</p> : null}
         {data.partial ? <p className="adm-msg">Showing the most recent 1,000 usage rows; older usage is not in these totals (credit balances are always complete).</p> : null}
 
+        <details className="adm-health">
+          <summary>Service checks · {attention ? `${attention} need review` : "Configuration detected"}</summary>
+          <dl>{checks.map(([label,status]) => <div key={label}><dt>{label}</dt><dd>{status}</dd></div>)}</dl>
+          <p className="adm-note">Configuration only, not a delivery test. Unknown means the check could not run. Verify signup, approvals and phone delivery before offering them to customers.</p>
+        </details>
         <section className="adm-stats" aria-label="Totals">
           <div><span>Workspaces</span><strong>{data.totals.workspaces}</strong></div>
           <div><span>Accounts</span><strong>{data.totals.users}</strong></div>
@@ -67,10 +79,10 @@ export default async function AdminPage() {
           <h2>Workspaces</h2>
           <p className="adm-note">
             Prepaid credits: one credit is one peso of usage. Every workspace starts with 25; replies, the ElevenLabs
-            voice and listening use them at provider cost (estimated) times the markup, and free voices use none. At
-            zero the workspace shows the top-up screen. Add credits here once the owner has paid.
+            voice and metered transcription use credits at estimated provider cost plus markup. On-device wake detection and free voices use none. At
+            zero the workspace shows the top-up screen. Check the payment first. Use the same provider-reference on retries (for example, BANK-123456). For a correction use a negative amount, new correction reference and explanation. Never enter private payment details in the visible note.
           </p>
-          <div className="adm-table-wrap">
+          <div className="adm-table-wrap" data-directory="workspaces">
             <table className="adm-table">
               <thead>
                 <tr>
@@ -91,20 +103,20 @@ export default async function AdminPage() {
                 ) : (
                   data.workspaces.map((w) => (
                     <tr key={w.tenantId}>
-                      <td>
+                      <td data-label="Workspace">
                         <strong>{w.name}</strong>
                         <small>{w.slug} · {w.members} {w.members === 1 ? "member" : "members"}</small>
                       </td>
-                      <td>{w.ownerEmail ?? "—"}</td>
-                      <td className="adm-num">
+                      <td data-label="Owner">{w.ownerEmail ?? "—"}</td>
+                      <td data-label="Credits left" className="adm-num">
                         {Number.isNaN(w.credits.balance) ? "—" : `₱${w.credits.balance.toFixed(2)}`}
                         <small>
                           {Number.isNaN(w.credits.granted) ? "could not be read" : `of ${w.credits.granted.toLocaleString("en-PH")} granted`}
                         </small>
                       </td>
-                      <td className="adm-num">{w.used.modelReplies}</td>
-                      <td className="adm-num">{minutes(w.used.serverListeningSeconds)}</td>
-                      <td>
+                      <td data-label="Replies (month)" className="adm-num">{w.used.modelReplies}</td>
+                      <td data-label="Listening (month)" className="adm-num">{minutes(w.used.serverListeningSeconds)}</td>
+                      <td data-label="Status">
                         <span
                           className="adm-status"
                           data-state={
@@ -126,9 +138,9 @@ export default async function AdminPage() {
                                 : "Active"}
                         </span>
                       </td>
-                      <td className="adm-num">{usd(w.costThisMonthUsd)} / {usd(w.costAllTimeUsd)}</td>
-                      <td>{when(w.lastActiveAt)}</td>
-                      <td><AddCreditsForm tenantId={w.tenantId} /></td>
+                      <td data-label="Cost (month / all)" className="adm-num">{usd(w.costThisMonthUsd)} / {usd(w.costAllTimeUsd)}</td>
+                      <td data-label="Last active">{when(w.lastActiveAt)}</td>
+                      <td data-label="Add credits"><AddCreditsForm tenantId={w.tenantId} /></td>
                     </tr>
                   ))
                 )}
@@ -140,7 +152,7 @@ export default async function AdminPage() {
         <section className="adm-section adm-split">
           <div>
             <h2>Accounts</h2>
-            <div className="adm-table-wrap">
+            <div className="adm-table-wrap" data-directory="accounts">
               <table className="adm-table">
                 <thead>
                   <tr><th>Email</th><th>Sign-in</th><th>Workspace</th><th>Created</th><th>Last sign-in</th></tr>
@@ -151,14 +163,14 @@ export default async function AdminPage() {
                   ) : (
                     data.users.map((u) => (
                       <tr key={u.id}>
-                        <td>
+                        <td data-label="Email">
                           <strong>{u.email}</strong>
                           <small>{u.username ? `@${u.username}` : ""}{u.confirmed ? "" : " · not confirmed"}</small>
                         </td>
-                        <td>{u.provider}</td>
-                        <td>{u.workspace ?? <small>Not set up</small>}</td>
-                        <td>{when(u.createdAt)}</td>
-                        <td>{when(u.lastSignInAt)}</td>
+                        <td data-label="Sign-in">{u.provider}</td>
+                        <td data-label="Workspace">{u.workspace ?? <small>Not set up</small>}</td>
+                        <td data-label="Created">{when(u.createdAt)}</td>
+                        <td data-label="Last sign-in">{when(u.lastSignInAt)}</td>
                       </tr>
                     ))
                   )}

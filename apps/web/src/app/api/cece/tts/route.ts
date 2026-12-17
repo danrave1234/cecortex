@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   const access = await authorizeCeceRequest(request, "speech");
   if (!access.ok) return access.response;
 
-  let body: { text?: unknown; tenantId?: unknown };
+  let body: { text?: unknown; tenantId?: unknown; freeOnly?: unknown };
   try {
     body = ((await request.json()) ?? {}) as typeof body;
   } catch {
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     ...(chosen ?? {
       provider: getCeceServerConfig().ttsProviderChosen ? undefined : (allowance.preferredVoice ?? undefined),
     }),
-    allowPaid: allowance.paidVoice,
+    allowPaid: allowance.paidVoice && body.freeOnly !== true,
   });
   if (clip && isPaidFreshClip(clip)) {
     recordUsageAfterResponse(workspace, access.user?.userId ?? null, {

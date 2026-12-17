@@ -13,19 +13,13 @@ type DocumentWithVT = Document & {
  * pointer click origin. Automatically falls back when reduced motion is enabled
  * or the browser lacks the View Transitions API.
  */
-export function runRadialViewTransition(
-  applyState: () => void,
-  originX?: number,
-  originY?: number,
-): void {
+export function runRadialViewTransition(applyState: () => void, originX?: number, originY?: number): void {
   if (typeof window === "undefined" || typeof document === "undefined") {
     applyState();
     return;
   }
 
-  const reducedMotion = window.matchMedia(
-    "(prefers-reduced-motion: reduce)",
-  ).matches;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const doc = document as DocumentWithVT;
 
   if (!doc.startViewTransition || reducedMotion) {
@@ -35,10 +29,7 @@ export function runRadialViewTransition(
 
   const x = originX ?? window.innerWidth / 2;
   const y = originY ?? window.innerHeight / 2;
-  const maxRadius = Math.hypot(
-    Math.max(x, window.innerWidth - x),
-    Math.max(y, window.innerHeight - y),
-  );
+  const maxRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
 
   try {
     const vt = doc.startViewTransition(() => {
@@ -49,10 +40,7 @@ export function runRadialViewTransition(
       .then(() => {
         document.documentElement.animate(
           {
-            clipPath: [
-              `circle(0px at ${x}px ${y}px)`,
-              `circle(${maxRadius}px at ${x}px ${y}px)`,
-            ],
+            clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${maxRadius}px at ${x}px ${y}px)`],
           },
           {
             duration: 500,
@@ -67,21 +55,4 @@ export function runRadialViewTransition(
   } catch {
     applyState();
   }
-}
-
-function parseHexRgb(hex: string): [number, number, number] | null {
-  const clean = hex.trim().replace(/^#/, "");
-  if (!/^[0-9A-Fa-f]{6}$/.test(clean)) {
-    return null;
-  }
-  const num = Number.parseInt(clean, 16);
-  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
-}
-
-function relativeLuminance([r, g, b]: [number, number, number]): number {
-  const channel = (c: number) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }

@@ -5,7 +5,7 @@
  * later). The audio stays on the machine and costs nothing, so Cece can listen out for
  * "Hey Cece" on standby without uploading every sound she hears for transcription.
  *
- * Browsers without it report "unavailable", and the caller keeps its previous route.
+ * Browsers without it report "unavailable" and cannot arm passive wake.
  */
 
 export type OnDeviceSpeechStatus = "available" | "downloadable" | "downloading" | "unavailable";
@@ -72,5 +72,7 @@ export async function installOnDeviceSpeech(): Promise<OnDeviceSpeechStatus> {
 
 /** Makes a recognition session run on the device. It then fails rather than falling back to a server. */
 export function requireOnDevice(recognition: object): void {
-  (recognition as { processLocally?: boolean }).processLocally = true;
+  if (!("processLocally" in recognition)) throw new Error("Local speech is unavailable");
+  recognition.processLocally = true;
+  if (recognition.processLocally !== true) throw new Error("Local speech was not enabled");
 }

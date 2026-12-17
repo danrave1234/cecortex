@@ -1,4 +1,28 @@
 import type { LookId } from "./ceceLooks";
+import { OWNER_DESKS } from "./ownerDesks";
+
+/** Server-issued handle for the exact operation shown on a Google card. */
+export interface GoogleApproval {
+  id: string;
+  account: string;
+}
+
+export const GOOGLE_APPROVAL_UNAVAILABLE = "Google approvals aren’t ready yet. I didn’t make any changes in Google.";
+
+/** Every desk and drawer Cece may open by name; each is a lens the app already has. */
+export const CECE_DRAWERS = [
+  "settings",
+  "voice",
+  "memory",
+  "notes",
+  "connections",
+  ...OWNER_DESKS,
+  "reports",
+  "brief",
+  "strategy",
+  "none",
+] as const;
+export type CeceDrawer = (typeof CECE_DRAWERS)[number];
 
 export type CeceClientAction =
   | { type: "switch_theme"; theme: "daylight" | "evening" }
@@ -7,7 +31,7 @@ export type CeceClientAction =
       type: "set_palette";
       palette: "Green and gold" | "Navy and teal" | "Ink and bronze" | "Wine and amber";
     }
-  | { type: "set_drawer"; drawer: "settings" | "voice" | "memory" | "notes" | "connections" | "none" }
+  | { type: "set_drawer"; drawer: CeceDrawer }
   | {
       type: "memory_action";
       operation: "remember" | "forget" | "open_drawer";
@@ -27,6 +51,8 @@ export type CeceClientAction =
   | {
       /** A draft shown to the user in a card beside her. She never sends or posts it. */
       type: "show_draft";
+      approval?: GoogleApproval;
+      approvalUnavailable?: true;
       kind: DraftKind;
       to?: string;
       subject: string;
@@ -37,6 +63,8 @@ export type CeceClientAction =
   | {
       /** An email to send from the person's Gmail: on their press, or after a countdown when they chose that. */
       type: "send_email";
+      approval?: GoogleApproval;
+      approvalUnavailable?: true;
       to: string;
       subject: string;
       body: string;
@@ -64,6 +92,8 @@ export type CeceClientAction =
   | {
       /** An event she suggests; it is added to Google Calendar only when the person presses Add. */
       type: "propose_event";
+      approval?: GoogleApproval;
+      approvalUnavailable?: true;
       title: string;
       start: string;
       end: string;
@@ -128,7 +158,7 @@ export interface CeceChatTurnResponse {
   audioBase64?: string;
   audioMime?: string;
   voiceProvider?: string;
-  memories?: CeceMemoryItem[];
+  memoryChanged?: boolean;
 }
 
 export interface CeceAppContextPayload {

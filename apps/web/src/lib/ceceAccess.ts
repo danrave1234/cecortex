@@ -10,9 +10,11 @@ import {
 } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import type { CeceAppContextPayload, CeceClientAction } from "./ceceActions";
+import { EMAIL_ADDRESS } from "./emailAddress";
 import { getSessionUser, type SessionUser } from "./session";
 import { getSupabasePublicConfig } from "./supabase/config";
-import { findMemberWorkspace } from "./userWorkspaces";
+import { findMemberWorkspace, type MemberWorkspace } from "./userWorkspaces";
+import { isValidCalendarRange } from "./connections/calendarTime";
 
 /**
  * The one place every assistant route decides who may call it and for which workspace.
@@ -22,12 +24,13 @@ import { findMemberWorkspace } from "./userWorkspaces";
  * but `resolveWorkspace`.
  */
 
-export type CeceRouteKind = "chat" | "speech" | "listen" | "memory" | "config";
+export type CeceRouteKind = "tasks" | "chat" | "speech" | "listen" | "memory" | "config";
 
 const MINUTE_MS = 60_000;
 
 /** Requests per minute per caller, and the largest body accepted, for each kind of route. */
-const ROUTE_LIMITS: Record<CeceRouteKind, { perMinute: number; maxBodyBytes: number }> = {
+export const ROUTE_LIMITS: Record<CeceRouteKind, { perMinute: number; maxBodyBytes: number }> = {
+  tasks: { perMinute: 30, maxBodyBytes: 110_000 },
   chat: { perMinute: 30, maxBodyBytes: 64_000 },
   speech: { perMinute: 60, maxBodyBytes: 8_000 },
   // The wake watcher sends a short clip each time it hears a voice, so listening needs more room.
@@ -82,7 +85,9 @@ export async function authorizeCeceRequest(request: Request, kind: CeceRouteKind
     return deny(413, "Request is too large.");
   }
 
-  const user = getSupabasePublicConfig() ? await getSessionUser() : null;
+  const user = getSupabasePublicConfig()
+    ? await getSessionUser({ readProfile: kind === "chat" || kind === "config" })
+    : null;
   if (!user) return deny(401, "Sign in to use the assistant.");
 
   // Counted per account, so people behind one address do not share a limit.
@@ -102,6 +107,7 @@ export interface CeceWorkspaceIdentity {
   assistantName: string;
   /** The caller's role in the workspace. */
   role: string;
+  memoryAccess: MemberWorkspace["memoryAccess"];
 }
 
 /**
@@ -116,7 +122,13 @@ export async function resolveWorkspace(
 
   const member = await findMemberWorkspace(access.user.userId, requested);
   return member
-    ? { tenantId: member.tenantId, workspaceName: member.name, assistantName: member.assistantName, role: member.role }
+    ? {
+        tenantId: member.tenantId,
+        workspaceName: member.name,
+        assistantName: member.assistantName,
+        role: member.role,
+        memoryAccess: member.memoryAccess,
+      }
     : null;
 }
 
@@ -251,7 +263,7 @@ export function guardActions(actions: readonly CeceClientAction[]): CeceClientAc
         // Only one plain address, and never "auto" from the model: the server decides that.
         const to = clampText(action.to, 254);
         const body = typeof action.body === "string" ? action.body.trim().slice(0, 8000) : "";
-        if (!/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(to) || !body) break;
+        if (!EMAIL_ADDRESS.test(to) || !body) break;
         guarded.push({ type: "send_email", to, subject: clampText(action.subject, 200), body });
         break;
       }
@@ -260,9 +272,9 @@ export function guardActions(actions: readonly CeceClientAction[]): CeceClientAc
         break;
       case "propose_event": {
         const title = clampText(action.title, 200);
-        const okTime = (v: unknown) =>
-          typeof v === "string" && (/^\d{4}-\d{2}-\d{2}$/.test(v) || (/^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v))));
-        if (!title || !okTime(action.start) || !okTime(action.end)) break;
+        const attendees = action.attendees ?? [];
+        if (!title || !isValidCalendarRange(action.start, action.end, action.timeZone) ||
+            attendees.length > 10 || attendees.some((a) => !EMAIL_ADDRESS.test(a))) break;
         guarded.push({
           type: "propose_event",
           title,
@@ -270,7 +282,7 @@ export function guardActions(actions: readonly CeceClientAction[]): CeceClientAc
           end: action.end,
           timeZone: clampText(action.timeZone, 64) || "UTC",
           location: clampText(action.location, 200) || undefined,
-          attendees: (action.attendees ?? []).filter((a) => /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(a)).slice(0, 10),
+          attendees,
           description: typeof action.description === "string" ? action.description.slice(0, 2000) : undefined,
         });
         break;

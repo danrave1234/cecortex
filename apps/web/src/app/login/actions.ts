@@ -12,18 +12,24 @@ import {
 } from "@cecortex/domain";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { siteUrl } from "../../lib/siteUrl";
 import { safeNextPath } from "../../lib/supabase/config";
 import { createAdminClient, createSessionClient } from "../../lib/supabase/server";
 
 export interface PasswordFormState {
   error: string | null;
-  /** Set after an account is created and the address still has to be confirmed. */
   notice?: string | null;
+  /** Only echo the identifier the person entered. Never expose a looked-up address. */
+  confirmationFor?: string;
+  resetExpired?: boolean;
 }
 
 /** One answer for every failed attempt, so a sign-in form never tells anyone which accounts exist. */
 const WRONG_DETAILS = "That email, username or password is not right.";
 const TOO_MANY = "Too many attempts. Wait a few minutes and try again.";
+const EMAIL_UNAVAILABLE = "We couldn’t send an email right now. Please try again later.";
+const SIGN_IN_UNAVAILABLE = "Sign-in is unavailable right now. Please try again later.";
+const EXPIRED_RESET = { error: "This reset link has expired.", resetExpired: true };
 
 const TEN_MINUTES = 10 * 60_000;
 // Per account name, to slow down guessing one person's password; per address, to slow down guessing many.
@@ -43,19 +49,20 @@ async function callerAddress(): Promise<string> {
  * The email to sign in with. A username is looked up on the server with the service role,
  * so the browser never learns which email belongs to which username.
  */
-async function emailFor(identifier: string): Promise<string | null> {
+async function emailFor(identifier: string): Promise<string | null | undefined> {
   const parsed = parseSignInIdentifier(identifier);
   if (!parsed) return null;
   if (parsed.kind === "email") return parsed.email;
 
   const admin = createAdminClient();
-  if (!admin) return null;
+  if (!admin) return undefined;
   const { data, error } = await admin
     .from("profiles")
     .select("email")
     .eq("username", parsed.username)
     .maybeSingle();
-  if (error || !data || typeof data.email !== "string" || !data.email) return null;
+  if (error) return undefined;
+  if (!data || typeof data.email !== "string" || !data.email) return null;
   return data.email;
 }
 
@@ -83,14 +90,17 @@ export async function signInWithPasswordAction(
   if (!client) return { error: "Sign-in is not set up on this server." };
 
   const email = await emailFor(identifier);
+  if (email === undefined) return { error: SIGN_IN_UNAVAILABLE };
   if (!email) return { error: WRONG_DETAILS };
 
-  const { error } = await client.auth.signInWithPassword({ email, password });
+  const { error } = await client.auth.signInWithPassword({ email, password })
+    .catch(() => ({ error: { code: "unavailable", status: 503 } }));
   if (error) {
     // Only reached with the right password, so saying the address is unconfirmed reveals nothing new.
     if (error.code === "email_not_confirmed") {
-      return { error: "Confirm your email address first. The link is in the email we sent you." };
+      return { error: null, confirmationFor: identifier };
     }
+    if (!error.status || error.status >= 500) return { error: SIGN_IN_UNAVAILABLE };
     return { error: error.status === 429 ? TOO_MANY : WRONG_DETAILS };
   }
   redirect(next);
@@ -101,24 +111,15 @@ export async function signInWithPasswordAction(
  * own Host header is only used without it (local development), since a client can set it.
  */
 async function siteOrigin(): Promise<string> {
-  const configured = process.env.SITE_URL?.trim().replace(/\/+$/, "");
-  if (configured && /^https?:\/\/[^/\s]+$/.test(configured)) return configured;
+  if (process.env.NODE_ENV === "production" || process.env.SITE_URL?.trim()) return siteUrl();
   const list = await headers();
-  return `${list.get("x-forwarded-proto") ?? "http"}://${list.get("host") ?? "localhost"}`;
+  const host = list.get("host") ?? "localhost";
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host)) return siteUrl();
+  return `${list.get("x-forwarded-proto") === "https" ? "https" : "http"}://${host}`;
 }
 
-const RESET_SENT =
-  "If that account exists, a link to choose a new password is on its way. It works once.";
-
-/**
- * Sends a password reset link. The reply is the same whether or not the account exists, so
- * this form cannot be used to find out who has one. A username is turned into its email on
- * the server, as for sign-in.
- */
-export async function requestPasswordResetAction(
-  _previous: PasswordFormState,
-  form: FormData,
-): Promise<PasswordFormState> {
+/** Both forms share a delivery limit. Unknown accounts get the same answer as a sent link. */
+async function requestEmailLink(form: FormData, purpose: "recovery" | "signup"): Promise<PasswordFormState> {
   const identifier = clampText(form.get("identifier"), 254);
   if (!parseSignInIdentifier(identifier)) return { error: "Enter your email address or username." };
 
@@ -134,15 +135,42 @@ export async function requestPasswordResetAction(
   if (!client) return { error: "Sign-in is not set up on this server." };
 
   const email = await emailFor(identifier);
+  if (email === undefined) return { error: EMAIL_UNAVAILABLE };
   if (email) {
-    // The link comes back through /auth/callback, which signs the person in for this one purpose
-    // and sends them to choose a new password. Errors are not shown, for the reason above.
-    const { error } = await client.auth.resetPasswordForEmail(email, {
-      redirectTo: `${await siteOrigin()}/auth/callback?next=${encodeURIComponent("/login/reset")}`,
-    });
-    if (error?.status === 429) return { error: TOO_MANY };
+    const next = purpose === "recovery" ? "/login/reset" : safeNextPath(form.get("next"));
+    const redirectTo = `${await siteOrigin()}/auth/callback?next=${encodeURIComponent(next)}`;
+    try {
+      const { error } = purpose === "recovery"
+        ? await client.auth.resetPasswordForEmail(email, { redirectTo })
+        : await client.auth.resend({ type: "signup", email, options: { emailRedirectTo: redirectTo } });
+      if (error?.status === 429) return { error: TOO_MANY };
+      if (error && !["user_not_found", "email_exists", "user_already_exists", "email_already_confirmed"].includes(error.code ?? "")) {
+        return { error: EMAIL_UNAVAILABLE };
+      }
+    } catch {
+      return { error: EMAIL_UNAVAILABLE };
+    }
   }
-  return { error: null, notice: RESET_SENT };
+  return {
+    error: null,
+    notice: purpose === "recovery"
+      ? "If that account exists, check your inbox for a password reset link."
+      : "If the address still needs confirmation, check your inbox for a new link.",
+  };
+}
+
+export async function requestPasswordResetAction(
+  _previous: PasswordFormState,
+  form: FormData,
+): Promise<PasswordFormState> {
+  return requestEmailLink(form, "recovery");
+}
+
+export async function resendConfirmationAction(
+  _previous: PasswordFormState,
+  form: FormData,
+): Promise<PasswordFormState> {
+  return requestEmailLink(form, "signup");
 }
 
 /** Saves a new password for the person the reset link signed in. */
@@ -155,16 +183,16 @@ export async function updatePasswordAction(_previous: PasswordFormState, form: F
 
   const client = await createSessionClient();
   if (!client) return { error: "Sign-in is not set up on this server." };
-  const { data } = await client.auth.getUser();
-  if (!data.user) return { error: "This reset link has expired. Ask for a new one from the sign-in page." };
+  const { data, error: sessionError } = await client.auth.getUser();
+  if (sessionError || !data.user) return EXPIRED_RESET;
 
-  const { error } = await client.auth.updateUser({ password });
+  const { error } = await client.auth.updateUser({ password })
+    .catch(() => ({ error: { code: "unavailable", status: 503 } }));
   if (error) {
+    if (error.status === 429) return { error: TOO_MANY };
     if (error.code === "same_password") return { error: "Choose a password you have not used for this account." };
     if (error.code === "weak_password") return { error: "Choose a stronger password." };
-    if (error.code === "reauthentication_needed") {
-      return { error: "This reset link has expired. Ask for a new one from the sign-in page." };
-    }
+    if (error.code === "reauthentication_needed") return EXPIRED_RESET;
     return { error: "The password could not be changed. Please try again." };
   }
   redirect("/app");
@@ -178,7 +206,7 @@ export async function signUpAction(_previous: PasswordFormState, form: FormData)
 
   if (!isValidEmail(email)) return { error: "Enter a valid email address." };
   if (!isValidUsername(username)) {
-    return { error: "Usernames are 3 to 30 lower-case letters, numbers, dots or underscores." };
+    return { error: "Use 3 to 30 letters, numbers, underscores or dots. Avoid consecutive dots or a dot at either end." };
   }
   const problem = passwordProblem(password);
   if (problem || typeof password !== "string") return { error: problem ?? "Enter a password." };
@@ -201,26 +229,35 @@ export async function signUpAction(_previous: PasswordFormState, form: FormData)
       emailRedirectTo: `${origin}/auth/callback?next=${encodeURIComponent(next)}`,
       data: { full_name: username },
     },
-  });
+  }).catch(() => ({ data: null, error: { status: 503, code: "unavailable" } }));
   if (error) {
+    if (error.code === "email_address_not_authorized") return { error: EMAIL_UNAVAILABLE };
     if (error.code === "weak_password") return { error: "Choose a stronger password." };
     if (error.status === 429) return { error: TOO_MANY };
     // An address that is already registered gets the same answer as success (below), so this form
     // cannot be used to find out who has an account.
-    if (error.code !== "user_already_exists") {
+    if (error.code !== "user_already_exists" && error.code !== "email_exists") {
       return { error: "The account could not be created. Please try again." };
     }
   }
 
-  // The profile row is made by a database trigger when the auth user is created.
-  if (data?.user?.id) {
-    const saved = await admin.from("profiles").update({ username }).eq("id", data.user.id);
-    if (saved.error?.code === "23505") return { error: "That username is taken. Try another." };
+  // An existing account can receive an obfuscated signup response. Never assign a
+  // username from that response, or overwrite one set in another request.
+  const user = data?.user;
+  if (!error && user?.id && (data?.session || user.identities?.length)) {
+    const saved = await admin.from("profiles")
+      .update({ username })
+      .eq("id", user.id)
+      .eq("email", email)
+      .is("username", null)
+      .select("id")
+      .maybeSingle();
+    if (saved.error || !saved.data) {
+      // The account already exists. Prompting for another signup would leave the user stuck.
+      console.warn("[auth] username assignment failed", { code: saved.error?.code ?? "no_profile" });
+    }
   }
 
   if (data?.session) redirect(next);
-  return {
-    error: null,
-    notice: `If ${email} is not already registered, a confirmation link is on its way. Open it on this device to finish.`,
-  };
+  return { error: null, confirmationFor: email };
 }

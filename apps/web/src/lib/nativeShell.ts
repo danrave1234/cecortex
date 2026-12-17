@@ -78,10 +78,11 @@ interface CeceDevicePlugin {
  * is finished here, where that cookie and the user's session are. Returns false when the
  * app is too old to do this, so the caller can fall back to a normal link.
  */
-export async function connectInSystemBrowser(provider: "google" | "facebook", tenantSlug: string): Promise<boolean> {
+export async function connectInSystemBrowser(provider: "google" | "facebook", tenantSlug: string, messenger = false): Promise<boolean> {
   const device = nativePlugin<CeceDevicePlugin>("CeceDevice");
   if (!device || typeof device.openAuth !== "function") return false;
-  const res = await fetch(`/api/connections/${provider}/start?tenantId=${encodeURIComponent(tenantSlug)}&app=1`, {
+  const extra = provider === "facebook" && messenger ? "&messenger=1" : "";
+  const res = await fetch(`/api/connections/${provider}/start?tenantId=${encodeURIComponent(tenantSlug)}&app=1${extra}`, {
     cache: "no-store",
   });
   const body = (await res.json().catch(() => null)) as { url?: unknown; outcome?: unknown } | null;

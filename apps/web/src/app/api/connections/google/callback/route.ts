@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { completeGoogleConnection, googleConfig } from "../../../../../lib/connections/google";
 import { handBackToApp } from "../../../../../lib/connections/appReturn";
-import { googleRedirectUri, OAUTH_COOKIE } from "../../../../../lib/connections/routes";
+import { cookieValue, googleRedirectUri, OAUTH_COOKIE } from "../../../../../lib/connections/routes";
 import { getSessionUser } from "../../../../../lib/session";
 import { findMemberWorkspace } from "../../../../../lib/userWorkspaces";
 
@@ -10,6 +10,7 @@ export const runtime = "nodejs";
 
 function back(request: Request, outcome: string): NextResponse {
   const response = NextResponse.redirect(new URL(`/app?connection=${encodeURIComponent(outcome)}`, request.url));
+  response.headers.set("Cache-Control", "no-store");
   response.cookies.set(OAUTH_COOKIE, "", { path: "/api/connections/google", maxAge: 0 });
   return response;
 }
@@ -32,30 +33,28 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   if (url.searchParams.get("error")) return back(request, "google_declined");
 
-  const cookie = request.headers
-    .get("cookie")
-    ?.split(/;\s*/)
-    .find((c) => c.startsWith(`${OAUTH_COOKIE}=`))
-    ?.slice(OAUTH_COOKIE.length + 1);
-  let saved: { s?: unknown; v?: unknown; t?: unknown } = {};
+  const cookie = cookieValue(request, OAUTH_COOKIE);
+  let saved: { s?: unknown; v?: unknown; t?: unknown; u?: unknown } = {};
   try {
-    saved = cookie ? (JSON.parse(Buffer.from(cookie, "base64url").toString("utf8")) as typeof saved) : {};
+    saved = cookie ? (JSON.parse(Buffer.from(cookie, "base64url").toString("utf8")) ?? {}) : {};
   } catch {
     saved = {};
   }
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
-  if (typeof saved.s !== "string" || typeof saved.v !== "string" || !state || !code || !sameText(saved.s, state)) {
+  if (typeof saved.s !== "string" || typeof saved.v !== "string" || !saved.v ||
+      typeof saved.u !== "string" || typeof saved.t !== "string" ||
+      !state || !code || !sameText(saved.s, state)) {
     return back(request, "google_expired");
   }
 
-  const user = await getSessionUser();
-  if (!user) return back(request, "google_signed_out");
-  const workspace = await findMemberWorkspace(user.userId, saved.t);
-  const cfg = googleConfig();
-  if (!workspace || !cfg) return back(request, "google_failed");
-
   try {
+    const user = await getSessionUser();
+    if (!user || user.userId !== saved.u) return back(request, "google_signed_out");
+    const workspace = await findMemberWorkspace(user.userId, saved.t);
+    const cfg = googleConfig();
+    if (!workspace || workspace.tenantId !== saved.t || !cfg) return back(request, "google_failed");
+
     const result = await completeGoogleConnection({
       cfg,
       code,
@@ -64,10 +63,10 @@ export async function GET(request: Request) {
       userId: user.userId,
       tenantId: workspace.tenantId,
     });
-    if (!result.ok) console.error("[connections] google connect failed", result.reason);
+    if (!result.ok) console.error("[connections] google connect failed");
     return back(request, result.ok ? "google_connected" : "google_failed");
-  } catch (error) {
-    console.error("[connections] google connect failed", error instanceof Error ? error.message : error);
+  } catch {
+    console.error("[connections] google connect failed");
     return back(request, "google_failed");
   }
 }

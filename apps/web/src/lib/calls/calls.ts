@@ -2,28 +2,28 @@ import {
   buildCallOpener,
   CALL_RING_SECONDS,
   callCancelPushData,
-  callPushData,
-  callRingLine,
-  callSummary,
-  effectiveCallStatus,
-  nextCallStatus,
-  planCeceCall,
   type CallPlanReason,
+  callPushData,
+  callSummary,
   type CeceCallAction,
   type CeceCallStatus,
   type CeceCallTrigger,
+  effectiveCallStatus,
   type EventUrgency,
+  isUuid,
+  nextCallStatus,
+  planCeceCall,
   type PushDeviceInput,
   type UserDeliveryPreferences,
 } from "@cecortex/domain";
 import { createAdminClient } from "../supabase/server";
 import { sendPush, type PushTarget } from "./push";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const PHONE_COOKIE = "cecortex_call_device";
 
 function db(...ids: string[]) {
   // Only checked ids reach a query, so one person can never reach another's phones or calls.
-  if (!ids.every((id) => UUID.test(id))) throw new Error("Calls were requested without valid ids.");
+  if (!ids.every((id) => isUuid(id))) throw new Error("Calls were requested without valid ids.");
   const admin = createAdminClient();
   if (!admin) throw new Error("calls_unavailable");
   return admin;
@@ -78,9 +78,9 @@ export interface PushDeviceSummary {
   lastSeenAt: string;
 }
 
-export async function registerDevice(userId: string, tenantId: string, device: PushDeviceInput): Promise<void> {
+export async function registerDevice(userId: string, tenantId: string, device: PushDeviceInput): Promise<string> {
   const now = new Date().toISOString();
-  const { error } = await db(userId, tenantId)
+  const { data, error } = await db(userId, tenantId)
     .from("push_devices")
     .upsert(
       {
@@ -94,13 +94,18 @@ export async function registerDevice(userId: string, tenantId: string, device: P
         last_seen_at: now,
       },
       { onConflict: "kind,token" },
-    );
-  if (error) throw new Error(`Could not save the phone: ${error.message}`);
+    )
+    .select("id")
+    .single();
+  if (error || !data) throw new Error(`Could not save the phone: ${error?.message ?? "no row"}`);
+  return data.id;
 }
 
-/** Only the caller's own phone: a token registered by someone else is left alone. */
-export async function removeDevice(userId: string, token: string): Promise<void> {
-  const { error } = await db(userId).from("push_devices").delete().eq("user_id", userId).eq("token", token);
+/** Constrain both identifiers. The phone may have been registered by a different account since. */
+export async function removeDevice(userId: string, device: { id: string } | { token: string }): Promise<void> {
+  const client = "id" in device ? db(userId, device.id) : db(userId);
+  const query = client.from("push_devices").delete().eq("user_id", userId);
+  const { error } = "id" in device ? await query.eq("id", device.id) : await query.eq("token", device.token);
   if (error) throw new Error(`Could not remove the phone: ${error.message}`);
 }
 
@@ -244,7 +249,7 @@ export async function ringUser(input: {
       tenant_id: input.tenantId,
       user_id: input.userId,
       trigger: input.trigger,
-      event_id: input.event?.id && UUID.test(input.event.id) ? input.event.id : null,
+      event_id: input.event?.id && isUuid(input.event.id) ? input.event.id : null,
       summary,
       opener: buildCallOpener({
         trigger: input.trigger,
@@ -263,7 +268,7 @@ export async function ringUser(input: {
     callId,
     tenantSlug: input.tenantSlug,
     callerName: input.assistantName,
-    ringLine: callRingLine(input.trigger, summary),
+    trigger: input.trigger,
     ringUntil,
   });
   const outcomes = await Promise.all(targets.map((t) => sendPush(t, push, CALL_RING_SECONDS)));

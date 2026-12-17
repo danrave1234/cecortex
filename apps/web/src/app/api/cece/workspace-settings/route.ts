@@ -1,3 +1,4 @@
+import { isSpeechLanguage } from "@cecortex/domain";
 import { NextResponse } from "next/server";
 import { isAdminUser } from "../../../../lib/admin/access";
 import {
@@ -63,7 +64,15 @@ export async function POST(request: Request) {
   if (!workspace) return unknownWorkspaceResponse();
 
   // Anyone may change their own role; the workspace's settings need its owner or an admin.
-  const changesWorkspace = ["voice", "chatModel", "businessProfile", "assistantPurpose", "listeningEngine", "creditSaver"].some(
+  const changesWorkspace = [
+    "voice",
+    "chatModel",
+    "businessProfile",
+    "assistantPurpose",
+    "listeningEngine",
+    "creditSaver",
+    "speechLanguage",
+  ].some(
     (key) => body[key] !== undefined,
   );
   if (changesWorkspace && !canManageAssistant(workspace) && !isAdminUser(access.user)) {
@@ -102,6 +111,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unknown listening engine." }, { status: 400 });
     }
     patch.listeningEngine = body.listeningEngine;
+  }
+  if (body.speechLanguage !== undefined) {
+    if (!isSpeechLanguage(body.speechLanguage)) {
+      return NextResponse.json({ error: "Unknown speech language." }, { status: 400 });
+    }
+    patch.speechLanguage = body.speechLanguage;
   }
   if (body.creditSaver !== undefined) {
     if (typeof body.creditSaver !== "boolean") return NextResponse.json({ error: "Credit saver is on or off." }, { status: 400 });

@@ -9,6 +9,9 @@ export const EDGE_VOICES = [
   { id: "en-US-BrianMultilingualNeural", name: "Brian" },
   { id: "en-US-AriaNeural", name: "Aria" },
   { id: "en-US-JennyNeural", name: "Jenny" },
+  // Filipino voices, for workspaces that speak Taglish.
+  { id: "fil-PH-BlessicaNeural", name: "Blessica" },
+  { id: "fil-PH-AngeloNeural", name: "Angelo" },
 ] as const;
 
 /** Ava: warm and clear, and the voice used whenever no Edge voice was named. */

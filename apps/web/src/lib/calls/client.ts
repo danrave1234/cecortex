@@ -55,24 +55,76 @@ export async function readCallsOverview(tenantSlug: string): Promise<CallsOvervi
   return res.ok ? ((await res.json()) as CallsOverview) : null;
 }
 
+const THIS_PHONE_KEY = "cecortex:calls:this-phone";
+let ringsWithoutStorage: boolean | undefined;
+let signingOut = false;
+let deviceWrite = Promise.resolve(true);
+
+export function phoneRingsHere(): boolean {
+  // Storage may be readable even when writes fail (for example, at quota).
+  if (ringsWithoutStorage !== undefined) return ringsWithoutStorage;
+  try {
+    return window.localStorage.getItem(THIS_PHONE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+// Token refresh, switching off and signing out can overlap. Always finish earlier writes first.
+function queueDeviceWrite(write: () => Promise<boolean>): Promise<boolean> {
+  deviceWrite = deviceWrite.then(write).catch(() => false);
+  return deviceWrite;
+}
+
+export async function finishPhoneRegistration(): Promise<void> {
+  signingOut = true;
+  await deviceWrite;
+}
+
 /** Saves this phone's push token on the server so Cece can ring it. */
-export async function registerThisPhone(tenantSlug: string, status: NativeCallStatus): Promise<boolean> {
-  if (!status.supported || !status.pushConfigured || !status.token) return false;
-  const res = await fetch("/api/calls/devices", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      tenantId: tenantSlug,
-      device: {
-        kind: status.kind,
-        token: status.token,
-        apnsEnvironment: status.apnsEnvironment,
-        appVersion: status.appVersion,
-        deviceName: status.deviceName,
-      },
-    }),
+export function registerThisPhone(tenantSlug: string, status: NativeCallStatus): Promise<boolean> {
+  return queueDeviceWrite(async () => {
+    if (signingOut || !phoneRingsHere() || !status.supported || !status.pushConfigured || !status.token) return false;
+    const res = await fetch("/api/calls/devices", {
+      method: "POST",
+      signal: AbortSignal.timeout(8000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tenantId: tenantSlug,
+        device: {
+          kind: status.kind,
+          token: status.token,
+          apnsEnvironment: status.apnsEnvironment,
+          appVersion: status.appVersion,
+          deviceName: status.deviceName,
+        },
+      }),
+    });
+    return res.ok;
   });
-  return res.ok;
+}
+
+/** Only remember "off" once the server has stopped targeting this phone. */
+export function setPhoneRinging(tenantSlug: string, on: boolean, token?: string): Promise<boolean> {
+  return queueDeviceWrite(async () => {
+    if (signingOut) return false;
+    if (!on) {
+      const res = await fetch("/api/calls/devices", {
+        method: "DELETE",
+        signal: AbortSignal.timeout(8000),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId: tenantSlug, token }),
+      });
+      if (!res.ok) return false;
+    }
+    try {
+      window.localStorage.setItem(THIS_PHONE_KEY, on ? "on" : "off");
+      ringsWithoutStorage = undefined;
+    } catch {
+      ringsWithoutStorage = on;
+    }
+    return true;
+  });
 }
 
 export type RingOutcome =

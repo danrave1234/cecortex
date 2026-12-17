@@ -1,4 +1,5 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { boundedLimit, FacebookError, graph, graphList, GRAPH, GRAPH_VERSION, TIMEOUT_MS } from "./facebookGraph";
 import { createAdminClient } from "../supabase/server";
 import { privateOpenAiKey } from "./google";
 import { openSecret, sealSecret, secretBoxReady } from "./secretBox";
@@ -11,12 +12,14 @@ import { openSecret, sealSecret, secretBoxReady } from "./secretBox";
  * someone with a Page connected use OPENAI_PRIVATE_API_KEY (a project that shares nothing).
  */
 
-export const GRAPH_VERSION = "v25.0";
-const GRAPH = `https://graph.facebook.com/${GRAPH_VERSION}`;
-const TIMEOUT_MS = 8000;
+export { GRAPH_VERSION };
 
 /** Read-only Page permissions: the Page list, posts and their engagement, comments, and stats. */
 export const FACEBOOK_SCOPES = ["pages_show_list", "pages_read_engagement", "pages_read_user_content", "read_insights"] as const;
+
+const MESSENGER_ACCESS = ["pages_read_engagement", "pages_messaging", "pages_manage_metadata"] as const;
+const MESSAGING_TASKS = new Set(["MESSAGING", "PROFILE_PLUS_MESSAGING", "PAGES_MESSAGING"]);
+export const FACEBOOK_MESSENGER_SCOPES = [...new Set([...FACEBOOK_SCOPES, ...MESSENGER_ACCESS])];
 
 export interface FacebookConfig {
   appId: string;
@@ -37,14 +40,27 @@ export function facebookSetupMissing(): string[] {
   return missing;
 }
 
+export function facebookMessengerSetupMissing(): string[] {
+  const missing = facebookSetupMissing();
+  const pagesConfig = process.env.FACEBOOK_LOGIN_CONFIG_ID?.trim();
+  const messengerConfig = process.env.FACEBOOK_MESSENGER_LOGIN_CONFIG_ID?.trim();
+  if (pagesConfig && (!messengerConfig || messengerConfig === pagesConfig)) {
+    missing.push("FACEBOOK_MESSENGER_LOGIN_CONFIG_ID");
+  }
+  return missing;
+}
+
 export function newFacebookState(): string {
   return randomBytes(24).toString("base64url");
 }
 
-export function facebookAuthUrl(cfg: FacebookConfig, redirectUri: string, state: string): string {
+export function facebookAuthUrl(cfg: FacebookConfig, redirectUri: string, state: string, messenger = false): string {
   // An app built for Facebook Login for Business asks for its permissions through a saved
   // configuration in the Meta dashboard, not a scope list.
-  const configId = process.env.FACEBOOK_LOGIN_CONFIG_ID?.trim();
+  const configId = messenger
+    ? process.env.FACEBOOK_MESSENGER_LOGIN_CONFIG_ID?.trim()
+    : process.env.FACEBOOK_LOGIN_CONFIG_ID?.trim();
+  const scopes = messenger ? FACEBOOK_MESSENGER_SCOPES : FACEBOOK_SCOPES;
   const params = new URLSearchParams({
     client_id: cfg.appId,
     redirect_uri: redirectUri,
@@ -52,39 +68,9 @@ export function facebookAuthUrl(cfg: FacebookConfig, redirectUri: string, state:
     response_type: "code",
     ...(configId
       ? { config_id: configId, override_default_response_type: "true" }
-      : { scope: FACEBOOK_SCOPES.join(","), auth_type: "rerequest" }),
+      : { scope: scopes.join(","), auth_type: "rerequest" }),
   });
   return `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth?${params.toString()}`;
-}
-
-/** Meta's recommended proof that a call with this token comes from the app's own server. */
-function proof(cfg: FacebookConfig, token: string): string {
-  return createHmac("sha256", cfg.appSecret).update(token).digest("hex");
-}
-
-interface GraphError {
-  error?: { message?: string; code?: number; type?: string };
-}
-
-class FacebookNotConnected extends Error {
-  constructor(readonly reason: "not_connected" | "expired" | "not_configured") {
-    super(reason);
-  }
-}
-
-async function graph<T>(cfg: FacebookConfig, path: string, token: string, params: Record<string, string> = {}, init: RequestInit = {}): Promise<T> {
-  const url = new URL(`${GRAPH}${path}`);
-  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  url.searchParams.set("access_token", token);
-  url.searchParams.set("appsecret_proof", proof(cfg, token));
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
-  const data = (await res.json().catch(() => ({}))) as T & GraphError;
-  if (!res.ok || data.error) {
-    // 190: the token is no longer valid (password changed, app removed, permission revoked).
-    if (data.error?.code === 190) throw new FacebookNotConnected("expired");
-    throw new Error(`Facebook answered ${res.status}: ${(data.error?.message ?? "").slice(0, 200)}`);
-  }
-  return data;
 }
 
 function admin() {
@@ -97,11 +83,13 @@ interface StoredPage {
   id: string;
   name: string;
   token_enc: string;
+  /** Set only after an explicit Messenger opt-in and a Page messaging task check. */
+  messenger?: boolean;
 }
 
 interface FacebookRow {
   id: string;
-  account_email: string | null;
+  updated_at: string;
   scopes: string[];
   refresh_token_enc: string;
   status: "active" | "expired";
@@ -111,12 +99,12 @@ interface FacebookRow {
 async function readFacebook(userId: string, tenantId: string): Promise<FacebookRow | null> {
   const { data, error } = await admin()
     .from("user_connections")
-    .select("id, account_email, scopes, refresh_token_enc, status, metadata")
+    .select("id, updated_at, scopes, refresh_token_enc, status, metadata")
     .eq("user_id", userId)
     .eq("tenant_id", tenantId)
     .eq("provider", "facebook")
     .maybeSingle();
-  if (error) throw new Error(`Could not read the Facebook connection: ${error.message}`);
+  if (error) throw new FacebookError("unavailable");
   return (data as FacebookRow | null) ?? null;
 }
 
@@ -124,19 +112,30 @@ export interface FacebookConnectionStatus {
   connected: boolean;
   name: string | null;
   status: "active" | "expired" | null;
-  pages: Array<{ id: string; name: string }>;
+  pages: Array<{ id: string; name: string; messengerAvailable: boolean }>;
+  messengerAvailable: boolean;
   /** True when every permission Cece uses was granted. */
   complete: boolean;
 }
 
+function canReadMessenger(row: FacebookRow, page: StoredPage): boolean {
+  return row.status === "active" && page.messenger === true && MESSENGER_ACCESS.every((s) => row.scopes.includes(s));
+}
+
 export async function facebookStatus(userId: string, tenantId: string): Promise<FacebookConnectionStatus> {
   const row = await readFacebook(userId, tenantId);
-  if (!row) return { connected: false, name: null, status: null, pages: [], complete: false };
+  if (!row) return { connected: false, name: null, status: null, pages: [], complete: false, messengerAvailable: false };
+  const pages = (row.metadata?.pages ?? []).map((p) => ({
+    id: p.id,
+    name: p.name,
+    messengerAvailable: canReadMessenger(row, p),
+  }));
   return {
     connected: true,
     name: row.metadata?.name ?? null,
     status: row.status,
-    pages: (row.metadata?.pages ?? []).map((p) => ({ id: p.id, name: p.name })),
+    pages,
+    messengerAvailable: pages.some((p) => p.messengerAvailable),
     complete: FACEBOOK_SCOPES.every((s) => row.scopes.includes(s)),
   };
 }
@@ -148,13 +147,15 @@ export async function completeFacebookConnection(input: {
   redirectUri: string;
   userId: string;
   tenantId: string;
-}): Promise<{ ok: true; pages: number } | { ok: false; reason: string }> {
+  messenger?: boolean;
+}): Promise<{ ok: true; pages: number; messengerAvailable: boolean } | { ok: false; reason: string }> {
   const { cfg } = input;
-  const exchange = async (params: Record<string, string>) => {
+  const exchange = async (params: Record<string, string>): Promise<{ access_token?: string }> => {
     const url = new URL(`${GRAPH}/oauth/access_token`);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-    const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    return (await res.json().catch(() => ({}))) as { access_token?: string } & GraphError;
+    const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), cache: "no-store", redirect: "error" });
+    if (!res.ok) return {};
+    return (await res.json().catch(() => ({}))) as { access_token?: string };
   };
   const short = await exchange({
     client_id: cfg.appId,
@@ -162,7 +163,7 @@ export async function completeFacebookConnection(input: {
     redirect_uri: input.redirectUri,
     code: input.code,
   });
-  if (!short.access_token) return { ok: false, reason: short.error?.message ?? "no_token" };
+  if (!short.access_token) return { ok: false, reason: "no_token" };
   // A short-lived token lasts about an hour; the long-lived one about sixty days, and the Page
   // tokens read with it do not expire while the person keeps the app.
   const long = await exchange({
@@ -175,16 +176,27 @@ export async function completeFacebookConnection(input: {
 
   const [me, perms, accounts] = await Promise.all([
     graph<{ id: string; name?: string }>(cfg, "/me", userToken, { fields: "id,name" }),
-    graph<{ data?: Array<{ permission: string; status: string }> }>(cfg, "/me/permissions", userToken),
-    graph<{ data?: Array<{ id: string; name: string; access_token?: string }> }>(cfg, "/me/accounts", userToken, {
-      fields: "id,name,access_token",
-      limit: "25",
-    }),
+    graphList<{ permission: string; status: string }>(
+      cfg, "/me/permissions", userToken, {}, 125, (p) => p.permission,
+    ),
+    graphList<{ id: string; name: string; access_token?: string; tasks?: string[] }>(
+      cfg, "/me/accounts", userToken,
+      { fields: input.messenger ? "id,name,access_token,tasks" : "id,name,access_token" },
+      250, (p) => p.id, 10,
+    ),
   ]);
-  const granted = (perms.data ?? []).filter((p) => p.status === "granted").map((p) => p.permission);
-  const pages: StoredPage[] = (accounts.data ?? [])
-    .filter((p) => p.access_token)
-    .map((p) => ({ id: p.id, name: p.name.slice(0, 120), token_enc: sealSecret(p.access_token!) }));
+  // Never replace an existing connection with an incomplete Page list.
+  if (accounts.hasMore || perms.hasMore) return { ok: false, reason: "incomplete_listing" };
+  const granted = perms.rows.filter((p) => p.status === "granted").map((p) => p.permission);
+  const messenger = Boolean(input.messenger && MESSENGER_ACCESS.every((s) => granted.includes(s)));
+  const pages: StoredPage[] = accounts.rows
+    .filter((p) => p.access_token && /^\d+$/.test(p.id))
+    .map((p) => ({
+      id: p.id, name: p.name.slice(0, 120), token_enc: sealSecret(p.access_token!),
+      messenger: messenger && p.tasks?.some((task) => MESSAGING_TASKS.has(task)) === true,
+    }));
+  const messengerAvailable = pages.some((p) => p.messenger);
+  if (input.messenger && !messengerAvailable) return { ok: false, reason: "messenger_missing" };
 
   const { error } = await admin()
     .from("user_connections")
@@ -204,7 +216,7 @@ export async function completeFacebookConnection(input: {
       { onConflict: "user_id,tenant_id,provider" },
     );
   if (error) return { ok: false, reason: "store_failed" };
-  return { ok: true, pages: pages.length };
+  return { ok: true, pages: pages.length, messengerAvailable };
 }
 
 export async function disconnectFacebook(userId: string, tenantId: string): Promise<void> {
@@ -213,27 +225,36 @@ export async function disconnectFacebook(userId: string, tenantId: string): Prom
   const cfg = facebookConfig();
   const token = openSecret(row.refresh_token_enc);
   // Removes the app's permissions on Facebook too, so nothing is left behind there.
-  if (cfg && token) await graph(cfg, "/me/permissions", token, {}, { method: "DELETE" }).catch(() => undefined);
-  const { error } = await admin().from("user_connections").delete().eq("id", row.id);
-  if (error) throw new Error(`Could not remove the Facebook connection: ${error.message}`);
+  if (cfg && token) await graph(cfg, "/me/permissions", token, {}, "DELETE").catch(() => undefined);
+  const { error } = await admin().from("user_connections").delete()
+    .eq("id", row.id).eq("user_id", userId).eq("tenant_id", tenantId).eq("provider", "facebook");
+  if (error) throw new FacebookError("unavailable");
 }
 
-/** The Page to use and its token: the one named, or the only one, or the first. */
+/** Never guess when a Page is missing, ambiguous, or outside the user's connection. */
 async function pageAccess(userId: string, tenantId: string, pageId?: string) {
   const cfg = facebookConfig();
-  if (!cfg || !secretBoxReady()) throw new FacebookNotConnected("not_configured");
+  if (!cfg || !secretBoxReady()) throw new FacebookError("not_configured");
   const row = await readFacebook(userId, tenantId);
-  if (!row) throw new FacebookNotConnected("not_connected");
-  if (row.status === "expired") throw new FacebookNotConnected("expired");
+  if (!row) throw new FacebookError("not_connected");
+  if (row.status === "expired") throw new FacebookError("expired");
   const pages = row.metadata?.pages ?? [];
-  const page = pages.find((p) => p.id === pageId || p.name.toLowerCase() === pageId?.toLowerCase()) ?? pages[0];
-  if (!page) throw new Error("No Page was shared when Facebook was connected.");
+  const requested = pageId?.trim();
+  const matches = requested === undefined ? pages : pages.filter((p) =>
+    /^\d+$/.test(requested) ? p.id === requested : p.name.toLowerCase() === requested.toLowerCase(),
+  );
+  if (matches.length > 1) throw new FacebookError("choose_page");
+  const page = matches[0];
+  if (!page || !/^\d+$/.test(page.id)) throw new FacebookError("no_page");
   const token = openSecret(page.token_enc);
-  if (!token) throw new FacebookNotConnected("expired");
+  if (!token) throw new FacebookError("expired");
   const markExpired = async () => {
-    await admin().from("user_connections").update({ status: "expired" }).eq("id", row.id);
+    // A response in flight must never expire a newly reconnected account.
+    await admin().from("user_connections").update({ status: "expired" })
+      .eq("id", row.id).eq("user_id", userId).eq("tenant_id", tenantId)
+      .eq("provider", "facebook").eq("updated_at", row.updated_at);
   };
-  return { cfg, page, token, markExpired };
+  return { cfg, page, token, markExpired, messengerAvailable: canReadMessenger(row, page) };
 }
 
 interface RawPost {
@@ -264,9 +285,9 @@ export interface PostSummary {
   posted: string;
   link: string | null;
   kind: string;
-  reactions: number;
-  comments: number;
-  shares: number;
+  reactions: number | null;
+  comments: number | null;
+  shares: number | null;
   /** Meta's post views and unique viewers, when Meta still reports them for the post. */
   views: number | null;
   viewers: number | null;
@@ -284,9 +305,9 @@ function summarize(page: string, p: RawPost): PostSummary {
     posted: p.created_time ?? "",
     link: p.permalink_url ?? null,
     kind: (media?.media_type ?? media?.type ?? p.status_type ?? "post").toLowerCase(),
-    reactions: p.reactions?.summary?.total_count ?? 0,
-    comments: p.comments?.summary?.total_count ?? 0,
-    shares: p.shares?.count ?? 0,
+    reactions: p.reactions?.summary?.total_count ?? null,
+    comments: p.comments?.summary?.total_count ?? null,
+    shares: p.shares?.count ?? null,
     views: null,
     viewers: null,
   };
@@ -306,12 +327,13 @@ async function postViews(cfg: FacebookConfig, token: string, postId: string): Pr
       return typeof v === "number" ? v : null;
     };
     return { views: value("post_media_view"), viewers: value("post_total_media_view_unique") };
-  } catch {
+  } catch (error) {
+    if (error instanceof FacebookError && error.reason === "expired") throw error;
     return { views: null, viewers: null };
   }
 }
 
-async function withPage<T>(
+export async function withPage<T>(
   userId: string,
   tenantId: string,
   pageId: string | undefined,
@@ -321,30 +343,37 @@ async function withPage<T>(
   try {
     return await run(access);
   } catch (error) {
-    if (error instanceof FacebookNotConnected && error.reason === "expired") await access.markExpired();
+    if (error instanceof FacebookError && error.reason === "expired") await access.markExpired();
     throw error;
   }
 }
 
-/** The Page's recent posts with their engagement, most engaged first when asked to rank. */
+/** The Page's recent posts, with missing engagement metrics left unknown. */
 export async function recentPosts(
   userId: string,
   tenantId: string,
   opts: { pageId?: string; limit?: number; since?: string },
-): Promise<{ page: string; posts: PostSummary[] }> {
+): Promise<{ page: string; posts: PostSummary[]; hasMore: boolean }> {
   return withPage(userId, tenantId, opts.pageId, async ({ cfg, page, token }) => {
-    const params: Record<string, string> = { fields: POST_FIELDS, limit: String(Math.min(Math.max(opts.limit ?? 10, 1), 25)) };
-    if (opts.since && !Number.isNaN(Date.parse(opts.since))) params.since = String(Math.floor(Date.parse(opts.since) / 1000));
-    const data = await graph<{ data?: RawPost[] }>(cfg, `/${page.id}/posts`, token, params);
-    const posts = (data.data ?? []).map((p) => summarize(page.name, p));
+    const params: Record<string, string> = { fields: POST_FIELDS };
+    if (opts.since) {
+      const since = Date.parse(opts.since);
+      if (!Number.isFinite(since)) throw new FacebookError("invalid_date");
+      params.since = String(Math.floor(since / 1000));
+    }
+    const { rows, hasMore } = await graphList<RawPost>(
+      cfg, `/${page.id}/posts`, token, params, boundedLimit(opts.limit, 10, 25), (p) => p.id,
+    );
+    const posts = rows.map((p) => summarize(page.name, p));
     // Views for the few most engaged, so ranking a viral post does not cost a call per post.
-    const top = [...posts].sort((a, b) => b.reactions + b.comments * 2 + b.shares * 3 - (a.reactions + a.comments * 2 + a.shares * 3)).slice(0, 5);
+    const score = (p: PostSummary) => (p.reactions ?? 0) + (p.comments ?? 0) * 2 + (p.shares ?? 0) * 3;
+    const top = [...posts].sort((a, b) => score(b) - score(a)).slice(0, 5);
     await Promise.all(
       top.map(async (p) => {
         Object.assign(p, await postViews(cfg, token, p.id));
       }),
     );
-    return { page: page.name, posts };
+    return { page: page.name, posts, hasMore };
   });
 }
 
@@ -353,25 +382,34 @@ export async function postDetails(
   userId: string,
   tenantId: string,
   postId: string,
-): Promise<PostSummary & { topComments: Array<{ from: string; text: string; likes: number; when: string }> }> {
-  if (!/^\d+_\d+$/.test(postId)) throw new Error("That is not a Page post id.");
+): Promise<PostSummary & {
+  topComments: Array<{ from: string; text: string; likes: number; when: string }> | null;
+  moreComments: boolean | null;
+}> {
+  if (!/^\d+_\d+$/.test(postId)) throw new FacebookError("invalid_post");
   const pageId = postId.split("_")[0];
   return withPage(userId, tenantId, pageId, async ({ cfg, page, token }) => {
     const [post, comments, views] = await Promise.all([
       graph<RawPost>(cfg, `/${postId}`, token, { fields: POST_FIELDS }),
-      graph<{ data?: RawComment[] }>(cfg, `/${postId}/comments`, token, {
+      graphList<RawComment>(cfg, `/${postId}/comments`, token, {
         fields: "id,message,created_time,like_count,from{name}",
         order: "reverse_chronological",
         filter: "toplevel",
-        limit: "40",
-      }).catch(() => ({ data: [] as RawComment[] })),
+      }, 40, (c) => c.id).catch((error) => {
+        if (error instanceof FacebookError && error.reason === "expired") throw error;
+        return null;
+      }),
       postViews(cfg, token, postId),
     ]);
-    const topComments = (comments.data ?? [])
+    if (post.id !== postId) throw new FacebookError("not_found");
+    const topComments = comments?.rows
       .filter((c) => c.message)
       .sort((a, b) => (b.like_count ?? 0) - (a.like_count ?? 0))
       .slice(0, 20)
       .map((c) => ({ from: c.from?.name ?? "Someone", text: (c.message ?? "").slice(0, 300), likes: c.like_count ?? 0, when: c.created_time ?? "" }));
-    return { ...summarize(page.name, post), ...views, topComments };
+    return {
+      ...summarize(page.name, post), ...views, topComments: topComments ?? null,
+      moreComments: comments ? comments.hasMore || comments.rows.length > 20 : null,
+    };
   });
 }

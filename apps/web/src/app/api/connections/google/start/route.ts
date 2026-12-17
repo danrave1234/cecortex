@@ -22,10 +22,13 @@ export async function GET(request: Request) {
   if (inApp) attempt.state = appState(attempt.state);
   const authUrl = googleAuthUrl(cfg, googleRedirectUri(request), attempt.state, attempt.challenge, who.access.user.email);
   const response = inApp ? NextResponse.json({ url: authUrl }) : NextResponse.redirect(authUrl);
-  // The state and PKCE verifier stay in an HttpOnly cookie for ten minutes, only for the callback.
+  response.headers.set("Cache-Control", "no-store");
+  // Bind the verifier to the initiating member and the resolved workspace, even if
+  // the user switches accounts or the original slug changes during consent.
+  const flow = { s: attempt.state, v: attempt.verifier, u: who.access.user.userId, t: who.workspace.tenantId };
   response.cookies.set(
     OAUTH_COOKIE,
-    Buffer.from(JSON.stringify({ s: attempt.state, v: attempt.verifier, t: tenantSlug })).toString("base64url"),
+    Buffer.from(JSON.stringify(flow)).toString("base64url"),
     {
       httpOnly: true,
       secure: !googleRedirectUri(request).startsWith("http://"),
