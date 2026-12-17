@@ -12,9 +12,12 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "dev:api": "pnpm --filter @cecortex/api dev",
-    "dev:web": "pnpm --filter @cecortex/web dev"
+    "dev:web": "pnpm --filter @cecortex/web dev",
+    "format": "prettier --write --ignore-unknown",
+    "format:check": "prettier --check --ignore-unknown"
   },
   "devDependencies": {
+    "prettier": "^3.10.2",
     "typescript": "^5.8.2",
     "vitest": "^4.1.12"
   }

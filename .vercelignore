@@ -11,3 +11,12 @@ node_modules
 .agents
 .claude
 .vercel
+**/.cece-memory.local.json
+**/.dev.vars*
+**/.temp
+**/*.jks
+**/*.keystore
+**/google-services.json
+apps/mobile/android
+apps/mobile/ios
+out

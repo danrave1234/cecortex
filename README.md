@@ -4,7 +4,7 @@
 
 CeCortex is a cloud-first, multi-tenant AI assistant platform for any business. Each business gets its own workspace, and its assistant, Cece, learns what that business does, keeps track of what needs attention, remembers its customers, and handles what the owner approves, by voice on mobile and desktop.
 
-There is no sample data: every workspace starts empty and Cece learns only from what its own people tell her. Sign up at `/login`; the free trial is 30 AI replies and 10 minutes of listening, after which plans are activated by email.
+Each workspace starts with no sample data and 25 free credits. One credit covers ₱1 of usage. Sign up at `/login` and request prepaid top-ups by email at [danravekeh123@gmail.com](mailto:danravekeh123@gmail.com). An admin applies the credits. There is no subscription or online checkout.
 
 ## Product principles
 
@@ -18,7 +18,11 @@ There is no sample data: every workspace starts empty and Cece learns only from 
 
 ## Read first
 
-See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the product logic, architecture, implementation phases, and operating principles.
+Agents and new contributors: start with [AGENTS.md](AGENTS.md), then [the site map](docs/SITE_MAP.md), which lists every page, route, module, table and setting.
+
+See [the release checklist](docs/RELEASE_CHECKLIST.md) for the remaining launch checks, including data sharing, account email delivery and phone calls.
+
+See [development priorities](docs/DEVELOPMENT_PRIORITIES.md) for the P0, P1 and P2 roadmap, the current scope of each integration and the remaining tests. The [initial implementation plan](docs/IMPLEMENTATION_PLAN.md) records the earlier product design.
 See [docs/ARCHITECTURE_PHASE1.md](docs/ARCHITECTURE_PHASE1.md) for the Phase 1 foundation architecture, database/RLS design, and API endpoints.
 See [docs/ARCHITECTURE_PHASE2.md](docs/ARCHITECTURE_PHASE2.md) for the Phase 2 cloud event pipeline and Hybrid Cloudflare Workers AI + OpenAI model router.
 See [docs/NOTES.md](docs/NOTES.md) for decisions made since: how Cece speaks and listens, security, tenant isolation and sign-in.
@@ -28,9 +32,9 @@ See [docs/CONTEXT_MEMORY.md](docs/CONTEXT_MEMORY.md) for how her rules and memor
 
 ```bash
 pnpm install
+pnpm build
 pnpm typecheck
 pnpm test
-pnpm build
 pnpm --filter @cecortex/web dev     # web app on http://localhost:3000
 ```
 
@@ -41,7 +45,8 @@ Web app routes:
 | `/` | Homepage |
 | `/login` | Sign in with email or username and password, Google, or Facebook |
 | `/app` | Cece for the signed-in user's own workspace (`/app/setup` on first visit); the phone apps open it too |
-| `/admin` | Admin dashboard: accounts, plans, usage and costs, the voice lab (admins only) |
+| `/download` | Android download when a public build is available, plus phone browser instructions |
+| `/admin` | Accounts, credits, usage, costs and the voice lab (admins only) |
 | `/privacy`, `/terms`, `/data-deletion` | Privacy policy, terms of service and data deletion instructions |
 
 Sign-in needs a Supabase project: set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and, in production, `SITE_URL` (see `.env.example`). Without the first two, `/app` sends visitors to the homepage.
