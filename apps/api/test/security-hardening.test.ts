@@ -328,7 +328,6 @@ describe("@cecortex/api tenant isolation and abuse hardening", () => {
       const result = await processCloudEventById({
         eventId: event.id,
         tenantId: event.tenantId,
-        attemptNumber: 1,
         repository: withoutQuota,
         modelRouter,
       });
@@ -347,7 +346,6 @@ describe("@cecortex/api tenant isolation and abuse hardening", () => {
         processCloudEventById({
           eventId: event.id,
           tenantId: event.tenantId,
-          attemptNumber: 1,
           repository: fixtures.repository,
           modelRouter,
         });
@@ -383,7 +381,6 @@ describe("@cecortex/api tenant isolation and abuse hardening", () => {
       await processCloudEventById({
         eventId: event.id,
         tenantId: event.tenantId,
-        attemptNumber: 1,
         repository: fixtures.repository,
         modelRouter: failing,
       });

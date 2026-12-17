@@ -3,6 +3,7 @@ import {
   evaluateProactiveCallDecision,
   evaluateQuotaStatus,
   toUtcBillingMonth,
+  type CloudEvent,
   type EventTriageRecord,
 } from "@cecortex/domain";
 import {
@@ -17,6 +18,50 @@ export interface EventQueueMessage {
   eventId: string;
   tenantId: string;
   correlationId: string | null;
+}
+
+/** A retried webhook or a sweep may be the first code to finish recording this receipt. */
+export async function recordWebhookReceipt(repository: FoundationRepository, event: CloudEvent) {
+  await repository.recordUsage(event.tenantId, null, {
+    category: "webhook_events",
+    provider: event.provider,
+    quantity: 1,
+    inputTokens: 0,
+    outputTokens: 0,
+    estimatedCostUsdMicros: 0,
+    occurredAt: event.receivedAt,
+    idempotencyKey: `event:${event.id}:ingest`,
+    correlationId: event.correlationId,
+    metadata: {},
+  });
+}
+
+/**
+ * Reserve the row before sending. Never mark it queued after send: a fast consumer may
+ * already have finished. Only release our own reservation if the send fails.
+ */
+export async function enqueueCloudEvent(
+  repository: FoundationRepository,
+  event: CloudEvent,
+  send: (message: EventQueueMessage) => Promise<void>,
+  correlationId = event.correlationId,
+): Promise<boolean> {
+  const queued = await repository.updateCloudEventProcessing(event.tenantId, event.id, {
+    expected: event,
+    status: "queued",
+    nextRetryAt: null,
+  });
+  if (!queued) return false;
+  try {
+    await send({ eventId: event.id, tenantId: event.tenantId, correlationId });
+    return true;
+  } catch (error) {
+    await repository.updateCloudEventProcessing(event.tenantId, event.id, {
+      expected: queued,
+      status: "pending",
+    });
+    throw error;
+  }
 }
 
 export type ProcessEventOutcome =
@@ -65,7 +110,6 @@ function describeProcessingError(error: unknown): string {
 export async function processCloudEventById(input: {
   eventId: string;
   tenantId: string;
-  attemptNumber: number;
   repository: FoundationRepository;
   modelRouter: HybridModelRouter;
   ringMember?: RingMemberForEvent;
@@ -73,33 +117,28 @@ export async function processCloudEventById(input: {
   const { eventId, tenantId, repository, modelRouter } = input;
   const startedAt = Date.now();
 
-  // Atomically claim event (pending/queued/failed -> processing) so concurrent
-  // queue deliveries or cron sweeps never execute AI twice for the same event.
-  const event = await repository.claimCloudEventForProcessing(
-    tenantId,
-    eventId,
-    input.attemptNumber,
-  );
+  // Only one competing delivery can claim this version of the event.
+  const event = await repository.claimCloudEventForProcessing(tenantId, eventId);
   if (!event) {
     return { outcome: "already_settled" };
   }
 
-  const tenant = await repository.getTenantById(tenantId);
-  if (!tenant || tenant.status !== "active") {
-    await repository.updateCloudEventProcessing(tenantId, eventId, {
-      status: "skipped",
-      processedAt: new Date().toISOString(),
-      lastError: "Tenant workspace is inactive.",
-    });
-    return { outcome: "skipped" };
-  }
-
   const nextAttempt = event.attemptCount;
-  // One id per run. A retry or a replay is a new run that spends tokens again, so its usage must not
-  // be dropped as a duplicate of the first run's ledger rows.
-  const runId = crypto.randomUUID();
 
   try {
+    const tenant = await repository.getTenantById(tenantId);
+    if (!tenant || tenant.status !== "active") {
+      const skipped = await repository.updateCloudEventProcessing(tenantId, eventId, {
+        expected: event,
+        status: "skipped",
+        processedAt: new Date().toISOString(),
+        lastError: "Tenant workspace is inactive.",
+      });
+      return { outcome: skipped ? "skipped" : "already_settled" };
+    }
+
+    // A new run can spend tokens again, so it needs its own usage id.
+    const runId = crypto.randomUUID();
     // Stage 1: Deterministic noise/echo/receipt filter ($0 AI cost)
     const deterministic = evaluateDeterministicEventFilter(event.normalized);
     if (deterministic.skipAi) {
@@ -119,13 +158,15 @@ export async function processCloudEventById(input: {
         proactiveCallDecision: null,
       };
 
-      await repository.updateCloudEventProcessing(tenantId, eventId, {
+      const skipped = await repository.updateCloudEventProcessing(tenantId, eventId, {
+        expected: event,
         status: "skipped",
         attemptCount: nextAttempt,
         processedAt: new Date().toISOString(),
         triage,
         lastError: null,
       });
+      if (!skipped) return { outcome: "already_settled" };
 
       await repository.appendEventProcessingAttempt({
         tenantId,
@@ -219,13 +260,15 @@ export async function processCloudEventById(input: {
         proactiveCallDecision: null,
       };
 
-      await repository.updateCloudEventProcessing(tenantId, eventId, {
+      const processed = await repository.updateCloudEventProcessing(tenantId, eventId, {
+        expected: event,
         status: "processed",
         attemptCount: nextAttempt,
         processedAt: new Date().toISOString(),
         triage: triageRecord,
         lastError: null,
       });
+      if (!processed) return { outcome: "already_settled" };
 
       if (event.integrationId) {
         await repository.updateIntegrationHealth(tenantId, event.integrationId, {
@@ -324,13 +367,15 @@ export async function processCloudEventById(input: {
       proactiveCallDecision: callDecision,
     };
 
-    await repository.updateCloudEventProcessing(tenantId, eventId, {
+    const processed = await repository.updateCloudEventProcessing(tenantId, eventId, {
+      expected: event,
       status: "processed",
       attemptCount: nextAttempt,
       processedAt: new Date().toISOString(),
       triage: triageRecord,
       lastError: null,
     });
+    if (!processed) return { outcome: "already_settled" };
 
     // A failed ring must not fail the event: the triage is saved and the news is in the inbox.
     if (callDecision?.shouldCall && ownerMember && input.ringMember) {
@@ -387,12 +432,14 @@ export async function processCloudEventById(input: {
       ? null
       : new Date(Date.now() + retryDelaySeconds * 1000).toISOString();
 
-    await repository.updateCloudEventProcessing(tenantId, eventId, {
+    const failed = await repository.updateCloudEventProcessing(tenantId, eventId, {
+      expected: event,
       status: shouldDeadLetter ? "dead_letter" : "failed",
       attemptCount: nextAttempt,
       nextRetryAt,
       lastError: errorMessage,
     });
+    if (!failed) return { outcome: "already_settled" };
 
     await repository.appendEventProcessingAttempt({
       tenantId,
@@ -455,7 +502,6 @@ export async function consumeEventQueueBatch(
       const result = await processCloudEventById({
         eventId: msg.body.eventId,
         tenantId: msg.body.tenantId,
-        attemptNumber: msg.attempts,
         repository: deps.repository,
         modelRouter: deps.modelRouter,
         ringMember: deps.ringMember,
@@ -486,12 +532,41 @@ export async function consumeEventQueueBatch(
 
 /**
  * Scheduled maintenance sweep: marks expiring integration tokens as degraded
- * and re-enqueues retry-due failed events.
+ * and recovers retry-due failures, interrupted sends and abandoned workers.
  */
 export async function runScheduledHealthAndRetrySweep(deps: {
   repository: FoundationRepository;
   enqueueEvent: (msg: EventQueueMessage) => Promise<void>;
 }): Promise<{ expiringIntegrations: number; requeuedEvents: number }> {
+  const dueEvents = await deps.repository.listRetryDueEvents(
+    new Date().toISOString(),
+    25,
+  );
+  let requeuedEvents = 0;
+  for (const event of dueEvents) {
+    try {
+      if (event.attemptCount >= event.maxAttempts) {
+        await deps.repository.updateCloudEventProcessing(event.tenantId, event.id, {
+          expected: event,
+          status: "dead_letter",
+          nextRetryAt: null,
+          lastError: "Event processing exhausted its retry limit.",
+        });
+        continue;
+      }
+      if (event.status === "pending" && event.source === "webhook" && event.attemptCount === 0) {
+        await recordWebhookReceipt(deps.repository, event);
+      }
+      if (await enqueueCloudEvent(deps.repository, event, deps.enqueueEvent)) {
+        requeuedEvents++;
+      }
+    } catch {
+      // One unavailable message must not block the rest of the batch.
+      console.error(JSON.stringify({ level: "error", event: "event_requeue_failed", eventId: event.id }));
+    }
+  }
+
+  // An unrelated integration health failure must not prevent event recovery.
   const expiring = await deps.repository.listExpiringIntegrations(48);
   for (const integration of expiring) {
     if (integration.status === "active") {
@@ -502,24 +577,8 @@ export async function runScheduledHealthAndRetrySweep(deps: {
     }
   }
 
-  const dueEvents = await deps.repository.listRetryDueEvents(
-    new Date().toISOString(),
-    25,
-  );
-  for (const event of dueEvents) {
-    await deps.repository.updateCloudEventProcessing(event.tenantId, event.id, {
-      status: "queued",
-      nextRetryAt: null,
-    });
-    await deps.enqueueEvent({
-      eventId: event.id,
-      tenantId: event.tenantId,
-      correlationId: event.correlationId,
-    });
-  }
-
   return {
     expiringIntegrations: expiring.length,
-    requeuedEvents: dueEvents.length,
+    requeuedEvents,
   };
 }

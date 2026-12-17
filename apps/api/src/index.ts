@@ -25,6 +25,7 @@ export interface WorkerRuntimeEnv extends Env {
   CECORTEX_WEB_URL?: string;
   /** Shared with the web app; at least 32 characters. */
   CECORTEX_CALLS_SECRET?: string;
+  CECORTEX_REVIEW_SECRET?: string;
 }
 
 /** Calls from Cece ring through the web app, which holds the push keys. Off until both values are set. */
@@ -142,6 +143,17 @@ export default {
     const deps = buildRuntimeDeps(env);
     if (!deps) {
       return;
+    }
+
+    const base = env.CECORTEX_WEB_URL?.trim().replace(/\/+$/, "");
+    const key = env.CECORTEX_REVIEW_SECRET?.trim();
+    if (base?.startsWith("https://") && key && key.length >= 32) {
+      _ctx.waitUntil(fetch(base + "/api/internal/reviews", {
+        method: "POST", redirect: "error", headers: {authorization: "Bearer " + key},
+        signal: AbortSignal.timeout(25_000),
+      }).then(response => {
+        if (!response.ok) throw Error("Review sweep unavailable");
+      }));
     }
 
     const summary = await runScheduledHealthAndRetrySweep({

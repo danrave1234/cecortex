@@ -1,13 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HybridModelRouter, type WorkersAiBinding } from "@cecortex/ai";
+import { toUtcBillingMonth } from "@cecortex/domain";
 import {
   createSeededMemoryRepository,
+  RepositoryError,
   type SeededFoundationFixtures,
 } from "@cecortex/db";
 import { createApiApp } from "../src/app.js";
 import type { AuthVerifier } from "../src/auth.js";
 import {
   consumeEventQueueBatch,
+  enqueueCloudEvent,
+  processCloudEventById,
+  runScheduledHealthAndRetrySweep,
   type EventQueueMessage,
   type QueueMessageLike,
 } from "../src/event-processor.js";
@@ -16,6 +21,7 @@ import { computeHmacSha256Hex } from "../src/webhook-security.js";
 describe("@cecortex/api Phase 2 Webhook Gateway, Queue Consumer & Hybrid AI Pipeline", () => {
   let fixtures: SeededFoundationFixtures;
   let queued: EventQueueMessage[];
+  let send: (message: EventQueueMessage) => Promise<void>;
   let app: ReturnType<typeof createApiApp>;
 
   const FB_APP_SECRET = "fb-app-secret-test-key";
@@ -24,6 +30,7 @@ describe("@cecortex/api Phase 2 Webhook Gateway, Queue Consumer & Hybrid AI Pipe
   beforeEach(async () => {
     fixtures = await createSeededMemoryRepository();
     queued = [];
+    send = async (msg) => { queued.push(msg); };
 
     const authVerifier: AuthVerifier = {
       async verifyBearerToken(token) {
@@ -41,9 +48,7 @@ describe("@cecortex/api Phase 2 Webhook Gateway, Queue Consumer & Hybrid AI Pipe
     app = createApiApp({
       repository: fixtures.repository,
       authVerifier,
-      enqueueEvent: async (msg) => {
-        queued.push(msg);
-      },
+      enqueueEvent: (msg) => send(msg),
       webhookSecrets: {
         facebookAppSecret: FB_APP_SECRET,
         facebookVerifyToken: FB_VERIFY_TOKEN,
@@ -142,6 +147,142 @@ describe("@cecortex/api Phase 2 Webhook Gateway, Queue Consumer & Hybrid AI Pipe
     };
     expect(dupBody.events[0]?.deduplicated).toBe(true);
     expect(queued.length).toBe(1);
+  });
+
+  it("finishes an interrupted webhook on redelivery and counts the receipt once", async () => {
+    const payload = JSON.stringify({
+      object: "page",
+      entry: [{
+        id: "fb_page_maria_santos_01",
+        messaging: [{
+          sender: { id: "buyer" },
+          timestamp: 1765180000000,
+          message: { mid: "mid_outage", text: "Still available?" },
+        }],
+      }],
+    });
+    const signature = await computeHmacSha256Hex(new TextEncoder().encode(payload), FB_APP_SECRET);
+    const deliver = () => app.request("/webhooks/facebook", {
+      method: "POST",
+      headers: { "x-hub-signature-256": `sha256=${signature}`, "content-type": "application/json" },
+      body: payload,
+    });
+    const usage = () => fixtures.repository.getMonthlyUsageRollup(
+      fixtures.tenants.independentTenantId, toUtcBillingMonth(),
+    );
+    const before = await usage();
+    const workingSend = send;
+    send = async () => { throw new Error("queue unavailable"); };
+    expect((await deliver()).status).toBe(500);
+    send = workingSend;
+    expect((await deliver()).status).toBe(200);
+    expect((await deliver()).status).toBe(200);
+    expect(queued).toHaveLength(1);
+    expect((await usage()).webhookEvents - before.webhookEvents).toBe(1);
+  });
+
+  describe("event recovery", () => {
+    async function makeEvent(id: string) {
+      const { repository, tenants } = fixtures;
+      const tenantId = tenants.independentTenantId;
+      const [sample] = await repository.listCloudEvents(tenantId);
+      const { event } = await repository.ingestCloudEvent({
+        tenantId,
+        integrationId: null,
+        source: "webhook",
+        provider: "facebook_page",
+        externalEventId: id,
+        eventType: "messenger.echo",
+        signatureVerified: true,
+        occurredAt: sample!.occurredAt,
+        payload: {},
+        normalized: { ...sample!.normalized, eventType: "messenger.echo", externalEventId: id, isEcho: true },
+      });
+      const run = () => processCloudEventById({
+        tenantId, eventId: event.id, repository, modelRouter: new HybridModelRouter({}),
+      });
+      return { event, run, read: () => repository.getCloudEvent(tenantId, event.id) };
+    }
+
+    it("does not roll back a fast consumer on an ambiguous send failure", async () => {
+      const { event, run, read } = await makeEvent("fast");
+      const result = enqueueCloudEvent(fixtures.repository, event, async () => {
+        const outcomes = await Promise.all([run(), run()]);
+        expect(outcomes.map((r) => r.outcome).sort()).toEqual(["already_settled", "skipped"]);
+        throw new Error("send response lost");
+      });
+      await expect(result).rejects.toThrow("send response lost");
+      expect(await read()).toMatchObject({ status: "skipped", attemptCount: 1 });
+    });
+
+    it("respects backoff and the persisted attempt budget across fresh messages", async () => {
+      const { repository } = fixtures;
+      const { event, run, read } = await makeEvent("budget");
+      repository.getTenantById = async () => { throw new RepositoryError("TRANSIENT", "unavailable"); };
+      expect((await run()).outcome).toBe("retry_scheduled");
+      expect(await read()).toMatchObject({ status: "failed", attemptCount: 1 });
+      expect((await run()).outcome).toBe("already_settled");
+      await repository.updateCloudEventProcessing(event.tenantId, event.id, {
+        status: "failed", attemptCount: event.maxAttempts - 1, nextRetryAt: new Date(0).toISOString(),
+      });
+      await runScheduledHealthAndRetrySweep({ repository, enqueueEvent: send });
+      expect(queued).toHaveLength(1);
+      expect((await run()).outcome).toBe("dead_letter");
+      expect(await read()).toMatchObject({ status: "dead_letter", attemptCount: event.maxAttempts });
+    });
+
+    it("recovers due work even when checking integration expiry fails", async () => {
+      const { repository } = fixtures;
+      const { event, read } = await makeEvent("independent");
+      await repository.updateCloudEventProcessing(event.tenantId, event.id, {
+        status: "failed", attemptCount: 1, nextRetryAt: new Date(0).toISOString(),
+      });
+      repository.listExpiringIntegrations = async () => { throw new Error("health check failed"); };
+      await expect(runScheduledHealthAndRetrySweep({ repository, enqueueEvent: send }))
+        .rejects.toThrow("health check failed");
+      expect(queued.map((msg) => msg.eventId)).toEqual([event.id]);
+      expect((await read())?.status).toBe("queued");
+    });
+
+    it("recovers abandoned work, skips stale snapshots and isolates failed sends", async () => {
+      const { repository } = fixtures;
+      const pending = await makeEvent("pending");
+      const abandoned = await makeEvent("abandoned");
+      const exhausted = await makeEvent("exhausted");
+      const finished = await makeEvent("finished");
+      const queuedEvent = await makeEvent("queued");
+      const { tenantId } = pending.event;
+      const oldClaim = await repository.claimCloudEventForProcessing(tenantId, abandoned.event.id);
+      await repository.updateCloudEventProcessing(tenantId, exhausted.event.id, {
+        status: "processing", attemptCount: exhausted.event.maxAttempts,
+      });
+      await repository.updateCloudEventProcessing(tenantId, queuedEvent.event.id, { status: "queued" });
+      const future = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+      expect(await repository.listRetryDueEvents(future(1))).toHaveLength(0);
+      expect(await repository.listRetryDueEvents(future(3))).toHaveLength(2);
+      const due = await repository.listRetryDueEvents(future(31));
+      expect(due).toHaveLength(5);
+      // A competing consumer wins between the sweep's read and its conditional write.
+      await finished.run();
+      repository.listRetryDueEvents = async () => due;
+      const result = await runScheduledHealthAndRetrySweep({
+        repository,
+        enqueueEvent: async (msg) => {
+          if (msg.eventId === pending.event.id) throw new Error("queue timeout");
+          await send(msg);
+        },
+      });
+      expect(result.requeuedEvents).toBe(2);
+      expect(queued.map((m) => m.eventId).sort()).toEqual([abandoned.event.id, queuedEvent.event.id].sort());
+      expect((await pending.read())?.status).toBe("pending");
+      expect((await finished.read())?.status).toBe("skipped");
+      expect((await exhausted.read())?.status).toBe("dead_letter");
+      const reclaimed = await repository.claimCloudEventForProcessing(tenantId, abandoned.event.id);
+      expect(reclaimed?.attemptCount).toBe(2);
+      expect(await repository.updateCloudEventProcessing(tenantId, abandoned.event.id, {
+        expected: oldClaim!, status: "processed",
+      })).toBeNull();
+    });
   });
 
   it("processes queue batch with deterministic skip, Workers AI triage, OpenAI main analysis, and per-message retry isolation", async () => {

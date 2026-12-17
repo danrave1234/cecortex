@@ -36,7 +36,9 @@ import {
   type AuthVerifier,
 } from "./auth.js";
 import {
+  enqueueCloudEvent,
   processCloudEventById,
+  recordWebhookReceipt,
   type EventQueueMessage,
 } from "./event-processor.js";
 import {
@@ -385,7 +387,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       return null;
     }
 
-    // Persist before ack & deduplicate on (tenant_id, provider, external_event_id)
+    // Persist before ack & deduplicate within the provider account.
     const { event, deduplicated } = await deps.repository.ingestCloudEvent({
       tenantId: integration.tenantId,
       integrationId: integration.id,
@@ -404,33 +406,11 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       lastWebhookAt: new Date().toISOString(),
     });
 
-    if (!deduplicated) {
-      // Counted once per stored event, so the monthly events figure reflects what was received.
-      await deps.repository.recordUsage(integration.tenantId, null, {
-        category: "webhook_events",
-        provider,
-        quantity: 1,
-        inputTokens: 0,
-        outputTokens: 0,
-        estimatedCostUsdMicros: 0,
-        idempotencyKey: `event:${event.id}:ingest`,
-        correlationId,
-        metadata: {},
-      });
-
+    // A redelivery can finish a previous request interrupted after the insert.
+    if (event.status === "pending") {
+      await recordWebhookReceipt(deps.repository, event);
       if (deps.enqueueEvent) {
-        // Enqueue BEFORE transitioning status to 'queued'; if enqueue throws,
-        // the row stays 'pending' so the scheduled sweep recovers it automatically.
-        await deps.enqueueEvent({
-          eventId: event.id,
-          tenantId: integration.tenantId,
-          correlationId,
-        });
-        await deps.repository.updateCloudEventProcessing(
-          integration.tenantId,
-          event.id,
-          { status: "queued" },
-        );
+        await enqueueCloudEvent(deps.repository, event, deps.enqueueEvent);
       }
     }
 
@@ -1105,27 +1085,15 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       );
     }
 
-    await deps.repository.updateCloudEventProcessing(tenantId, eventId, {
-      status: "queued",
+    const pending = await deps.repository.updateCloudEventProcessing(tenantId, eventId, {
+      expected: event,
+      status: "pending",
       attemptCount: 0,
       nextRetryAt: null,
       lastError: null,
     });
-
-    if (deps.enqueueEvent) {
-      await deps.enqueueEvent({
-        eventId,
-        tenantId,
-        correlationId: c.get("correlationId"),
-      });
-    } else if (deps.modelRouter) {
-      await processCloudEventById({
-        eventId,
-        tenantId,
-        attemptNumber: 1,
-        repository: deps.repository,
-        modelRouter: deps.modelRouter,
-      });
+    if (!pending) {
+      throw new HttpError(409, "EVENT_NOT_REPLAYABLE", "The event has already changed.");
     }
 
     await deps.repository.appendAuditLog({
@@ -1142,6 +1110,17 @@ export function createApiApp(deps: ApiAppDependencies): Hono<{
       userAgent: userAgentOf(c),
       correlationId: c.get("correlationId"),
     });
+
+    if (deps.enqueueEvent) {
+      await enqueueCloudEvent(deps.repository, pending, deps.enqueueEvent, c.get("correlationId"));
+    } else if (deps.modelRouter) {
+      await processCloudEventById({
+        eventId,
+        tenantId,
+        repository: deps.repository,
+        modelRouter: deps.modelRouter,
+      });
+    }
 
     const refreshed = await deps.repository.getCloudEvent(tenantId, eventId);
     return c.json({ replayed: true, event: refreshed });
