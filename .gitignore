@@ -10,6 +10,22 @@ out/
 .turbo/
 coverage/
 .supabase/
+supabase/.temp/
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store
+.cece-memory.local.json
+
+# Android signing keys live in GitHub secrets, never in the repo
+*.jks
+*.keystore
+
+# Extra Next.js build folders (NEXT_DIST_DIR)
+.next-*/
+
+.vercel
+.env*
+
+# Wrangler local secrets
+.dev.vars
+**/.dev.vars

@@ -1,18 +1,29 @@
 import {
+  DEFAULT_OPENAI_MAIN_MODEL,
+  DEFAULT_OPENAI_REASONING_MODEL,
+  DEFAULT_WORKERS_AI_EMBEDDING_MODEL,
+  DEFAULT_WORKERS_AI_TRIAGE_MODEL,
   toUtcBillingMonth,
   type AuditLogEntry,
+  type CloudEvent,
   type CreateAuditLogInput,
+  type CreateIntegrationInput,
   type CreateInvitationInput,
   type CreateTenantInput,
+  type EventProcessingAttempt,
+  type IntegrationProvider,
   type MonthlyUsageRollup,
   type Profile,
   type RecordUsageInput,
   type Tenant,
+  type TenantAiRoutingSettings,
   type TenantAssistantSettings,
   type TenantBranding,
+  type TenantIntegration,
   type TenantInvitation,
   type TenantMembership,
   type TenantQuota,
+  type UpdateAiRoutingSettingsInput,
   type UpdateAssistantSettingsInput,
   type UpdateBrandingInput,
   type UpdateDeliveryPreferencesInput,
@@ -21,11 +32,18 @@ import {
   type UserDeliveryPreferences,
 } from "@cecortex/domain";
 import {
+  cloudEventClaim,
+  cloudEventRetryCutoffs,
   RepositoryError,
+  type AppendEventAttemptInput,
   type FoundationRepository,
+  type IngestCloudEventInput,
+  type IngestCloudEventResult,
   type RecordUsageResult,
   type TenantMemberWithProfile,
   type TenantOverview,
+  type UpdateCloudEventProcessingInput,
+  type UpdateIntegrationHealthInput,
 } from "./repository.js";
 
 function nowIso(): string {
@@ -47,8 +65,13 @@ export class MemoryFoundationRepository implements FoundationRepository {
   private readonly quotas = new Map<string, TenantQuota>();
   private readonly usageLedger: UsageLedgerEntry[] = [];
   private readonly auditLogs: AuditLogEntry[] = [];
+  private readonly integrations = new Map<string, TenantIntegration>();
+  private readonly cloudEvents = new Map<string, CloudEvent>();
+  private readonly eventAttempts: EventProcessingAttempt[] = [];
+  private readonly aiRouting = new Map<string, TenantAiRoutingSettings>();
   private nextUsageId = 1;
   private nextAuditId = 1;
+  private nextAttemptId = 1;
 
   private membershipKey(tenantId: string, userId: string): string {
     return `${tenantId}:${userId}`;
@@ -132,7 +155,7 @@ export class MemoryFoundationRepository implements FoundationRepository {
 
     const branding: TenantBranding = {
       tenantId,
-      productName: input.productName ?? "CeCortex Realty",
+      productName: input.productName ?? "CeCortex",
       logoUrl: null,
       faviconUrl: null,
       primaryColor: "#0F172A",
@@ -170,7 +193,7 @@ export class MemoryFoundationRepository implements FoundationRepository {
       monthlyEventsLimit: 50_000,
       monthlyBudgetUsdMicros: 25_000_000,
       alertThresholdPercent: 80,
-      hardStopOnLimit: false,
+      hardStopOnLimit: true,
       updatedBy: actorUserId,
       createdAt: ts,
       updatedAt: ts,
@@ -696,6 +719,310 @@ export class MemoryFoundationRepository implements FoundationRepository {
       .slice(-limit)
       .reverse();
   }
+
+  async createIntegration(
+    tenantId: string,
+    actorUserId: string,
+    input: CreateIntegrationInput,
+  ): Promise<TenantIntegration> {
+    if (!this.tenants.has(tenantId)) {
+      throw new RepositoryError("NOT_FOUND", "Tenant not found.");
+    }
+    for (const existing of this.integrations.values()) {
+      if (
+        existing.provider === input.provider &&
+        existing.externalAccountId === input.externalAccountId &&
+        existing.status !== "disconnected"
+      ) {
+        throw new RepositoryError(
+          "CONFLICT",
+          "A record with these values already exists.",
+        );
+      }
+    }
+    const ts = nowIso();
+    const integration: TenantIntegration = {
+      id: makeUuid(),
+      tenantId,
+      provider: input.provider,
+      externalAccountId: input.externalAccountId,
+      displayName: input.displayName,
+      status: "active",
+      webhookSecretRef: input.webhookSecretRef ?? null,
+      scopes: input.scopes,
+      tokenExpiresAt: input.tokenExpiresAt ?? null,
+      syncIntervalMinutes: input.syncIntervalMinutes,
+      lastWebhookAt: null,
+      lastSyncAt: null,
+      lastSyncStatus: null,
+      consecutiveFailures: 0,
+      lastErrorMessage: null,
+      metadata: input.metadata,
+      createdBy: actorUserId,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.integrations.set(integration.id, integration);
+    return integration;
+  }
+
+  async listIntegrations(tenantId: string): Promise<TenantIntegration[]> {
+    return [...this.integrations.values()].filter(
+      (item) => item.tenantId === tenantId,
+    );
+  }
+
+  async getIntegrationById(
+    tenantId: string,
+    integrationId: string,
+  ): Promise<TenantIntegration | null> {
+    const item = this.integrations.get(integrationId);
+    return item && item.tenantId === tenantId ? item : null;
+  }
+
+  async getIntegrationForWebhook(integrationId: string): Promise<TenantIntegration | null> {
+    const item = this.integrations.get(integrationId);
+    return item && item.status !== "disconnected" ? item : null;
+  }
+
+  async findActiveIntegrationByExternalAccount(
+    provider: IntegrationProvider,
+    externalAccountId: string,
+  ): Promise<TenantIntegration | null> {
+    for (const item of this.integrations.values()) {
+      if (
+        item.provider === provider &&
+        item.externalAccountId === externalAccountId &&
+        item.status !== "disconnected"
+      ) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  async updateIntegrationHealth(
+    tenantId: string,
+    integrationId: string,
+    input: UpdateIntegrationHealthInput,
+  ): Promise<TenantIntegration | null> {
+    const current = this.integrations.get(integrationId);
+    if (!current || current.tenantId !== tenantId) return null;
+    const updated: TenantIntegration = {
+      ...current,
+      status: input.status ?? current.status,
+      lastWebhookAt: input.lastWebhookAt ?? current.lastWebhookAt,
+      lastSyncAt: input.lastSyncAt ?? current.lastSyncAt,
+      lastSyncStatus: input.lastSyncStatus ?? current.lastSyncStatus,
+      consecutiveFailures:
+        input.consecutiveFailures ?? current.consecutiveFailures,
+      lastErrorMessage:
+        input.lastErrorMessage !== undefined
+          ? input.lastErrorMessage
+          : current.lastErrorMessage,
+      updatedAt: nowIso(),
+    };
+    this.integrations.set(integrationId, updated);
+    return updated;
+  }
+
+  async listExpiringIntegrations(
+    withinHours: number,
+  ): Promise<TenantIntegration[]> {
+    const cutoff = Date.now() + withinHours * 3600 * 1000;
+    return [...this.integrations.values()].filter((item) => {
+      if (item.status === "disconnected" || !item.tokenExpiresAt) return false;
+      return new Date(item.tokenExpiresAt).getTime() <= cutoff;
+    });
+  }
+
+  async ingestCloudEvent(
+    input: IngestCloudEventInput,
+  ): Promise<IngestCloudEventResult> {
+    const accountId = input.normalized.externalAccountId;
+    for (const existing of this.cloudEvents.values()) {
+      if (
+        existing.tenantId === input.tenantId &&
+        existing.provider === input.provider &&
+        existing.normalized.externalAccountId === accountId &&
+        existing.externalEventId === input.externalEventId
+      ) {
+        return { event: existing, deduplicated: true };
+      }
+    }
+    const ts = nowIso();
+    const event: CloudEvent = {
+      id: makeUuid(),
+      tenantId: input.tenantId,
+      integrationId: input.integrationId,
+      source: input.source,
+      provider: input.provider,
+      externalEventId: input.externalEventId,
+      eventType: input.eventType,
+      signatureVerified: input.signatureVerified,
+      status: "pending",
+      attemptCount: 0,
+      maxAttempts: 5,
+      nextRetryAt: null,
+      occurredAt: input.occurredAt,
+      receivedAt: ts,
+      processedAt: null,
+      payload: input.payload,
+      normalized: input.normalized,
+      triage: null,
+      lastError: null,
+      correlationId: input.correlationId,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.cloudEvents.set(event.id, event);
+    return { event, deduplicated: false };
+  }
+
+  async getCloudEvent(
+    tenantId: string,
+    eventId: string,
+  ): Promise<CloudEvent | null> {
+    const event = this.cloudEvents.get(eventId);
+    return event && event.tenantId === tenantId ? event : null;
+  }
+
+  async listCloudEvents(tenantId: string, limit = 50): Promise<CloudEvent[]> {
+    return [...this.cloudEvents.values()]
+      .filter((e) => e.tenantId === tenantId)
+      .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+      .slice(0, limit);
+  }
+
+  async updateCloudEventProcessing(
+    tenantId: string,
+    eventId: string,
+    input: UpdateCloudEventProcessingInput,
+  ): Promise<CloudEvent | null> {
+    const current = this.cloudEvents.get(eventId);
+    if (!current || current.tenantId !== tenantId) {
+      if (input.expected) return null;
+      throw new RepositoryError("NOT_FOUND", "Cloud event not found.");
+    }
+    const { expected } = input;
+    if (expected && (
+      current.status !== expected.status ||
+      current.attemptCount !== expected.attemptCount ||
+      current.updatedAt !== expected.updatedAt
+    )) return null;
+    const updated: CloudEvent = {
+      ...current,
+      status: input.status,
+      attemptCount: input.attemptCount ?? current.attemptCount,
+      nextRetryAt:
+        input.nextRetryAt !== undefined ? input.nextRetryAt : current.nextRetryAt,
+      processedAt:
+        input.processedAt !== undefined ? input.processedAt : current.processedAt,
+      triage: input.triage !== undefined ? input.triage : current.triage,
+      lastError:
+        input.lastError !== undefined ? input.lastError : current.lastError,
+      updatedAt: nowIso(),
+    };
+    this.cloudEvents.set(eventId, updated);
+    return updated;
+  }
+
+  async claimCloudEventForProcessing(
+    tenantId: string,
+    eventId: string,
+  ): Promise<CloudEvent | null> {
+    const current = await this.getCloudEvent(tenantId, eventId);
+    const claim = current && cloudEventClaim(current);
+    return claim && this.updateCloudEventProcessing(tenantId, eventId, claim);
+  }
+
+  async appendEventProcessingAttempt(
+    input: AppendEventAttemptInput,
+  ): Promise<EventProcessingAttempt> {
+    const attempt: EventProcessingAttempt = {
+      ...input,
+      id: this.nextAttemptId++,
+      createdAt: nowIso(),
+    };
+    this.eventAttempts.push(attempt);
+    return attempt;
+  }
+
+  async listEventProcessingAttempts(
+    tenantId: string,
+    eventId: string,
+  ): Promise<EventProcessingAttempt[]> {
+    return this.eventAttempts.filter(
+      (a) => a.tenantId === tenantId && a.eventId === eventId,
+    );
+  }
+
+  async listRetryDueEvents(nowStr: string, limit = 25): Promise<CloudEvent[]> {
+    const cutoff = cloudEventRetryCutoffs(nowStr);
+    return [...this.cloudEvents.values()]
+      .filter(
+        (e) =>
+          (e.status === "failed" &&
+            e.nextRetryAt !== null &&
+            Date.parse(e.nextRetryAt) <= Date.parse(cutoff.failed)) ||
+          (e.status === "pending" && e.updatedAt <= cutoff.pending) ||
+          ((e.status === "queued" || e.status === "processing") && e.updatedAt <= cutoff.inFlight),
+      )
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+      .slice(0, limit);
+  }
+
+  async getAiRoutingSettings(
+    tenantId: string,
+  ): Promise<TenantAiRoutingSettings> {
+    const existing = this.aiRouting.get(tenantId);
+    if (existing) return existing;
+    const ts = nowIso();
+    const defaults: TenantAiRoutingSettings = {
+      tenantId,
+      triageProvider: "cloudflare_workers_ai",
+      triageModel: DEFAULT_WORKERS_AI_TRIAGE_MODEL,
+      mainProvider: "openai",
+      mainModel: DEFAULT_OPENAI_MAIN_MODEL,
+      reasoningModel: DEFAULT_OPENAI_REASONING_MODEL,
+      embeddingProvider: "cloudflare_workers_ai",
+      embeddingModel: DEFAULT_WORKERS_AI_EMBEDDING_MODEL,
+      enableWorkersAiFallback: true,
+      escalateToReasoningOnUrgent: false,
+      updatedBy: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.aiRouting.set(tenantId, defaults);
+    return defaults;
+  }
+
+  async updateAiRoutingSettings(
+    tenantId: string,
+    actorUserId: string,
+    input: UpdateAiRoutingSettingsInput,
+  ): Promise<TenantAiRoutingSettings> {
+    const current = await this.getAiRoutingSettings(tenantId);
+    const updated: TenantAiRoutingSettings = {
+      ...current,
+      triageProvider: input.triageProvider ?? current.triageProvider,
+      triageModel: input.triageModel ?? current.triageModel,
+      mainProvider: input.mainProvider ?? current.mainProvider,
+      mainModel: input.mainModel ?? current.mainModel,
+      reasoningModel: input.reasoningModel ?? current.reasoningModel,
+      embeddingProvider: input.embeddingProvider ?? current.embeddingProvider,
+      embeddingModel: input.embeddingModel ?? current.embeddingModel,
+      enableWorkersAiFallback:
+        input.enableWorkersAiFallback ?? current.enableWorkersAiFallback,
+      escalateToReasoningOnUrgent:
+        input.escalateToReasoningOnUrgent ??
+        current.escalateToReasoningOnUrgent,
+      updatedBy: actorUserId,
+      updatedAt: nowIso(),
+    };
+    this.aiRouting.set(tenantId, updated);
+    return updated;
+  }
 }
 
 export interface SeededFoundationFixtures {
@@ -747,8 +1074,13 @@ export async function createSeededMemoryRepository(): Promise<SeededFoundationFi
     tenantType: "independent_agent",
     defaultTimezone: "Asia/Manila",
     defaultCurrency: "PHP",
-    productName: "CeCortex Realty",
+    productName: "Maria Santos Concierge",
     assistantName: "Cece",
+  });
+
+  await repository.updateBranding(ind.tenant.id, mariaId, {
+    primaryColor: "#184E3B",
+    accentColor: "#B88428",
   });
 
   await repository.updateAssistantSettings(ind.tenant.id, mariaId, {
@@ -821,8 +1153,8 @@ export async function createSeededMemoryRepository(): Promise<SeededFoundationFi
   });
 
   await repository.updateBranding(brk.tenant.id, elenaId, {
-    primaryColor: "#111827",
-    accentColor: "#0D9488",
+    primaryColor: "#132A3A",
+    accentColor: "#0F766E",
     customDomain: "concierge.harborstone.realty",
     hidePoweredBy: true,
   });
@@ -876,6 +1208,102 @@ export async function createSeededMemoryRepository(): Promise<SeededFoundationFi
     userAgent: null,
     correlationId: "seed-003",
   });
+
+  // Seed Phase 2 integrations, AI routing, and durable cloud events
+  const mariaPage = await repository.createIntegration(ind.tenant.id, mariaId, {
+    provider: "facebook_page",
+    externalAccountId: "fb_page_maria_santos_01",
+    displayName: "Maria Santos Realty — Official Page",
+    scopes: ["pages_messaging", "pages_manage_metadata"],
+    syncIntervalMinutes: 60,
+    metadata: {},
+  });
+  await repository.updateIntegrationHealth(ind.tenant.id, mariaPage.id, {
+    lastWebhookAt: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
+    lastSyncAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+    lastSyncStatus: "ok",
+  });
+
+  const harborPage = await repository.createIntegration(brk.tenant.id, elenaId, {
+    provider: "facebook_page",
+    externalAccountId: "fb_page_harborstone_01",
+    displayName: "Harborstone International Luxury",
+    scopes: ["pages_messaging", "pages_manage_metadata"],
+    syncIntervalMinutes: 30,
+    metadata: {},
+  });
+  await repository.updateIntegrationHealth(brk.tenant.id, harborPage.id, {
+    lastWebhookAt: new Date(Date.now() - 3 * 60 * 1000).toISOString(),
+    lastSyncAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+    lastSyncStatus: "ok",
+  });
+  await repository.updateAiRoutingSettings(brk.tenant.id, elenaId, {
+    escalateToReasoningOnUrgent: true,
+  });
+
+  const seededEvt = await repository.ingestCloudEvent({
+    tenantId: ind.tenant.id,
+    integrationId: mariaPage.id,
+    source: "webhook",
+    provider: "facebook_page",
+    externalEventId: "m_seed_oakwood_01",
+    eventType: "messenger.message_received",
+    signatureVerified: true,
+    occurredAt: "2026-12-08T06:30:00.000Z",
+    payload: { mid: "m_seed_oakwood_01" },
+    normalized: {
+      externalAccountId: "fb_page_maria_santos_01",
+      externalEventId: "m_seed_oakwood_01",
+      eventType: "messenger.message_received",
+      senderId: "psid_buyer_441",
+      senderName: "Carlo Mendoza",
+      text: "Hi, is the Oakwood 3BR still available? Looking to view tomorrow afternoon, cash buyer.",
+      isEcho: false,
+      referralPostId: "post_oakwood_3br",
+      referralAdId: "ad_oakwood_q4",
+      occurredAt: "2026-12-08T06:30:00.000Z",
+      rawSnippet: {},
+    },
+    correlationId: "seed-evt-01",
+  });
+
+  await repository.updateCloudEventProcessing(
+    ind.tenant.id,
+    seededEvt.event.id,
+    {
+      status: "processed",
+      attemptCount: 1,
+      processedAt: "2026-12-08T06:30:02.000Z",
+      triage: {
+        classification: "high_intent_inquiry",
+        urgency: "urgent",
+        confidence: 0.96,
+        summary:
+          "Cash buyer Carlo Mendoza wants to schedule a viewing for Oakwood 3BR tomorrow afternoon.",
+        propertyHint: "post_oakwood_3br",
+        extractedQuestions: ["Is Oakwood 3BR still available?"],
+        suggestedReplyDraft:
+          "Hi Carlo! Let me confirm tomorrow afternoon's viewing slot for the Oakwood 3BR right away. Would 2:00 PM or 4:00 PM work better for you?",
+        triageProvider: "cloudflare_workers_ai",
+        triageModel: DEFAULT_WORKERS_AI_TRIAGE_MODEL,
+        mainProvider: "openai",
+        mainModel: DEFAULT_OPENAI_MAIN_MODEL,
+        usedFallback: false,
+        proactiveCallDecision: {
+          shouldCall: true,
+          fallbackChannel: "push_notification",
+          reason: "eligible_for_proactive_call",
+          permittedActions: {
+            create_task: "pre_authorized",
+            add_note: "pre_authorized",
+            update_lead_status: "verbal_confirmation",
+            send_customer_reply: "verbal_confirmation",
+          },
+          evaluatedLocalTime: "14:30",
+        },
+      },
+    },
+  );
 
   return {
     repository,

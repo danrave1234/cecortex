@@ -9,7 +9,12 @@ const migrationPath = path.resolve(
   __dirname,
   "../../../supabase/migrations/20261208000100_phase1_foundation.sql",
 );
+const migrationPhase2Path = path.resolve(
+  __dirname,
+  "../../../supabase/migrations/20261208000200_phase2_events_and_ai_routing.sql",
+);
 const migrationSql = readFileSync(migrationPath, "utf8");
+const migrationPhase2Sql = readFileSync(migrationPhase2Path, "utf8");
 
 const SUPABASE_AUTH_HARNESS_SQL = `
 create role anon nologin;
@@ -77,6 +82,7 @@ describe("Phase 1 PostgreSQL Migration & Multi-Tenant RLS (real Postgres via PGl
     db = new PGlite();
     await db.exec(SUPABASE_AUTH_HARNESS_SQL);
     await db.exec(migrationSql);
+    await db.exec(migrationPhase2Sql);
 
     // Seed auth.users (triggers public.profiles auto-creation)
     await db.exec(`
@@ -129,7 +135,7 @@ describe("Phase 1 PostgreSQL Migration & Multi-Tenant RLS (real Postgres via PGl
     await db.close();
   });
 
-  it("enables and forces RLS on all 10 public tables", async () => {
+  it("enables and forces RLS on all 14 public tables (Phase 1 + Phase 2)", async () => {
     const res = await db.query<{
       relname: string;
       relrowsecurity: boolean;
@@ -142,7 +148,7 @@ describe("Phase 1 PostgreSQL Migration & Multi-Tenant RLS (real Postgres via PGl
       order by c.relname;
     `);
 
-    expect(res.rows.length).toBe(10);
+    expect(res.rows.length).toBe(14);
     for (const row of res.rows) {
       expect(row.relrowsecurity).toBe(true);
       expect(row.relforcerowsecurity).toBe(true);
@@ -369,5 +375,96 @@ describe("Phase 1 PostgreSQL Migration & Multi-Tenant RLS (real Postgres via PGl
     await expect(
       db.query(`delete from auth.users where id = $1;`, [AGENT_ID]),
     ).resolves.toBeDefined();
+  });
+
+  it("enforces Phase 2 RLS, event deduplication, append-only attempt logs, and AI routing permissions", async () => {
+    // Seed integration + cloud event + attempt via superuser/service_role
+    const intRes = await db.query<{ id: string }>(
+      `insert into public.tenant_integrations (tenant_id, provider, external_account_id, display_name, created_by)
+       values ($1, 'facebook_page', 'fb_page_rls_b', 'Harborstone Page', $2)
+       returning id;`,
+      [TENANT_B_ID, ELENA_ID],
+    );
+    const integrationId = intRes.rows[0]!.id;
+
+    const evtRes = await db.query<{ id: string }>(
+      `insert into public.cloud_events (tenant_id, integration_id, source, provider, external_event_id, event_type, signature_verified)
+       values ($1, $2, 'webhook', 'facebook_page', 'mid_rls_1', 'messenger.message_received', true)
+       returning id;`,
+      [TENANT_B_ID, integrationId],
+    );
+    const eventId = evtRes.rows[0]!.id;
+
+    await db.query(
+      `insert into public.event_processing_attempts (tenant_id, event_id, attempt_number, stage, outcome, ai_provider, ai_model)
+       values ($1, $2, 1, 'edge_triage_ai', 'succeeded', 'cloudflare_workers_ai', '@cf/meta/llama-3.1-8b-instruct');`,
+      [TENANT_B_ID, eventId],
+    );
+
+    // Duplicate (tenant_id, provider, external_event_id) is rejected by unique index
+    await expect(
+      db.query(
+        `insert into public.cloud_events (tenant_id, integration_id, source, provider, external_event_id, event_type, signature_verified)
+         values ($1, $2, 'webhook', 'facebook_page', 'mid_rls_1', 'messenger.message_received', true);`,
+        [TENANT_B_ID, integrationId],
+      ),
+    ).rejects.toThrow(/unique|duplicate/i);
+
+    // Tenant A (Maria) sees 0 Tenant B integrations, cloud events, or AI routing settings
+    await asAuthenticated(MARIA_ID, async () => {
+      const ints = await db.query(
+        `select id from public.tenant_integrations where tenant_id = $1;`,
+        [TENANT_B_ID],
+      );
+      expect(ints.rows.length).toBe(0);
+
+      const evts = await db.query(
+        `select id from public.cloud_events where tenant_id = $1;`,
+        [TENANT_B_ID],
+      );
+      expect(evts.rows.length).toBe(0);
+
+      const routing = await db.query(
+        `select tenant_id from public.tenant_ai_routing_settings where tenant_id = $1;`,
+        [TENANT_B_ID],
+      );
+      expect(routing.rows.length).toBe(0);
+    });
+
+    // Clients cannot fabricate cloud_events directly
+    await expect(
+      asAuthenticated(ELENA_ID, async () => {
+        await db.query(
+          `insert into public.cloud_events (tenant_id, source, provider, external_event_id, event_type)
+           values ($1, 'webhook', 'facebook_page', 'fake_mid', 'messenger.message_received');`,
+          [TENANT_B_ID],
+        );
+      }),
+    ).rejects.toThrow(/permission denied/i);
+
+    // Viewer cannot update AI routing settings; Owner CAN
+    await asAuthenticated(VIEWER_ID, async () => {
+      const blocked = await db.query(
+        `update public.tenant_ai_routing_settings set main_model = 'gpt-4.1' where tenant_id = $1 returning tenant_id;`,
+        [TENANT_B_ID],
+      );
+      expect(blocked.rows.length).toBe(0);
+    });
+
+    await asAuthenticated(ELENA_ID, async () => {
+      const updated = await db.query<{ escalate_to_reasoning_on_urgent: boolean }>(
+        `update public.tenant_ai_routing_settings set escalate_to_reasoning_on_urgent = true where tenant_id = $1 returning escalate_to_reasoning_on_urgent;`,
+        [TENANT_B_ID],
+      );
+      expect(updated.rows[0]?.escalate_to_reasoning_on_urgent).toBe(true);
+    });
+
+    // event_processing_attempts is append-only
+    await expect(
+      db.query(
+        `update public.event_processing_attempts set outcome = 'skipped' where event_id = $1;`,
+        [eventId],
+      ),
+    ).rejects.toThrow(/append-only/i);
   });
 });

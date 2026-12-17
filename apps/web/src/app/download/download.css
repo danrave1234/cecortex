@@ -1,0 +1,113 @@
+.download-main {
+  max-width: 860px;
+}
+
+.download-main .auth-tag {
+  justify-content: flex-start;
+  margin-bottom: 16px;
+}
+
+.download-main h1.auth-title {
+  font-family: var(--font-sans), system-ui, sans-serif;
+  font-size: clamp(38px, 5.4vw, 60px);
+  line-height: 1.04;
+  font-weight: 300;
+  font-style: italic;
+  letter-spacing: -0.025em;
+  margin: 0 0 18px;
+}
+
+.download-lead {
+  font-size: 17px;
+  line-height: 1.6;
+  max-width: 560px;
+  color: #d6d6d6;
+}
+
+.download-card {
+  position: relative;
+  border: 1px solid var(--auth-line);
+  border-radius: 22px;
+  background: #0c0c0c;
+  padding: clamp(20px, 4vw, 30px);
+  margin: 24px 0 0;
+}
+
+.download-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 32px;
+  align-items: start;
+  margin-top: 28px;
+}
+
+.download-qr {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  font-size: 13px;
+  color: var(--auth-grey);
+}
+
+.download-qr-code {
+  width: 200px;
+  height: 200px;
+  padding: 12px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+}
+
+.download-qr-code svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.download-main .download-steps h2 {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+  font-size: 20px;
+  letter-spacing: -0.015em;
+}
+
+.download-steps ol {
+  margin: 20px 0;
+  padding-inline-start: 1.4em;
+}
+
+.download-steps li + li {
+  margin-top: 8px;
+}
+
+.legal-main .download-version {
+  margin: 2px 0 16px;
+  color: var(--auth-grey);
+  font-size: 14px;
+}
+
+.legal-main a.download-cta {
+  color: #000000;
+  text-decoration: none;
+}
+
+.legal-main a.download-cta:hover {
+  color: #ffffff;
+}
+
+.legal-main .download-note {
+  font-size: 13.5px;
+  color: var(--auth-grey);
+}
+
+/* A phone visitor does not need the code: the button is enough. */
+@media (max-width: 720px) {
+  .download-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .download-qr {
+    display: none;
+  }
+}

@@ -1,5 +1,7 @@
 # CeCortex — Phase 1 Product Foundation Architecture
 
+> **Historical.** Written for the first edition, which modelled a real-estate business with sample workspaces. CeCortex is now for any business and has no sample data; see `README.md` and `docs/NOTES.md` for how it works today.
+
 This document describes the Phase 1 foundation implemented in this repository: multi-tenant isolation, authentication & RBAC, white-label branding, Cece assistant identity, proactive voice calling policy controls, usage accounting, and immutable audit logging.
 
 ## Monorepo Layout

@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   canActorManageMember,
   CreateTenantInputSchema,
+  estimateOpenAiCreditRunway,
   evaluateCallActionAuthorization,
+  evaluateDeterministicEventFilter,
   evaluateProactiveCallDecision,
   evaluateQuotaStatus,
   hasPermission,
+  normalizeIncomingWebhook,
   resolveEffectivePermissions,
   toBrandingCssVariables,
   UpdateBrandingInputSchema,
@@ -258,5 +261,62 @@ describe("@cecortex/domain usage quotas and branding", () => {
       "--cecortex-primary": "#111827",
       "--cecortex-accent": "#0D9488",
     });
+  });
+});
+
+describe("@cecortex/domain Phase 2 webhook normalization & OpenAI runway", () => {
+  it("normalizes Meta Messenger inquiries with referral post_id and filters echoes deterministically", () => {
+    const events = normalizeIncomingWebhook("facebook_page", {
+      object: "page",
+      entry: [
+        {
+          id: "fb_page_001",
+          time: 1765180000,
+          messaging: [
+            {
+              sender: { id: "psid_buyer_1" },
+              recipient: { id: "fb_page_001" },
+              timestamp: 1765180000000,
+              message: {
+                mid: "m_oakwood_01",
+                text: "Is the Oakwood 3BR still available for cash viewing tomorrow?",
+                referral: { post_id: "post_oakwood_3br", ad_id: "ad_991" },
+              },
+            },
+            {
+              sender: { id: "fb_page_001" },
+              recipient: { id: "psid_buyer_1" },
+              timestamp: 1765180005000,
+              message: {
+                mid: "m_echo_01",
+                is_echo: true,
+                text: "Thanks for reaching out!",
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(events.length).toBe(2);
+    expect(events[0]?.externalAccountId).toBe("fb_page_001");
+    expect(events[0]?.referralPostId).toBe("post_oakwood_3br");
+    expect(events[0]?.referralAdId).toBe("ad_991");
+    expect(evaluateDeterministicEventFilter(events[0]!).skipAi).toBe(false);
+
+    expect(events[1]?.isEcho).toBe(true);
+    expect(evaluateDeterministicEventFilter(events[1]!).skipAi).toBe(true);
+  });
+
+  it("estimates $100 OpenAI credit runway with edge deflection via Workers AI", () => {
+    const runway = estimateOpenAiCreditRunway({
+      remainingUsd: 100,
+      model: "gpt-4.1-mini",
+      edgeDeflectionRate: 0.65,
+    });
+    expect(runway.estimatedOpenAiInquiries).toBeGreaterThan(100_000);
+    expect(runway.estimatedTotalEventsWithEdgeDeflection).toBeGreaterThan(
+      runway.estimatedOpenAiInquiries,
+    );
   });
 });

@@ -1,0 +1,22 @@
+# Never upload local secrets, build output or tool folders with a deploy.
+.env*
+!.env.example
+**/.env*
+!**/.env.example
+node_modules
+**/node_modules
+**/.next
+**/.next-*
+**/.wrangler
+.agents
+.claude
+.vercel
+**/.cece-memory.local.json
+**/.dev.vars*
+**/.temp
+**/*.jks
+**/*.keystore
+**/google-services.json
+apps/mobile/android
+apps/mobile/ios
+out

@@ -1,0 +1,21 @@
+# Built, installed or generated: never formatted by hand.
+node_modules/
+dist/
+build/
+out/
+coverage/
+.next/
+.next-*/
+.vercel/
+.wrangler/
+pnpm-lock.yaml
+apps/api/worker-configuration.d.ts
+apps/mobile/android/
+apps/mobile/ios/
+apps/web/public/
+
+# Prose and tables are laid out by hand.
+*.md
+
+# Settings files with their own spacing conventions.
+.env*

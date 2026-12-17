@@ -184,6 +184,8 @@ export interface PermissionDelegationCheckInput {
   };
   grantedPermissions?: readonly Permission[];
   revokedPermissions?: readonly Permission[];
+  /** The target's revoked list before the change, so lifting a revocation can be checked as a grant. */
+  targetCurrentRevokedPermissions?: readonly Permission[];
 }
 
 export function validatePermissionDelegation(
@@ -230,6 +232,18 @@ export function validatePermissionDelegation(
         allowed: false,
         reason: `Cannot grant permission '${perm}' that you do not hold.`,
       };
+    }
+  }
+
+  // Lifting a revocation gives the permission back, so it follows the same rule as a grant.
+  if (revokedPermissions !== undefined) {
+    for (const perm of input.targetCurrentRevokedPermissions ?? []) {
+      if (!revokedPermissions.includes(perm) && !hasPermission(actorMembership, perm)) {
+        return {
+          allowed: false,
+          reason: `Cannot restore permission '${perm}' that you do not hold.`,
+        };
+      }
     }
   }
 

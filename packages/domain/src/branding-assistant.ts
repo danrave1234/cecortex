@@ -46,10 +46,17 @@ export const TenantBrandingSchema = z.object({
 });
 export type TenantBranding = z.infer<typeof TenantBrandingSchema>;
 
+/** A brand image address is rendered into pages, so only https is accepted: `javascript:` and `data:` are valid URLs too. */
+const HttpsUrlSchema = z
+  .string()
+  .url()
+  .max(2000)
+  .refine((value) => value.toLowerCase().startsWith("https://"), { message: "Must be an https address." });
+
 export const UpdateBrandingInputSchema = z.object({
   productName: z.string().trim().min(1).max(80).optional(),
-  logoUrl: z.string().url().nullable().optional(),
-  faviconUrl: z.string().url().nullable().optional(),
+  logoUrl: HttpsUrlSchema.nullable().optional(),
+  faviconUrl: HttpsUrlSchema.nullable().optional(),
   primaryColor: HexColorSchema.optional(),
   accentColor: HexColorSchema.optional(),
   customDomain: CustomDomainSchema.nullable().optional(),

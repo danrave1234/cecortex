@@ -10,6 +10,7 @@ export const USAGE_CATEGORIES = [
   "voice_call_seconds",
   "webhook_events",
   "push_notifications",
+  "stt_seconds",
 ] as const;
 export type UsageCategory = (typeof USAGE_CATEGORIES)[number];
 export const UsageCategorySchema = z.enum(USAGE_CATEGORIES);

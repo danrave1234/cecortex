@@ -6,3 +6,7 @@ allowBuilds:
   esbuild: true
   workerd: true
   sharp: true
+
+# Next pins an older postcss with known source-map file-read advisories; this lifts it to the patched line.
+overrides:
+  postcss: ">=8.5.23"
