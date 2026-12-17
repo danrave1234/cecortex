@@ -20,8 +20,6 @@ public final class CallController {
     private static final String TAG = "CeceCalls";
     static final String ACTION_ANSWER = "com.cecortex.app.calls.ANSWER";
     private static final String PREFS = "cece_calls";
-    /** An answer the page has not picked up yet is only good for as long as a person would wait. */
-    private static final long ANSWER_VALID_MS = 120_000;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static WeakReference<CeceCallsPlugin> plugin = new WeakReference<>(null);
@@ -69,7 +67,9 @@ public final class CallController {
     }
 
     public static boolean isAnswerIntent(Intent intent) {
-        return intent != null && ACTION_ANSWER.equals(intent.getAction()) && IncomingCall.fromIntent(intent) != null;
+        if (intent == null || !ACTION_ANSWER.equals(intent.getAction())) return false;
+        IncomingCall call = IncomingCall.fromIntent(intent);
+        return call != null && call.msLeftToRing() > 0;
     }
 
     /**
@@ -88,7 +88,7 @@ public final class CallController {
             .edit()
             .putString("answered_call", call.callId)
             .putString("answered_tenant", call.tenant)
-            .putLong("answered_at", System.currentTimeMillis())
+            .putLong("answer_until", call.ringUntilMs)
             .apply();
     }
 
@@ -97,10 +97,9 @@ public final class CallController {
         SharedPreferences p = prefs(context);
         String callId = p.getString("answered_call", null);
         String tenant = p.getString("answered_tenant", null);
-        long at = p.getLong("answered_at", 0);
-        p.edit().remove("answered_call").remove("answered_tenant").remove("answered_at").apply();
-        if (callId == null || tenant == null || System.currentTimeMillis() - at > ANSWER_VALID_MS) return null;
-        return new IncomingCall(callId, tenant, "Cece", "", 0);
+        long until = p.getLong("answer_until", 0);
+        p.edit().remove("answered_call").remove("answered_tenant").remove("answer_until").remove("answered_at").apply();
+        return IncomingCall.restoreAnswer(callId, tenant, until, System.currentTimeMillis());
     }
 
     /** Declined on the ringing screen or the notification. The server is told, so other phones stop. */

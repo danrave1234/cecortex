@@ -50,13 +50,35 @@ public class IncomingCallTest {
     }
 
     @Test
-    public void fillsInACallerAndShortensLongLines() {
+    public void neverShowsLegacyBusinessSummariesOnTheLockScreen() {
         Map<String, String> data = push();
         data.remove("caller");
-        data.put("line", "x".repeat(200));
+        data.put("line", "A customer requested a viewing at 10 AM");
         IncomingCall call = IncomingCall.fromPush(data);
         assertNotNull(call);
         assertEquals("Cece", call.caller);
-        assertEquals(90, call.line.length());
+        assertEquals("Incoming call", call.line);
+        assertEquals("Incoming call", new IncomingCall(call.callId, call.tenant, call.caller, data.get("line"), call.ringUntilMs).line);
+    }
+
+    @Test
+    public void refusesMalformedIdsAndTrailingTimestampData() {
+        Map<String, String> data = push();
+        data.put("callId", "-".repeat(36));
+        assertNull(IncomingCall.fromPush(data));
+        assertEquals(0, IncomingCall.parseIsoUtc("2026-12-10T03:00:45.000Zbad"));
+        assertEquals(0, IncomingCall.parseIsoUtc("2026-02-29T03:00:45.000Z"));
+    }
+
+    @Test
+    public void coldStartHonorsTheOriginalServerDeadline() {
+        IncomingCall call = IncomingCall.fromPush(push());
+        assertNotNull(call);
+        long deadline = call.ringUntilMs;
+        assertNotNull(IncomingCall.restoreAnswer(call.callId, call.tenant, deadline, deadline - 1));
+        assertNull(IncomingCall.restoreAnswer(call.callId, call.tenant, deadline, deadline));
+        assertNull(IncomingCall.restoreAnswer(call.callId, call.tenant, deadline, deadline + 1));
+        assertNull(IncomingCall.restoreAnswer(call.callId, call.tenant, 0, deadline));
+        assertNull(IncomingCall.restoreAnswer(null, call.tenant, deadline, deadline - 1));
     }
 }
