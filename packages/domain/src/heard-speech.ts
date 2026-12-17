@@ -8,13 +8,7 @@
  */
 
 export type SensitiveKind =
-  | "secret_key"
-  | "card_number"
-  | "government_id"
-  | "bank_account"
-  | "one_time_code"
-  | "security_code"
-  | "password";
+  "secret_key" | "card_number" | "government_id" | "bank_account" | "one_time_code" | "security_code" | "password";
 
 export interface SensitiveScan {
   /** The text with each private value replaced by a bracketed label. */
@@ -45,7 +39,14 @@ export function redactSensitive(text: string): SensitiveScan {
     if (!kinds.includes(kind)) kinds.push(kind);
   };
 
-  let out = text;
+  // Pasted headers and assignments may contain opaque credentials without a provider prefix.
+  let out = text.replace(
+    /\b((?:authorization\s*:\s*(?:bearer|basic)\s+|(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret)["']?\s*[:=]\s*["']?))([^\s,;"'&<>\[\]]+)/gi,
+    (_match, label: string) => {
+      found("secret_key");
+      return `${label}[secret key]`;
+    },
+  );
 
   // Credentials with a recognisable shape: provider API keys, GitHub tokens, AWS key ids, JWTs.
   out = out.replace(
@@ -91,8 +92,9 @@ export function redactSensitive(text: string): SensitiveScan {
     },
   );
 
+  // Spoken passphrases can contain spaces. Do not guess where the secret ends within a line.
   out = out.replace(
-    /\b((?:password|passcode|passphrase)(?:\s+(?:is|was|to)\s+|\s*[:=]\s*))(\S+)/gi,
+    /\b((?:password|passcode|pass[ -]?phrase)(?:\s+(?:is|was|to)\s+|\s*[:=]\s*))([^\r\n]+)/gi,
     (_match, lead: string) => {
       found("password");
       return `${lead}[password]`;
@@ -103,13 +105,13 @@ export function redactSensitive(text: string): SensitiveScan {
 }
 
 const FILLER_WORDS = new Set(["uh", "uhh", "um", "umm", "hm", "hmm", "mm", "mhm", "ah", "oh", "er", "huh"]);
-/** Real one- and two-letter things people say to an assistant. */
-const SHORT_WORDS = new Set(["ok", "no", "hi", "yo", "go", "up", "on", "yes"]);
+/** Real one- and two-letter things people say to an assistant, in English and Tagalog ("oo" is yes). */
+const SHORT_WORDS = new Set(["ok", "no", "hi", "yo", "go", "up", "on", "yes", "oo", "po"]);
 
 /**
  * True when a transcript is what a recogniser produces from noise rather than from speech:
  * nothing at all, lone fillers, a stray syllable, or text mostly in a non-Latin script
- * (English mis-heard as another language).
+ * (speech mis-heard as a language written in another script; Tagalog is written in Latin letters).
  */
 export function isUnintelligibleSpeech(text: string): boolean {
   const letters = text.match(/\p{L}/gu) ?? [];

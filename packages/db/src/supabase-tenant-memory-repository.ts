@@ -22,6 +22,7 @@ import {
   type AddDocumentResult,
   type ChunkSearchInput,
   type FactSearchInput,
+  type FactListOptions,
   type RememberFactInput,
   type RememberFactResult,
   type TenantMemoryRepository,
@@ -40,6 +41,8 @@ const FACT_COLUMNS =
 const CHUNK_COLUMNS = "id, tenant_id, document_id, chunk_index, page_number, heading, content, token_estimate";
 const DOCUMENT_COLUMNS = "id, tenant_id, title, mime_type, page_count, content_hash, uploaded_by, created_at";
 const CHUNK_INSERT_BATCH = 500;
+// Keep the final deletion in a single bounded PostgREST request, even for branching histories.
+const MAX_FORGET_IDS = 64;
 
 function fail(error: { code?: string; message: string }): never {
   if (error.code === "42501") throw new RepositoryError("FORBIDDEN", error.message);
@@ -176,7 +179,7 @@ export class SupabaseTenantMemoryRepository implements TenantMemoryRepository {
     return { outcome: plan.supersedes ? "updated" : "created", fact: created, redactedKinds: plan.prepared.redactedKinds };
   }
 
-  async listFacts(ctx: TenantContext, options: { subject?: string | null; limit?: number } = {}, now = new Date()): Promise<MemoryFact[]> {
+  async listFacts(ctx: TenantContext, options: FactListOptions = {}, now = new Date()): Promise<MemoryFact[]> {
     let query = this.client
       .from("memory_facts")
       .select(FACT_COLUMNS)
@@ -184,24 +187,67 @@ export class SupabaseTenantMemoryRepository implements TenantMemoryRepository {
       .is("superseded_by", null)
       .or(`expires_at.is.null,expires_at.gt.${now.toISOString()}`);
     const subject = options.subject?.trim();
-    if (subject) query = query.ilike("subject", exactILike(subject));
+    if (subject) {
+      const name = exactILike(subject);
+      const pattern = options.subjectMatch === "first" ? name + " %"
+        : options.subjectMatch === "contains" ? "%" + name + "%" : name;
+      query = query.ilike("subject", pattern);
+    }
+    const text = options.factContains?.trim();
+    if (text) query = query.ilike("fact", "%" + exactILike(text) + "%");
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
     const { data, error } = await query
       .order("last_confirmed_at", { ascending: false })
       .order("id", { ascending: true })
-      .limit(clampLimit(options.limit, 100, 500));
+      .range(offset, offset + clampLimit(options.limit, 100, 500) - 1);
     if (error) fail(error);
     return (data ?? []).map((row) => mapFact(row as Record<string, unknown>));
   }
 
-  async forgetFact(ctx: TenantContext, factId: string): Promise<boolean> {
-    const { data, error } = await this.client
+  private async predecessorIds(ctx: TenantContext, targets: string[]): Promise<string[]> {
+    const { data, count, error } = await this.client
       .from("memory_facts")
-      .delete()
+      .select("id", { count: "exact" })
       .eq("tenant_id", ctx.tenantId)
-      .eq("id", factId)
-      .select("id");
+      .in("superseded_by", targets)
+      .limit(MAX_FORGET_IDS);
     if (error) fail(error);
-    return (data ?? []).length > 0;
+    // A server-side row limit can truncate even a small request. Never delete a partial history.
+    if (!data || count !== data.length) {
+      throw new RepositoryError("INVALID_STATE", "Could not verify all memory revisions.");
+    }
+    return data.map((row) => String(row.id));
+  }
+
+  async forgetFact(ctx: TenantContext, factId: string): Promise<boolean> {
+    // Older installations use ON DELETE SET NULL. Deleting just the latest
+    // revision there would make its previous value visible again.
+    const root = factId.toLowerCase();
+    const ids = new Set([root]);
+    let frontier = [root];
+    while (frontier.length) {
+      frontier = await this.predecessorIds(ctx, frontier);
+      for (const id of frontier) {
+        if (ids.has(id) || ids.size >= MAX_FORGET_IDS) {
+          throw new RepositoryError("INVALID_STATE", "Could not verify all memory revisions.");
+        }
+        ids.add(id);
+      }
+    }
+
+    if (ids.size > 1) {
+      // Recheck every link together before deleting. Only the database's
+      // cascading constraint can also protect against a concurrent final write.
+      const previous = await this.predecessorIds(ctx, [...ids]);
+      if (previous.length !== ids.size - 1 || previous.some((id) => id === root || !ids.has(id))) {
+        throw new RepositoryError("CONFLICT", "Memory revisions changed. Try again.");
+      }
+    }
+
+    const deletion = this.client.from("memory_facts").delete().eq("tenant_id", ctx.tenantId);
+    const { data, error } = await (ids.size === 1 ? deletion.eq("id", root) : deletion.in("id", [...ids])).select("id");
+    if (error) fail(error);
+    return (data ?? []).some((row) => row.id === root);
   }
 
   async setFactEmbedding(ctx: TenantContext, factId: string, embedding: readonly number[], model: string): Promise<void> {

@@ -141,7 +141,7 @@ export function planCeceCall(input: {
 
 const SUMMARY_CHARS = 240;
 
-/** What the call is about, safe to show on a lock screen and to speak: short, private details removed. */
+/** Shortened and redacted for the signed-in conversation. Never include this on the lock screen. */
 export function callSummary(text: unknown): string {
   return redactSensitive(clampText(text, SUMMARY_CHARS)).redacted.replace(/\s+/g, " ").trim();
 }
@@ -163,23 +163,20 @@ export function buildCallOpener(input: {
   return `${hello} ${about} What would you like me to do?`;
 }
 
-/** The short line shown on the incoming-call screen. */
-export function callRingLine(trigger: CeceCallTrigger, summary?: string | null): string {
-  if (trigger === "test") return "Test call";
-  const short = callSummary(summary ?? "");
-  return short ? clampText(short, 90) : "Something urgent came in";
+/** The lock screen can be read by anyone holding the phone. */
+export function callRingLine(trigger: CeceCallTrigger): string {
+  return trigger === "test" ? "Test call" : "Incoming call";
 }
 
 /**
  * The push that rings the phone. Firebase data messages carry strings only, so every value is
- * a string; the iPhone push carries the same fields. No account details travel in it: the app
- * reads the call from the server with the user's own session once it is answered.
+ * a string. The app fetches event details with the user's session after answering.
  */
 export function callPushData(call: {
   callId: string;
   tenantSlug: string;
   callerName: string;
-  ringLine: string;
+  trigger: CeceCallTrigger;
   ringUntil: Date;
 }): Record<string, string> {
   return {
@@ -187,7 +184,7 @@ export function callPushData(call: {
     callId: call.callId,
     tenant: call.tenantSlug,
     caller: clampText(call.callerName, 40),
-    line: clampText(call.ringLine, 90),
+    line: callRingLine(call.trigger),
     ringUntil: call.ringUntil.toISOString(),
   };
 }

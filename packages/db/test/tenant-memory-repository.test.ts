@@ -15,6 +15,18 @@ function axisVector(axis: number): number[] {
 }
 
 describe("InMemoryTenantMemoryRepository", () => {
+  it("does not revive an older budget after forgetting the current one", async () => {
+    const repo = new InMemoryTenantMemoryRepository();
+    for (const amount of [4, 5, 6]) {
+      await repo.rememberFact(tenantA, { subject: "Ana", category: "budget", fact: "Budget is " + amount + " million", source: "user_said" });
+    }
+    const current = await repo.listFacts(tenantA);
+    expect(current).toHaveLength(1);
+    expect(await repo.forgetFact(tenantA, current[0]!.id)).toBe(true);
+    expect(await repo.listFacts(tenantA)).toEqual([]);
+    expect(await repo.searchFacts(tenantA, { queryText: "budget" })).toEqual([]);
+  });
+
   it("keeps each tenant's facts apart, even under the same subject and vector", async () => {
     const repo = new InMemoryTenantMemoryRepository();
     const a = await repo.rememberFact(tenantA, { subject: "Carlo", fact: "Pays cash", source: "user_said" });

@@ -92,12 +92,40 @@ export interface IngestCloudEventResult {
 }
 
 export interface UpdateCloudEventProcessingInput {
+  /** Match the exact row observed by this producer or worker. A lost race returns null. */
+  expected?: Pick<CloudEvent, "status" | "attemptCount" | "updatedAt">;
   status: CloudEventStatus;
   attemptCount?: number;
   nextRetryAt?: string | null;
   processedAt?: string | null;
   triage?: EventTriageRecord | null;
   lastError?: string | null;
+}
+
+/** Queue delivery numbers restart on every send. Only a successful claim spends an attempt. */
+export function cloudEventClaim(event: CloudEvent): UpdateCloudEventProcessingInput | null {
+  if (event.attemptCount >= event.maxAttempts) return null;
+  if (event.status === "failed") {
+    if (!event.nextRetryAt || Date.parse(event.nextRetryAt) > Date.now()) return null;
+  } else if (event.status !== "pending" && event.status !== "queued") {
+    return null;
+  }
+  return {
+    expected: event,
+    status: "processing",
+    attemptCount: event.attemptCount + 1,
+    nextRetryAt: null,
+  };
+}
+
+/** Allow a longer grace period for work already sent to the queue or claimed by a worker. */
+export function cloudEventRetryCutoffs(now: string) {
+  const time = Date.parse(now);
+  return {
+    failed: new Date(time).toISOString(),
+    pending: new Date(time - 2 * 60_000).toISOString(),
+    inFlight: new Date(time - 30 * 60_000).toISOString(),
+  };
 }
 
 export interface AppendEventAttemptInput {
@@ -262,12 +290,11 @@ export interface FoundationRepository {
     tenantId: string,
     eventId: string,
     input: UpdateCloudEventProcessingInput,
-  ): Promise<CloudEvent>;
+  ): Promise<CloudEvent | null>;
 
   claimCloudEventForProcessing(
     tenantId: string,
     eventId: string,
-    attemptNumber: number,
   ): Promise<CloudEvent | null>;
 
   appendEventProcessingAttempt(

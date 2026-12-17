@@ -32,6 +32,8 @@ import {
   type UserDeliveryPreferences,
 } from "@cecortex/domain";
 import {
+  cloudEventClaim,
+  cloudEventRetryCutoffs,
   RepositoryError,
   type AppendEventAttemptInput,
   type FoundationRepository,
@@ -896,11 +898,18 @@ export class MemoryFoundationRepository implements FoundationRepository {
     tenantId: string,
     eventId: string,
     input: UpdateCloudEventProcessingInput,
-  ): Promise<CloudEvent> {
+  ): Promise<CloudEvent | null> {
     const current = this.cloudEvents.get(eventId);
     if (!current || current.tenantId !== tenantId) {
+      if (input.expected) return null;
       throw new RepositoryError("NOT_FOUND", "Cloud event not found.");
     }
+    const { expected } = input;
+    if (expected && (
+      current.status !== expected.status ||
+      current.attemptCount !== expected.attemptCount ||
+      current.updatedAt !== expected.updatedAt
+    )) return null;
     const updated: CloudEvent = {
       ...current,
       status: input.status,
@@ -921,28 +930,10 @@ export class MemoryFoundationRepository implements FoundationRepository {
   async claimCloudEventForProcessing(
     tenantId: string,
     eventId: string,
-    attemptNumber: number,
   ): Promise<CloudEvent | null> {
-    const current = this.cloudEvents.get(eventId);
-    if (!current || current.tenantId !== tenantId) {
-      return null;
-    }
-    if (
-      current.status !== "pending" &&
-      current.status !== "queued" &&
-      current.status !== "failed"
-    ) {
-      return null;
-    }
-    const claimed: CloudEvent = {
-      ...current,
-      status: "processing",
-      attemptCount: Math.max(current.attemptCount + 1, attemptNumber),
-      nextRetryAt: null,
-      updatedAt: nowIso(),
-    };
-    this.cloudEvents.set(eventId, claimed);
-    return claimed;
+    const current = await this.getCloudEvent(tenantId, eventId);
+    const claim = current && cloudEventClaim(current);
+    return claim && this.updateCloudEventProcessing(tenantId, eventId, claim);
   }
 
   async appendEventProcessingAttempt(
@@ -967,17 +958,17 @@ export class MemoryFoundationRepository implements FoundationRepository {
   }
 
   async listRetryDueEvents(nowStr: string, limit = 25): Promise<CloudEvent[]> {
-    const nowMs = new Date(nowStr).getTime();
-    const pendingStaleCutoffMs = nowMs - 2 * 60 * 1000;
+    const cutoff = cloudEventRetryCutoffs(nowStr);
     return [...this.cloudEvents.values()]
       .filter(
         (e) =>
           (e.status === "failed" &&
             e.nextRetryAt !== null &&
-            new Date(e.nextRetryAt).getTime() <= nowMs) ||
-          (e.status === "pending" &&
-            new Date(e.receivedAt).getTime() <= pendingStaleCutoffMs),
+            Date.parse(e.nextRetryAt) <= Date.parse(cutoff.failed)) ||
+          (e.status === "pending" && e.updatedAt <= cutoff.pending) ||
+          ((e.status === "queued" || e.status === "processing") && e.updatedAt <= cutoff.inFlight),
       )
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
       .slice(0, limit);
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchQuickReply, normalizeQuickPhrase } from "../src/index.js";
+import { isCancelRequest, matchQuickReply, normalizeQuickPhrase } from "../src/index.js";
 
 const asked = (content: string) => [
   { role: "user", content: "Draft a reply to Ana" },
@@ -27,9 +27,25 @@ describe("matchQuickReply", () => {
     expect(matchQuickReply("thank you so much")?.spokenReply).toBe("You're welcome.");
   });
 
-  it("stops on stop, cancel and never mind", () => {
-    for (const message of ["Stop.", "cancel", "Never mind", "nevermind", "forget it", "That's enough."]) {
-      expect(matchQuickReply(message)).toMatchObject({ endConversation: true, actions: [] });
+  it("cancels pending actions on the device and in chat, even after a question", () => {
+    for (const message of [
+      "Stop.", "cancel", "Never mind", "nevermind", "forget it", "That's enough.",
+      "Cancel please!", "Stop, Cece.", "Hey Cece, please cancel sending.", "Wait!",
+      "Cancel it", "Hold on", "Cancel the email", "Undo", "Don’t send it", "Do not send",
+      "Please, Cece, stop it", "Stop Cece please",
+    ]) {
+      expect(isCancelRequest(message)).toBe(true);
+      expect(matchQuickReply(message, { history: asked("Anything else?") })).toEqual({
+        spokenReply: "Stopped.",
+        endConversation: true,
+        actions: [{ type: "cancel_pending" }],
+      });
+    }
+  });
+
+  it("does not cancel on other commands or sign-offs", () => {
+    for (const message of ["Thanks", "Don't stop", "Stop full screen", "Cancel my Friday meeting", "Mute", "Cece"]) {
+      expect(isCancelRequest(message)).toBe(false);
     }
   });
 

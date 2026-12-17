@@ -16,3 +16,4 @@ export * from "./assistant-limits.js";
 export * from "./credits.js";
 export * from "./cece-calls.js";
 export * from "./cece-quick-replies.js";
+export * from "./speech-language.js";

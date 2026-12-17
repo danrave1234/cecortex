@@ -33,6 +33,8 @@ import {
   type UserDeliveryPreferences,
 } from "@cecortex/domain";
 import {
+  cloudEventClaim,
+  cloudEventRetryCutoffs,
   RepositoryError,
   type AppendEventAttemptInput,
   type FoundationRepository,
@@ -189,21 +191,25 @@ export class SupabaseFoundationRepository implements FoundationRepository {
     email: string;
     fullName?: string;
   }): Promise<Profile> {
+    // Auth supplies the address. A returning provider must never rename a saved profile.
     const { data, error } = await this.client
       .from("profiles")
-      .upsert(
-        {
-          id: input.id,
-          email: input.email,
-          full_name: input.fullName ?? "",
-        },
-        { onConflict: "id" },
-      )
+      .upsert({ id: input.id, email: input.email }, { onConflict: "id" })
       .select("*")
       .single();
 
     if (error || !data) {
       throw mapPgError(error ?? { message: "Failed to upsert profile" });
+    }
+    if (data.full_name === "" && input.fullName) {
+      const seeded = await this.client.from("profiles")
+        .update({ full_name: input.fullName })
+        .eq("id", input.id)
+        .eq("full_name", "")
+        .select("full_name,updated_at")
+        .maybeSingle();
+      if (seeded.error) throw mapPgError(seeded.error);
+      if (seeded.data) Object.assign(data, seeded.data);
     }
     return {
       id: String(data.id),
@@ -214,6 +220,53 @@ export class SupabaseFoundationRepository implements FoundationRepository {
       createdAt: String(data.created_at),
       updatedAt: String(data.updated_at),
     };
+  }
+
+  /** Web signup only. Null means an active membership already exists. */
+  async createFirstWorkspace(actorUserId: string, input: CreateTenantInput): Promise<string | null> {
+    const { data, error } = await this.client.rpc("create_first_workspace", {
+      p_user_id: actorUserId,
+      p_slug: input.slug,
+      p_name: input.name,
+      p_tenant_type: input.tenantType,
+      p_timezone: input.defaultTimezone,
+      p_currency: input.defaultCurrency,
+      p_product_name: input.productName ?? "CeCortex",
+      p_assistant_name: input.assistantName ?? "Cece",
+    });
+    // During rollout PostgREST can be missing this RPC. A 42883 from a
+    // different function inside it must still fail, as must all other errors.
+    if (
+      error?.code === "PGRST202" ||
+      (error?.code === "42883" && /\bcreate_first_workspace\b/i.test(error.message))
+    ) {
+      // Match the RPC's active-membership guard even when a previous setup
+      // stopped before creating branding and cannot appear in listUserTenants.
+      const membership = await this.client
+        .from("tenant_memberships")
+        .select("tenant_id")
+        .eq("user_id", actorUserId)
+        .eq("status", "active")
+        .limit(1);
+      if (membership.error || !membership.data) {
+        throw mapPgError(membership.error ?? { message: "Could not check workspace membership." });
+      }
+      if (membership.data.length) return null;
+
+      // The legacy writes cannot share a transaction. Use the unique slug
+      // constraint to stop racing signups before a second tenant is inserted.
+      const seed = new TextEncoder().encode("first-workspace:" + actorUserId.toLowerCase());
+      const digest = await crypto.subtle.digest("SHA-256", seed);
+      const suffix = Array.from(new Uint8Array(digest, 0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+      const workspace = await this.createTenantWorkspace(actorUserId, { ...input, slug: `workspace-${suffix}` });
+      return workspace.tenant.id;
+    }
+    if (error) throw mapPgError(error);
+    if (data === null) return null;
+    if (typeof data !== "string" || !data) {
+      throw new RepositoryError("INTERNAL", "Expected a workspace id.");
+    }
+    return data;
   }
 
   async createTenantWorkspace(
@@ -1131,7 +1184,7 @@ export class SupabaseFoundationRepository implements FoundationRepository {
     tenantId: string,
     eventId: string,
     input: UpdateCloudEventProcessingInput,
-  ): Promise<CloudEvent> {
+  ): Promise<CloudEvent | null> {
     const patch: Record<string, unknown> = { status: input.status };
     if (input.attemptCount !== undefined) patch.attempt_count = input.attemptCount;
     if (input.nextRetryAt !== undefined) patch.next_retry_at = input.nextRetryAt;
@@ -1139,39 +1192,31 @@ export class SupabaseFoundationRepository implements FoundationRepository {
     if (input.triage !== undefined) patch.triage = input.triage;
     if (input.lastError !== undefined) patch.last_error = input.lastError;
 
-    const { data, error } = await this.client
+    let query = this.client
       .from("cloud_events")
       .update(patch)
       .eq("tenant_id", tenantId)
-      .eq("id", eventId)
-      .select("*")
-      .single();
-    if (error || !data) {
-      throw mapPgError(error ?? { message: "Failed to update cloud event" });
+      .eq("id", eventId);
+    if (input.expected) {
+      query = query
+        .eq("status", input.expected.status)
+        .eq("attempt_count", input.expected.attemptCount)
+        .eq("updated_at", input.expected.updatedAt);
     }
+    const { data, error } = await query.select("*").maybeSingle();
+    if (error) throw mapPgError(error);
+    if (!data && input.expected) return null;
+    if (!data) throw new RepositoryError("NOT_FOUND", "Cloud event not found.");
     return this.mapCloudEvent(data);
   }
 
   async claimCloudEventForProcessing(
     tenantId: string,
     eventId: string,
-    attemptNumber: number,
   ): Promise<CloudEvent | null> {
-    const { data, error } = await this.client
-      .from("cloud_events")
-      .update({
-        status: "processing",
-        attempt_count: attemptNumber,
-        next_retry_at: null,
-      })
-      .eq("tenant_id", tenantId)
-      .eq("id", eventId)
-      .in("status", ["pending", "queued", "failed"])
-      .select("*")
-      .maybeSingle();
-
-    if (error) throw mapPgError(error);
-    return data ? this.mapCloudEvent(data) : null;
+    const current = await this.getCloudEvent(tenantId, eventId);
+    const claim = current && cloudEventClaim(current);
+    return claim && this.updateCloudEventProcessing(tenantId, eventId, claim);
   }
 
   async appendEventProcessingAttempt(
@@ -1249,12 +1294,16 @@ export class SupabaseFoundationRepository implements FoundationRepository {
     nowStr: string,
     limit = 25,
   ): Promise<CloudEvent[]> {
+    const cutoff = cloudEventRetryCutoffs(nowStr);
     const { data, error } = await this.client
       .from("cloud_events")
       .select("*")
-      .eq("status", "failed")
-      .lte("next_retry_at", nowStr)
-      .order("next_retry_at", { ascending: true })
+      .or([
+        `and(status.eq.failed,next_retry_at.lte.${cutoff.failed})`,
+        `and(status.eq.pending,updated_at.lte.${cutoff.pending})`,
+        `and(status.in.(queued,processing),updated_at.lte.${cutoff.inFlight})`,
+      ].join(","))
+      .order("updated_at", { ascending: true })
       .limit(limit);
     if (error) throw mapPgError(error);
     return (data ?? []).map((row) => this.mapCloudEvent(row));

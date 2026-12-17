@@ -11,6 +11,7 @@ const MIGRATIONS = [
   "20261208000100_phase1_foundation.sql",
   "20261208000200_phase2_events_and_ai_routing.sql",
   "20261209000100_tenant_memory_and_knowledge.sql",
+  "20261212000100_forget_memory_revisions.sql",
 ].map((file) => readFileSync(path.join(migrationsDir, file), "utf8"));
 
 // Same stand-ins for Supabase's auth schema and roles as rls-foundation.test.ts.
@@ -271,5 +272,26 @@ describe("Tenant memory and knowledge migration (real Postgres + pgvector via PG
     await expect(
       db.query("update public.memory_facts set superseded_by = $1 where id = $2;", [b.rows[0]!.id, a.rows[0]!.id]),
     ).rejects.toThrow(/foreign key/i);
+  });
+
+  it("forgets every revision of one fact and keeps another workspace's matching client", async () => {
+    const insert = async (tenant: string, value: string, next: string | null = null) => {
+      const { rows } = await db.query<{ id: string }>(
+        "insert into public.memory_facts (tenant_id, subject, fact, source, superseded_by) values ($1, 'Jules', $2, 'user_said', $3) returning id",
+        [tenant, value, next],
+      );
+      return rows[0]!.id;
+    };
+    const newest = await insert(TENANT_A_ID, "Friday");
+    const middle = await insert(TENANT_A_ID, "Thursday", newest);
+    await insert(TENANT_A_ID, "Wednesday", middle);
+    await insert(TENANT_A_ID, "Prefers email");
+    await insert(TENANT_B_ID, "Wednesday");
+    await asUser(MARIA_ID, TENANT_A_ID, () => db.query("delete from public.memory_facts where id = $1", [newest]));
+    const remaining = await db.query("select tenant_id, fact from public.memory_facts where subject = 'Jules' order by tenant_id");
+    expect(remaining.rows).toEqual([
+      { tenant_id: TENANT_A_ID, fact: "Prefers email" },
+      { tenant_id: TENANT_B_ID, fact: "Wednesday" },
+    ]);
   });
 });

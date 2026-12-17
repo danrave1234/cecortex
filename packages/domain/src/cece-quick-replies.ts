@@ -10,6 +10,7 @@
  */
 
 export type QuickReplyAction =
+  | { type: "cancel_pending" }
   | { type: "set_drawer"; drawer: "settings" | "voice" | "none" }
   | { type: "update_pref"; muted: boolean }
   | { type: "browser_action"; operation: "fullscreen" | "exit_fullscreen" | "reload" };
@@ -39,6 +40,10 @@ const THANKS = new Set([
   "appreciate it",
   "i appreciate it",
   "cheers",
+  "salamat",
+  "maraming salamat",
+  "salamat nang marami",
+  "salamat ng marami",
 ]);
 
 /** Acknowledgements that mean "yes" when she has just asked something, so they only match otherwise. */
@@ -56,13 +61,30 @@ const ACKNOWLEDGEMENTS = new Set([
   "good",
   "sounds good",
   "very good",
+  "sige",
+  "oo",
+  "opo",
+  "ayos",
+  "ayos lang",
 ]);
 
 const STOP = new Set([
   "stop",
   "stop it",
   "cancel",
+  "cancel it",
   "cancel that",
+  "cancel the email",
+  "cancel sending",
+  "wait",
+  "undo",
+  "hold on",
+  "don't send",
+  "don't send it",
+  "dont send",
+  "dont send it",
+  "do not send",
+  "do not send it",
   "never mind",
   "nevermind",
   "forget it",
@@ -73,6 +95,20 @@ const STOP = new Set([
   "shush",
   "enough",
   "that's enough",
+  "tama na",
+  "tigil",
+  "hinto",
+  "teka",
+  "teka lang",
+  "wait lang",
+  "huwag",
+  "wag",
+  "huwag na",
+  "wag na",
+  "huwag mong i send",
+  "wag mong i send",
+  "cancel na",
+  "kalimutan mo na",
 ]);
 
 /** "Nothing more" answers to "Anything else?"; elsewhere a bare "no" needs the model. */
@@ -91,6 +127,13 @@ const NOTHING_ELSE = new Set([
   "we're good",
   "not now",
   "not right now",
+  "wala",
+  "wala na",
+  "okay na",
+  "ayos na",
+  "yun lang",
+  "yon lang",
+  "iyon lang",
 ]);
 
 interface ControlRule {
@@ -148,7 +191,7 @@ const CONTROLS: ControlRule[] = [
 
 /**
  * The message as a bare phrase: lower case, curly apostrophes made straight, punctuation dropped,
- * and her name or "please" at either end taken off ("Okay Cece, thanks!" is "thanks").
+ * and her name, "please" or "po" at either end taken off ("Okay Cece, thanks!" is "thanks").
  */
 export function normalizeQuickPhrase(message: string): string {
   let phrase = message
@@ -157,10 +200,15 @@ export function normalizeQuickPhrase(message: string): string {
     .replace(/[^a-z0-9' ]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  phrase = phrase.replace(/^(?:(?:hey|hi|ok|okay|oh) )?cece(?: |$)/, "").trim();
-  phrase = phrase.replace(/(?:^| )cece$/, "").trim();
-  phrase = phrase.replace(/^please /, "").replace(/ please$/, "").trim();
+  phrase = phrase.replace(/^(?:please )?(?:(?:hey|hi|ok|okay|oh) )?cece(?: |$)/, "").trim();
+  // "Po" is Tagalog courtesy, like "please": "Salamat po" is "salamat".
+  phrase = phrase.replace(/^please /, "").replace(/(?: (?:please|cece|po))+$/, "").trim();
   return phrase;
+}
+
+/** A whole stop command takes precedence over a request interrupted mid-sentence. */
+export function isCancelRequest(message: string): boolean {
+  return STOP.has(normalizeQuickPhrase(message));
 }
 
 /** Her last line when it was a question, so a short answer may be a reply to it; otherwise null. */
@@ -188,7 +236,7 @@ export function matchQuickReply(message: string, options: QuickReplyOptions = {}
     return { spokenReply: name ? `You're welcome, ${name}.` : "You're welcome.", endConversation: true, actions: [] };
   }
   if (STOP.has(phrase)) {
-    return { spokenReply: "Of course.", endConversation: true, actions: [] };
+    return { spokenReply: "Stopped.", endConversation: true, actions: [{ type: "cancel_pending" }] };
   }
   // App controls mean the same thing whatever she said last.
   for (const rule of CONTROLS) {

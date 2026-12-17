@@ -125,10 +125,20 @@ describe("what the call says", () => {
     expect(line.endsWith("What would you like me to do?")).toBe(true);
   });
 
-  it("keeps the ring line short and falls back when there is no summary", () => {
+  it("keeps business details out of a lock-screen push", () => {
     expect(callRingLine("test")).toBe("Test call");
-    expect(callRingLine("event", "")).toBe("Something urgent came in");
-    expect(callRingLine("event", "x".repeat(500)).length).toBeLessThanOrEqual(90);
+    const event = {
+      trigger: "event" as const,
+      callId: "c1",
+      tenantSlug: "acme",
+      callerName: "Cece",
+      ringUntil: new Date("2026-12-10T03:00:45Z"),
+      summary: "Maria wants a viewing today",
+      ringLine: "Maria wants a viewing today",
+    };
+    const data = callPushData(event);
+    expect(data.line).toBe("Incoming call");
+    expect(JSON.stringify(data)).not.toContain("Maria");
     expect(callSummary("  a\n\nb  ")).toBe("a b");
   });
 
@@ -137,7 +147,7 @@ describe("what the call says", () => {
       callId: "c1",
       tenantSlug: "acme",
       callerName: "Cece",
-      ringLine: "Test call",
+      trigger: "test",
       ringUntil: new Date("2026-12-10T03:00:45Z"),
     });
     expect(Object.values(data).every((v) => typeof v === "string")).toBe(true);

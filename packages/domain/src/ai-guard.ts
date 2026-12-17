@@ -44,6 +44,16 @@ export function isTenantSlug(value: unknown): value is string {
   return typeof value === "string" && TENANT_SLUG.test(value);
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * True for a database id (a UUID in its usual text form). Ids that arrive in a request are
+ * checked with this before they reach a query, so anything else is refused without a lookup.
+ */
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID.test(value);
+}
+
 export interface ChatHistoryTurn {
   role: "user" | "assistant";
   content: string;

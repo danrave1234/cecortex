@@ -6,6 +6,7 @@ import {
   isLoopbackHost,
   isLoopbackUrl,
   isTenantSlug,
+  isUuid,
   safeBrowserTarget,
   safeInternalPath,
   sanitizeChatHistory,
@@ -204,5 +205,15 @@ describe("slugFromBusinessName", () => {
       expect(TenantSlugSchema.safeParse(slug).success, slug).toBe(true);
     }
     expect(slugFromBusinessName("Acme", "")).toBe("acme-0");
+  });
+});
+
+describe("isUuid", () => {
+  it("accepts a database id in either case and nothing else", () => {
+    expect(isUuid("d886cfc8-dbf6-48b7-8f3a-f9d6aa8201ac")).toBe(true);
+    expect(isUuid("D886CFC8-DBF6-48B7-8F3A-F9D6AA8201AC")).toBe(true);
+    for (const value of ["", "workspace", "d886cfc8dbf648b78f3af9d6aa8201ac", "d886cfc8-dbf6-48b7-8f3a-f9d6aa8201ac ", "d886cfc8-dbf6-48b7-8f3a-f9d6aa8201ag", null, undefined, 42, {}]) {
+      expect(isUuid(value)).toBe(false);
+    }
   });
 });

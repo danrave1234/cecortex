@@ -30,7 +30,7 @@ export interface TenantMemoryRepository {
   /** Saves a fact unless it is already known: a repeat is confirmed, a changed value supersedes. */
   rememberFact(ctx: TenantContext, input: RememberFactInput, now?: Date): Promise<RememberFactResult>;
   /** Current facts (not superseded, not expired), most recently confirmed first. */
-  listFacts(ctx: TenantContext, options?: { subject?: string | null; limit?: number }, now?: Date): Promise<MemoryFact[]>;
+  listFacts(ctx: TenantContext, options?: FactListOptions, now?: Date): Promise<MemoryFact[]>;
   forgetFact(ctx: TenantContext, factId: string): Promise<boolean>;
   setFactEmbedding(ctx: TenantContext, factId: string, embedding: readonly number[], model: string): Promise<void>;
   /** Ranked facts for one turn: vector similarity and keyword match, fused by reciprocal rank. */
@@ -45,6 +45,15 @@ export interface TenantMemoryRepository {
   searchChunks(ctx: TenantContext, input: ChunkSearchInput): Promise<KnowledgeChunkHit[]>;
   /** The chunks of one page, in order: "what does page 42 say" needs no ranking. */
   getDocumentPage(ctx: TenantContext, documentId: string, pageNumber: number): Promise<KnowledgeChunk[]>;
+}
+
+export interface FactListOptions {
+  subject?: string | null;
+  /** "first" matches the first word of a longer subject, e.g. Ana in Ana Reyes. */
+  subjectMatch?: "exact" | "first" | "contains";
+  factContains?: string;
+  offset?: number;
+  limit?: number;
 }
 
 export interface RememberFactInput {
@@ -339,20 +348,34 @@ export class InMemoryTenantMemoryRepository implements TenantMemoryRepository {
     };
   }
 
-  async listFacts(ctx: TenantContext, options: { subject?: string | null; limit?: number } = {}, now = new Date()): Promise<MemoryFact[]> {
+  async listFacts(ctx: TenantContext, options: FactListOptions = {}, now = new Date()): Promise<MemoryFact[]> {
     const subject = options.subject?.trim().toLowerCase();
+    const text = options.factContains?.trim().toLowerCase();
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
     return this.partition(ctx)
-      .facts.filter((f) => isCurrentFact(f, now) && (!subject || f.subject.toLowerCase() === subject))
+      .facts.filter((f) => {
+        if (!isCurrentFact(f, now) || (text && !f.fact.toLowerCase().includes(text))) return false;
+        if (!subject) return true;
+        const name = f.subject.toLowerCase();
+        if (options.subjectMatch === "first") return name.startsWith(subject + " ");
+        if (options.subjectMatch === "contains") return name.includes(subject);
+        return name === subject;
+      })
       .sort((a, b) => b.lastConfirmedAt.localeCompare(a.lastConfirmedAt) || a.id.localeCompare(b.id))
-      .slice(0, clampLimit(options.limit, 100, 500))
+      .slice(offset, offset + clampLimit(options.limit, 100, 500))
       .map(toFact);
   }
 
   async forgetFact(ctx: TenantContext, factId: string): Promise<boolean> {
     const store = this.partition(ctx);
     const before = store.facts.length;
-    store.facts = store.facts.filter((f) => f.id !== factId);
-    for (const f of store.facts) if (f.supersededBy === factId) f.supersededBy = null;
+    // Forget the entire revision chain so an older version cannot become current again.
+    const removed = new Set([factId]);
+    for (let i = store.facts.length - 1; i >= 0; i--) {
+      const fact = store.facts[i]!;
+      if (fact.supersededBy && removed.has(fact.supersededBy)) removed.add(fact.id);
+    }
+    store.facts = store.facts.filter((f) => !removed.has(f.id));
     return store.facts.length < before;
   }
 
